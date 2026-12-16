@@ -1,0 +1,3 @@
+# Store and check out every text file with LF line endings on all platforms,
+# so a clone on any system builds the same main.js as the published release.
+* text=auto eol=lf

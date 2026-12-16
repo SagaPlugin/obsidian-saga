@@ -1,0 +1,34 @@
+# Generated output, local runtime data and private working files.
+/records/
+/planning/
+/docs/
+/src/dev/
+/tests/
+node_modules/
+main.js
+*.map
+data.json
+/writing-history/
+publication-work/
+TEMP Reference files/
+*.log
+.env*
+.aws/
+.codex/
+.agents/
+.obsidian/
+.vscode/
+.idea/
+*.mbtiles
+*.sqlite
+*.db
+*.pem
+*.key
+*.pfx
+*.p12
+.DS_Store
+Thumbs.db
+/manuscript-restructuring/
+/scrivener-imports/
+.ssh/
+saga_signing_ed25519*

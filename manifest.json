@@ -1,0 +1,9 @@
+{
+	"id": "saga",
+	"name": "Saga",
+	"version": "0.9.0",
+	"minAppVersion": "1.15.1",
+	"description": "A comprehensive writing and worldbuilding tool with a continuous manuscript editor, intuitive binder, story planning, lore history, maps, timelines, custom calendars, prose analysis, writing statistics, series management, and more.",
+	"author": "Petatorias",
+	"isDesktopOnly": true
+}
