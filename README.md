@@ -171,7 +171,8 @@ Saga is not yet available in Obsidian's Community plugins browser, so it is
 installed by hand:
 
 1. Download `main.js`, `manifest.json`, and `styles.css` from a
-   [Saga release](https://github.com/SagaPlugin/obsidian-saga/releases).
+   [Saga release](https://github.com/SagaPlugin/obsidian-saga/releases) or the latest release here:
+   https://github.com/SagaPlugin/obsidian-saga/releases/latest/download/saga.zip
 2. Create the folder `.obsidian/plugins/saga/` in your vault and copy the three
    files into it.
 3. Restart Obsidian, then enable **Saga** under **Settings → Community plugins**.
