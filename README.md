@@ -12,6 +12,12 @@ Saga is free and open source under the MIT license. This page is an overview of 
 Saga offers; the [user guide](HELP.md) explains how to use every feature. Saga was
 built largely with AI coding agents; please read the [disclaimer](DISCLAIMER.md).
 
+## Support Saga
+
+If Saga is helpful in your writing or worldbuilding, please consider buying me a coffee.
+
+[![Donate](https://www.paypalobjects.com/en_US/i/btn/btn_donate_LG.gif)](https://www.paypal.com/donate/?hosted_button_id=NW622Z8M4KNX8)
+
 ## What Saga offers
 
 ### Write
