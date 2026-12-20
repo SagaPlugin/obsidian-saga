@@ -4,6 +4,15 @@ Notable changes to Saga are listed here, newest first. Until version 1.0, a rele
 both add features and fix problems. Any release that changes how your files or settings
 are stored will say so here, with what to back up first.
 
+## 0.9.2 — 2026-12-20
+
+### Fixed
+
+- In Lore Details, **Add image**, **Add relationship**, and **Add property** are whole again
+  instead of running out of the panel.
+- In Plot, the add buttons with a label, such as **Add thread** and **Add plotline**, have
+  their full width again.
+
 ## 0.9.1 — 2026-12-20
 
 Better filters and long gaps in the Timelines, and tidier panel headers. Nothing
