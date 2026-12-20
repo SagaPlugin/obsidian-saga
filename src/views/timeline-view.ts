@@ -31,6 +31,7 @@ import {
 	timelineCategoryId,
 	timelineCategoryLabel,
 	timelineEventItems,
+	timelineEventMatches,
 	timelineEventPassesFilters,
 	timelineFilterOptions,
 	timelineManuscript,
@@ -68,7 +69,14 @@ import {
 	type TimelineStoryline,
 } from '../timeline/timeline-view-model';
 import { calendarTicks } from '../timeline/calendar/calendar-arithmetic';
-import type { CalendarScale } from '../timeline/calendar/calendar-conversion';
+import { migrateNarrativeLensPaths, narrativeLensEventStoryline, narrativeLensKind, narrativeLensReferenceName, SERIES_TIMELINE_FILTER_KINDS, TIMELINE_FILTER_KINDS, type NarrativeLensCondition, type NarrativeLensQuery } from '../binder/narrative-lens';
+import { STANDARD_TIMELINE_DATES, timelineDateRange, type TimelineDateRangeReading, type TimelineDateSource } from '../timeline/timeline-date-range';
+import { TimelineAxis, timelineBreakLabel, timelineBreaks, type TimelineBreak } from '../timeline/timeline-axis';
+import { TimelineChoiceField } from './timeline-choice-field';
+import type { TimelineFilterTarget } from './timeline-filter-dialog';
+import { TimelineToolbarFit } from './timeline-toolbar-fit';
+import { STANDARD_GREGORIAN_SCALE, type CalendarScale } from '../timeline/calendar/calendar-conversion';
+import { calendarRefKey, type CalendarRef } from '../timeline/calendar/calendar-model';
 import { timelineCalendarsRelevant, timelineCalendarView, type TimelineCalendarChoices, type TimelineCalendarOption, type TimelineCalendarOwner } from '../timeline/calendar/calendar-chronology';
 
 /** What the view needs from the plugin: current project settings and a signal when they change. */
@@ -107,6 +115,11 @@ export interface TimelineViewHost {
 	 * Absent: the toolbar has no New event button.
 	 */
 	newEvent?: () => void;
+	/**
+	 * Opens the filter dialog inside `host` below `anchor`, with `owner`'s presets; returns its close. Absent: the
+	 * toolbar has no Filter button.
+	 */
+	openFilter?: (host: HTMLElement, anchor: HTMLElement, owner: TimelineCalendarOwner, target: TimelineFilterTarget, onclose: (focus: boolean) => void) => () => void;
 	/** Whether the Base can also show its Knowledge view; then the toolbar starts with the Events / Knowledge switch. */
 	knowledgeAvailable?: () => boolean;
 	/** Switches this Base's leaf to its Knowledge view (adding the entry only after the author confirms). */
@@ -136,7 +149,7 @@ export interface TimelineModel {
 	 * Custom calendars: the display calendar World time is drawn on and the dropdown's choices
 	 * (empty when hidden). Absent: Standard dates and ticks, exactly as before.
 	 */
-	calendar?: { scale: CalendarScale; options: readonly TimelineCalendarOption[] };
+	calendar?: { scale: CalendarScale; options: readonly TimelineCalendarOption[]; dates?: TimelineDateSource };
 }
 
 interface LaneFrame {
@@ -146,7 +159,9 @@ interface LaneFrame {
 }
 
 /** A viewport: the unit (day or scene) at the left edge and px per unit. */
-interface TimelineViewport { start: number; scale: number }
+interface TimelineViewport { start: number; scale: number; axis: TimelineAxis }
+
+const NO_BREAKS: readonly TimelineBreak[] = [];
 
 type FilterKey = keyof TimelineFilters;
 type FacetKey = 'category' | 'type' | 'plotline' | 'thread';
@@ -225,6 +240,41 @@ export function timelineCardClamped(item: { x: number; left: number; level: Time
 	return item.left < item.x - TIMELINE_LEVEL_SIZE[item.level].anchor - 0.5;
 }
 
+/** The zoom group's switch between shortened long gaps and true scale; shown only while there is a long gap. */
+export function timelineGapButton(zoom: HTMLElement, toggle: () => void): HTMLButtonElement {
+	const button = zoom.createEl('button', { cls: 'clickable-icon saga-et-icon-button saga-et-gap-toggle', attr: { type: 'button', 'aria-label': 'Shorten long gaps', 'aria-pressed': 'true' } });
+	setIcon(button, 'fold-horizontal');
+	button.hidden = true;
+	button.addEventListener('click', () => toggle());
+	return button;
+}
+
+/** Returns whether the switch appeared or went, so the toolbar is measured again. */
+export function syncTimelineGapButton(button: HTMLButtonElement, long: boolean, shortened: boolean): boolean {
+	button.toggleClass('is-active', shortened);
+	button.setAttribute('aria-pressed', String(shortened));
+	setTooltip(button, shortened ? 'Long gaps are shortened. Show true scale' : 'Shorten long gaps');
+	if (button.hidden === !long) return false;
+	button.hidden = !long;
+	return true;
+}
+
+/** Each break's band; with `label` also its name on the axis, the time skipped, which shows true scale when clicked. */
+export function drawTimelineBreaks(grid: HTMLElement, axis: TimelineAxis, start: number, scale: number, width: number,
+	label?: { layer: HTMLElement; calendar: CalendarScale | undefined; expand: () => void }): void {
+	for (const gap of axis.breaks) {
+		const x = axis.distance(start, gap.from, scale);
+		if (x > width || x + axis.gap < 0) continue;
+		grid.createDiv({ cls: 'saga-et-break', attr: { 'aria-hidden': 'true' } }).setCssProps({ '--saga-et-x': `${x}px`, '--saga-et-width': `${axis.gap}px` });
+		if (!label) continue;
+		const skipped = timelineBreakLabel(gap.to - gap.from, label.calendar);
+		const button = label.layer.createEl('button', { cls: 'saga-et-break-label', text: skipped, attr: { type: 'button' } });
+		button.setCssProps({ '--saga-et-x': `${x + axis.gap / 2}px`, '--saga-et-width': `${axis.gap}px` });
+		setTooltip(button, `${skipped} skipped. Click to show long gaps at true scale`);
+		button.addEventListener('click', () => label.expand());
+	}
+}
+
 export function withColor(element: HTMLElement, color: string | undefined): void {
 	if (color) { element.addClass('has-color'); element.setCssProps({ '--saga-et-color': color }); }
 }
@@ -280,16 +330,13 @@ export class TimelineRenderer {
 	private readonly nextButton: HTMLButtonElement;
 	private readonly matchesOnlyButton: HTMLButtonElement;
 	private readonly selects = new Map<FilterKey, HTMLSelectElement>();
-	private readonly topRow: HTMLElement;
-	private readonly filtersRow: HTMLElement;
+	private readonly toolbarFit: TimelineToolbarFit;
 	private readonly modeGroup: HTMLElement;
 	/**
 	 * The display-calendar arrow attached to World time, created the first time a model offers choices (custom
 	 * calendars only), so a Standard Timeline's toolbar stays exactly as before; hidden while there are no choices.
 	 */
 	private calendarButton: HTMLButtonElement | null = null;
-	/** The Timeline width at which the one-line top row last overflowed; it stays wrapped until wider than that. */
-	private crowdedAt: number | null = null;
 	/** Each filter's visible box and label: the box is as wide as the shown choice, the native select lies over it. */
 	private readonly filterBoxes = new Map<FilterKey, { box: HTMLElement; label: HTMLElement }>();
 	private readonly zoomLabel: HTMLElement;
@@ -320,6 +367,19 @@ export class TimelineRenderer {
 	private model: TimelineModel | null = null;
 	private mode: TimelineMode = 'world';
 	private filters: TimelineFilters = { ...EMPTY_TIMELINE_FILTERS };
+	/** The filter dialog's applied conditions (Character, Location), joined to the other filters by AND. Kept while the view lives. */
+	private conditions: NarrativeLensQuery | null = null;
+	/** The Characters and Locations the events name: the dialog's choices. */
+	private chapters: TimelineFilterOption[] = [];
+	private references: Record<'character' | 'location', TimelineFilterOption[]> = { character: [], location: [] };
+	/** Each applied date condition as this Timeline's display calendar reads it. */
+	private ranges = new Map<NarrativeLensCondition, TimelineDateRangeReading>();
+	/** World time, Match all with a date range: durations count and draw only inside it. Null: their whole span, as always. */
+	private clip: { from: number; to: number } | null = null;
+	private readonly chapterField: TimelineChoiceField;
+	private ticksCache: { model: TimelineModel | null; spans: readonly (readonly [number, number])[] } | null = null;
+	private filterButton: HTMLButtonElement | null = null;
+	private closeFilterDialog: (() => void) | null = null;
 	private query = '';
 	private matchesOnly = false;
 	private activeMatch: string | null = null;
@@ -329,6 +389,13 @@ export class TimelineRenderer {
 	private scale = 0;
 	private start = 0;
 	private needsFit = true;
+	/** World time's long empty stretches (`timelineBreaks`), and every position they were found between. */
+	private breaks: readonly TimelineBreak[] = NO_BREAKS;
+	private points: readonly number[] = [];
+	/** Whether long gaps are drawn shortened (the default) or at true scale. Kept while the view lives. */
+	private shorten = true;
+	private axisCache: { axis: TimelineAxis; width: number } | null = null;
+	private readonly gapButton: HTMLButtonElement;
 	private frame: number | null = null;
 	private cues = new Map<string, { rank: number; earlier: boolean }>();
 	/** Recomputed per model/filter/search change. */
@@ -348,11 +415,11 @@ export class TimelineRenderer {
 	private selected: string | null = null;
 
 	constructor(parent: HTMLElement, private readonly app: App, private readonly select: (path: string) => void,
-		private readonly chooseCalendar: (scaleKey: string) => void = () => {}, newEvent?: () => void, showKnowledge?: () => void) {
+		private readonly chooseCalendar: (scaleKey: string) => void = () => {}, newEvent?: () => void, showKnowledge?: () => void,
+		private readonly openFilter?: (host: HTMLElement, anchor: HTMLElement, target: TimelineFilterTarget, onclose: (focus: boolean) => void) => (() => void) | null) {
 		this.root = parent.createDiv({ cls: 'saga-event-timeline' });
 		const toolbar = this.root.createDiv({ cls: 'saga-et-toolbar' });
 		const top = toolbar.createDiv({ cls: 'saga-et-toolbar-row' });
-		this.topRow = top;
 		if (showKnowledge) timelineViewSwitch(top, 'events', showKnowledge);
 		const search = top.createDiv({ cls: 'saga-et-search' });
 		iconSpan(search, 'search', 'saga-et-search-icon');
@@ -382,20 +449,31 @@ export class TimelineRenderer {
 		});
 
 		const filters = top.createDiv({ cls: 'saga-et-filters' });
-		this.filtersRow = filters;
+		this.toolbarFit = new TimelineToolbarFit(this.root, [top, filters]);
 		// Categories are filtered by the chip row below, so the top row has no Category select.
-		for (const [key, label] of [['project', 'Project'], ['chapter', 'Chapter'], ['character', 'Character'], ['location', 'Location']] as const) {
+		for (const [key, label] of [['project', 'Project']] as const) {
 			// The Project filter shows only in Series scope. A native select is as wide as its longest option, so it
 			// lies invisibly over a box that shows only the current choice (and sizes to it); it still takes the
 			// clicks, the keyboard and opens the native list.
-			const box = filters.createDiv({ cls: `saga-et-filter${key === 'project' ? ' is-project' : ''}` });
+			const box = filters.createDiv({ cls: 'saga-et-filter is-project' });
 			const shown = box.createSpan({ cls: 'saga-et-filter-label', attr: { 'aria-hidden': 'true' } });
 			iconSpan(box, 'chevrons-up-down', 'saga-et-filter-chevron');
-			const select = box.createEl('select', { cls: `saga-et-filter-select${key === 'project' ? ' saga-et-project-filter' : ''}`,
+			const select = box.createEl('select', { cls: 'saga-et-filter-select saga-et-project-filter',
 				attr: { 'aria-label': `Filter by ${label.toLocaleLowerCase()}` } });
 			select.addEventListener('change', () => this.setFilter(key, select.value));
 			this.selects.set(key, select);
 			this.filterBoxes.set(key, { box, label: shown });
+		}
+		this.chapterField = new TimelineChoiceField(filters, { key: 'chapter', name: 'Chapter', all: 'All chapters', change: value => this.setFilter('chapter', value) });
+		if (this.openFilter) {
+			// The dialog treats its toggle as its own control, so a second click closes it instead of reopening it.
+			const button = filters.createEl('button', { cls: 'saga-et-filter-button', attr: { type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-narrative-lens-toggle': '' } });
+			iconSpan(button, 'filter', 'saga-et-filter-button-icon');
+			button.createSpan({ cls: 'saga-et-filter-button-label', text: 'Filter' });
+			button.createSpan({ cls: 'saga-et-filter-button-count' });
+			button.addEventListener('click', () => this.toggleFilterDialog());
+			this.filterButton = button;
+			this.syncFilterButton();
 		}
 
 		const zoom = top.createDiv({ cls: 'saga-et-zoom' });
@@ -403,6 +481,7 @@ export class TimelineRenderer {
 		this.zoomLabel = zoom.createSpan({ cls: 'saga-et-zoom-label', attr: { 'aria-live': 'polite' } });
 		iconButton(zoom, 'plus', 'Zoom in').addEventListener('click', () => this.zoomBy(1.6));
 		iconButton(zoom, 'maximize-2', 'Fit all events').addEventListener('click', () => { this.fit(); this.requestStage(); });
+		this.gapButton = timelineGapButton(zoom, () => this.setShorten(!this.shorten));
 
 		if (newEvent) {
 			// Just left of the order switch, an icon button keeping its size like zoom and the switch; always the active project's Event.
@@ -442,6 +521,8 @@ export class TimelineRenderer {
 	}
 
 	dispose(): void {
+		this.closeFilter(false);
+		this.chapterField.dispose();
 		if (this.frame !== null) window.cancelAnimationFrame(this.frame);
 		this.frame = null;
 		this.searchGeneration++;
@@ -450,6 +531,7 @@ export class TimelineRenderer {
 
 	/** Replaces the whole view (toolbar included) with a message, e.g. for a Base whose project is gone. */
 	showMessage(text: string): void {
+		this.closeFilter(false);
 		this.model = null;
 		this.root.addClass('is-message');
 		this.message.setText(text);
@@ -510,7 +592,7 @@ export class TimelineRenderer {
 
 	/** Width changes keep the left edge and scale; the first real size fits everything. */
 	resized(): void {
-		this.fitToolbar();
+		this.toolbarFit.update();
 		this.renderMinimapDots();
 		this.requestStage();
 	}
@@ -550,13 +632,22 @@ export class TimelineRenderer {
 		const atFit = !this.needsFit && this.scale > 0 && this.stage.clientWidth > 0 && Math.abs(this.scale / this.fitScale() - 1) < 1e-9;
 		const tokens = timelineSearchTokens(this.query);
 		// Lanes show every project under the other filters; the Project filter only narrows the combined Timeline.
-		const unprojected = this.model.events.filter(event => timelineEventPassesFilters(event, { ...this.filters, project: '' }));
+		const conditions = this.conditions;
+		this.readRanges();
+		const rangeOf = (condition: NarrativeLensCondition) => this.ranges.get(condition)?.range ?? null;
+		const unprojected = this.model.events.filter(event => timelineEventPassesFilters(event, { ...this.filters, project: '' })
+			&& (!conditions || timelineEventMatches(event, conditions, rangeOf, !!this.model?.storylines)));
 		const filtered = this.filters.project ? unprojected.filter(event => event.project?.id === this.filters.project) : unprojected;
 		const matching = new Set(tokens.length ? unprojected.filter(event => matchesTimelineSearch(this.searchText(event), tokens)).map(event => event.path) : []);
 		this.matches = new Set(filtered.filter(event => matching.has(event.path)).map(event => event.path));
 		this.version++;
 		const only = (events: TimelineEventItem[]) => tokens.length && this.matchesOnly ? events.filter(event => matching.has(event.path)) : events;
 		this.shown = sortTimelineEvents(only(filtered), this.mode);
+		// Every lane shares the breaks, so the Project filter doesn't move them.
+		this.points = this.mode !== 'world' ? [] : this.positioned(only(unprojected)).flatMap(({ event, value }) => timelineIsDuration(event) ? [value, this.drawn(event).end] : [value]).sort((left, right) => left - right);
+		const breaks = timelineBreaks(this.points);
+		this.breaks = breaks.length ? breaks : NO_BREAKS;
+		this.syncGapButton();
 		if (atFit) this.fit();
 		this.laneEvents = new Map();
 		if (this.model.series) for (const event of sortTimelineEvents(only(unprojected), this.mode)) {
@@ -577,11 +668,58 @@ export class TimelineRenderer {
 		this.requestStage();
 	}
 
-	private positioned(): { event: TimelineEventItem; value: number }[] {
-		return this.shown.flatMap(event => {
+	private positioned(events: readonly TimelineEventItem[] = this.shown): { event: TimelineEventItem; value: number }[] {
+		return events.flatMap(event => {
 			const value = timelinePosition(event, this.mode);
-			return value === null ? [] : [{ event, value }];
+			return value === null ? [] : [{ event, value: this.mode === 'world' && timelineIsDuration(event) ? this.drawn(event).start : value }];
 		});
+	}
+
+	/** Reads the applied date ranges on the present display calendar, and what they cut from durations (F2). */
+	private readRanges(): void {
+		const query = this.conditions, dates = this.model?.calendar?.dates ?? STANDARD_TIMELINE_DATES;
+		this.ranges = new Map((query?.conditions ?? []).flatMap(condition => condition.kind === 'worldDate' ? [[condition, timelineDateRange(condition, dates)] as const] : []));
+		const ranges = [...this.ranges.values()].flatMap(reading => reading.range ?? []);
+		this.clip = this.mode === 'world' && query?.match === 'all' && ranges.length
+			? { from: Math.max(...ranges.map(range => range.from)), to: Math.min(...ranges.map(range => range.to)) } : null;
+	}
+
+	/** The part of a duration World time draws: all of it, or what lies inside an applied date range. */
+	private drawn(event: TimelineEventItem): { start: number; end: number; cutStart: boolean; cutEnd: boolean } {
+		const { start, end } = event.date!, clip = this.clip;
+		const cutStart = !!clip && start < clip.from, cutEnd = !!clip && end > clip.to;
+		return { start: cutStart ? clip.from : start, end: cutEnd ? clip.to : end, cutStart, cutEnd };
+	}
+
+	/** Only how dates convert changed (a conversion was added, say): an applied range may read differently now. */
+	calendarChanged(calendar: TimelineModel['calendar']): void {
+		if (!this.model || !this.ranges.size) return;
+		const before = JSON.stringify([...this.ranges.values()]);
+		if (calendar) this.model.calendar = calendar; else delete this.model.calendar;
+		this.readRanges();
+		if (JSON.stringify([...this.ranges.values()]) === before) return;
+		this.syncFilterButton();
+		this.refresh();
+	}
+
+	/** World time's axis at the present width: shortened where `breaks` say so, else the plain linear scale. */
+	private get axis(): TimelineAxis {
+		const width = this.stage.clientWidth, breaks = this.shorten && this.mode === 'world' ? this.breaks : NO_BREAKS;
+		if (!this.axisCache || this.axisCache.width !== width || this.axisCache.axis.breaks !== breaks) this.axisCache = { axis: new TimelineAxis(breaks, width), width };
+		return this.axisCache.axis;
+	}
+
+	private syncGapButton(): void { if (syncTimelineGapButton(this.gapButton, this.breaks.length > 0, this.shorten)) this.toolbarFit.update(true); }
+
+	/** Shortened or true scale: the same events, so a view at Fit stays at Fit and any other keeps its left edge. */
+	private setShorten(shorten: boolean): void {
+		const atFit = this.scale > 0 && Math.abs(this.scale / this.fitScale() - 1) < 1e-9;
+		this.shorten = shorten;
+		this.version++;
+		this.syncGapButton();
+		if (atFit) this.fit();
+		this.renderMinimapDots();
+		this.requestStage();
 	}
 
 	private orderedMatches(): string[] {
@@ -598,7 +736,7 @@ export class TimelineRenderer {
 		let from = Infinity, to = -Infinity;
 		for (const { value } of entries) { from = Math.min(from, value); to = Math.max(to, value); }
 		// In World time a duration's end widens the timeline, so Fit shows it whole (a coarse moment's period still doesn't).
-		if (this.mode === 'world') for (const { event } of entries) if (event.date?.precision === 'period') to = Math.max(to, event.date.end);
+		if (this.mode === 'world') for (const { event } of entries) if (timelineIsDuration(event)) to = Math.max(to, this.drawn(event).end);
 		// Series Manuscript order spans whole books (those with shown events), so each book's boundary stays in view.
 		const blocks = this.mode === 'manuscript' ? this.model?.manuscript.projects : undefined;
 		if (blocks) for (const { event } of entries) {
@@ -608,13 +746,18 @@ export class TimelineRenderer {
 		// A lone event (or one day/scene) still gets a readable span around it.
 		if (to - from < 1) { const middle = (from + to) / 2; from = middle - 0.5; to = middle + 0.5; }
 		const width = this.stage.clientWidth;
-		const pad = width > EDGE_MARGIN * 4 ? (to - from) * EDGE_MARGIN / (width - 2 * EDGE_MARGIN) : (to - from) * 0.04;
+		const pad = this.edgePad(this.axis, from, to, width);
 		return [from - pad, to + pad];
+	}
+
+	/** The time that fills the end margin at Fit. */
+	private edgePad(axis: TimelineAxis, from: number, to: number, width: number): number {
+		return width > EDGE_MARGIN * 4 ? EDGE_MARGIN / axis.fit(from, to, width - 2 * EDGE_MARGIN) : axis.length(from, to) * 0.04;
 	}
 
 	private fitScale(): number {
 		const [from, to] = this.extent();
-		return this.stage.clientWidth / Math.max(to - from, 1e-9);
+		return this.axis.fit(from, to, this.stage.clientWidth);
 	}
 
 	/** Fit is the farthest zoom: zooming out beyond the events only adds empty timeline. */
@@ -635,34 +778,32 @@ export class TimelineRenderer {
 	private clampView(): void {
 		const [min, max] = this.scaleLimits();
 		this.scale = Math.min(max, Math.max(min, this.scale));
-		const [from, to] = this.extent();
-		const visible = this.stage.clientWidth / this.scale;
+		const [from, to] = this.extent(), { axis } = this, width = this.stage.clientWidth;
 		// Panning stops at the timeline's ends.
-		this.start = visible >= to - from ? from : Math.min(to - visible, Math.max(from, this.start));
+		this.start = width >= axis.distance(from, to, this.scale) ? from : Math.min(axis.offset(to, -width, this.scale), Math.max(from, this.start));
 	}
 
 	private zoomBy(factor: number, px = this.stage.clientWidth / 2): void {
 		if (!this.scale) return;
-		const unit = this.start + px / this.scale;
+		const unit = this.axis.offset(this.start, px, this.scale);
 		this.scale *= factor;
 		const [min, max] = this.scaleLimits();
 		this.scale = Math.min(max, Math.max(min, this.scale));
-		this.start = unit - px / this.scale;
+		this.start = this.axis.offset(unit, -px, this.scale);
 		this.requestStage();
 	}
 
 	private zoomToRange(from: number, to: number): void {
 		const width = this.stage.clientWidth;
-		const span = Math.max(to - from, 1e-9);
-		this.scale = width / (span * 1.3);
+		this.scale = this.axis.fit(from, to, width / 1.3);
 		const [min, max] = this.scaleLimits();
 		this.scale = Math.min(max, Math.max(min, this.scale));
-		this.start = (from + to) / 2 - width / 2 / this.scale;
+		this.start = this.axis.offset(from, (this.axis.distance(from, to, this.scale) - width) / 2, this.scale);
 		this.requestStage();
 	}
 
 	private centerOn(value: number): void {
-		this.start = value - this.stage.clientWidth / 2 / this.scale;
+		this.start = this.axis.offset(value, -this.stage.clientWidth / 2, this.scale);
 		this.requestStage();
 	}
 
@@ -689,8 +830,9 @@ export class TimelineRenderer {
 		const select = this.selects.get(key);
 		if (select && select.value !== value) select.value = value;
 		this.syncFilterBox(key);
+		if (key === 'chapter') this.chapterField.set(this.chapters, value);
 		// A choice's text sets its box's width, so the row may now fit, or no longer.
-		this.fitToolbar();
+		this.toolbarFit.update(true);
 		this.refresh();
 	}
 
@@ -702,6 +844,146 @@ export class TimelineRenderer {
 		parts.label.setText(option?.text ?? '');
 		parts.box.toggleClass('is-active', !!select.value);
 		parts.box.setAttribute('title', option?.text ?? '');
+	}
+
+	// ── Filter dialog ───────────────────────────────────────────────────────
+
+	/** `Filter · N` with the accent while conditions are applied; the tooltip lists them. */
+	private syncFilterButton(): void {
+		const button = this.filterButton, conditions = this.conditions?.conditions ?? [];
+		if (!button) return;
+		button.toggleClass('is-active', conditions.length > 0);
+		button.querySelector<HTMLElement>('.saga-et-filter-button-count')?.setText(conditions.length ? `· ${conditions.length}` : '');
+		const summary = conditions.map(condition => this.conditionLabel(condition)).join(' · ');
+		const text = conditions.length ? `Filter: ${conditions.length > 1 ? this.conditions!.match === 'any' ? 'any of ' : 'all of ' : ''}${summary}` : 'Filter events';
+		button.setAttribute('aria-label', text);
+		setTooltip(button, text);
+	}
+
+	private conditionLabel(condition: NarrativeLensCondition): string {
+		const { label } = narrativeLensKind(condition.kind);
+		if (condition.kind === 'worldDate') {
+			const reading = this.ranges.get(condition) ?? timelineDateRange(condition, this.model?.calendar?.dates ?? STANDARD_TIMELINE_DATES);
+			return `${label}: ${reading.label}${reading.message ? ` (${reading.message})` : ''}`;
+		}
+		const storyline = narrativeLensEventStoryline(condition.kind);
+		if (storyline && 'id' in condition) {
+			const name = this.storylineChoices(storyline).find(option => option.value === condition.id)?.label ?? narrativeLensReferenceName(condition.id, condition.kind);
+			return `${label}: ${name}${this.model?.storylines ? '' : ` (${this.storylineReason(storyline)})`}`;
+		}
+		if (condition.kind !== 'character' && condition.kind !== 'location') return label;
+		return `${label}: ${this.references[condition.kind].find(option => option.value === condition.id)?.label ?? narrativeLensReferenceName(condition.id)}`;
+	}
+
+	/** The dialog's Plotlines or Threads: the chips' own, with "No plotline"/"No thread" always last. */
+	private storylineChoices(key: 'plotline' | 'thread'): TimelineFilterOption[] {
+		const records = this.model?.storylines?.[`${key}s`] ?? [];
+		return timelineStorylineOptions(records, this.model?.events ?? [], `${key}s`, true);
+	}
+
+	/** Why there is nothing to filter by: Planning holds storylines only for the active project and its Series. */
+	private storylineReason(key: 'plotline' | 'thread'): string {
+		const series = !!this.model?.series;
+		return this.model?.storylines ? `This ${series ? 'Series' : 'project'} has no ${key}s yet.`
+			: `Switch to ${series ? 'a project in this Series' : 'this project'} to filter by ${key}s.`;
+	}
+
+	private applyConditions(query: NarrativeLensQuery | null): void {
+		this.conditions = query?.conditions.length ? { match: query.match, conditions: query.conditions.map(condition => ({ ...condition })) } : null;
+		this.readRanges();
+		this.syncFilterButton();
+		this.toolbarFit.update(true);
+		this.refresh();
+	}
+
+	/** Another owner's Timeline in this view: its events, notes and presets are others. */
+	ownerChanged(): void {
+		this.closeFilter(false);
+		if (this.conditions) this.applyConditions(null);
+	}
+
+	/** A renamed or moved note stays the one an applied condition names. Returns whether the events must be read again. */
+	referenceRenamed(oldPath: string, path: string): boolean {
+		const query = this.conditions;
+		if (!query) return false;
+		let changed = false;
+		const conditions = query.conditions.map(condition => {
+			if (condition.kind !== 'character' && condition.kind !== 'location') return condition;
+			const [id = condition.id] = migrateNarrativeLensPaths(new Set([condition.id]), oldPath, path);
+			if (id === condition.id) return condition;
+			changed = true;
+			return { ...condition, id };
+		});
+		// Applied without a refresh: the shown events still carry the old path until the view derives them again.
+		if (changed) this.conditions = { match: query.match, conditions };
+		return changed;
+	}
+
+	/** Every dated event's span in a calendar's own ticks, while the Timeline shows its events on that calendar. */
+	private eventTicks(calendar: CalendarRef | null): readonly (readonly [number, number])[] {
+		const scale = this.model?.calendar?.scale ?? STANDARD_GREGORIAN_SCALE;
+		if (calendar ? scale.key !== calendarRefKey(calendar) : scale.calendar) return [];
+		if (this.ticksCache?.model !== this.model) this.ticksCache = { model: this.model, spans: (this.model?.events ?? []).flatMap(({ date }) => date ? [[date.start * scale.ticksPerBase, date.end * scale.ticksPerBase] as const] : []) };
+		return this.ticksCache.spans;
+	}
+
+	private toggleFilterDialog(): void {
+		const button = this.filterButton;
+		if (this.closeFilterDialog) { this.closeFilter(true); return; }
+		if (!button || !this.model || !this.openFilter) return;
+		const applied = () => this.conditions, events = () => this.model?.events ?? [], dates = () => this.model?.calendar?.dates ?? STANDARD_TIMELINE_DATES;
+		const target: TimelineFilterTarget = {
+			// Read live, for the dialog's Clear button.
+			get query() { return applied(); },
+			title: 'Filter events',
+			description: 'Show only matching events in this timeline.',
+			applyLabel: 'Apply filter',
+			apply: query => this.applyConditions(query),
+			clear: () => this.applyConditions(null),
+			subject: {
+				one: 'event', many: 'events', icon: 'calendar-range', total: events().length, kinds: this.model.series ? SERIES_TIMELINE_FILTER_KINDS : TIMELINE_FILTER_KINDS,
+				// An unresolved name or a storyline has no path to search or show; its name stands for itself.
+				choices: kind => {
+					const storyline = narrativeLensEventStoryline(kind);
+					if (storyline) return this.storylineChoices(storyline).map(({ value, label, color, detail }) =>
+						({ value, label, path: label, icon: { dot: true as const, ...color ? { color } : {} }, ...detail ? { detail } : {} }));
+					return kind !== 'character' && kind !== 'location' ? [] : this.references[kind].map(option =>
+						({ value: option.value, label: option.label, ...option.value.startsWith('text:') ? { path: option.label, detail: 'No note' } : {} }));
+				},
+				unavailable: kind => {
+					const storyline = narrativeLensEventStoryline(kind);
+					return storyline ? this.storylineReason(storyline) : '';
+				},
+				count: query => {
+					const ranges = new Map(query.conditions.map(condition => [condition, condition.kind === 'worldDate' ? timelineDateRange(condition, dates()).range : null] as const));
+					return events().filter(event => timelineEventMatches(event, query, condition => ranges.get(condition) ?? null, !!this.model?.storylines)).length;
+				},
+				dates: {
+					get current() { return dates().current; },
+					scale: calendar => dates().scale(calendar),
+					home: calendar => {
+						const spans = this.eventTicks(calendar);
+						return spans.length ? [Math.min(...spans.map(span => span[0])), Math.max(...spans.map(span => span[1]))] : null;
+					},
+					marked: (calendar, start, end) => this.eventTicks(calendar).some(span => span[0] >= start && span[0] < end),
+					check: condition => {
+						const { message, reversed } = timelineDateRange(condition, dates());
+						return message ? { message, blocked: reversed } : null;
+					},
+				},
+			},
+		};
+		this.closeFilterDialog = this.openFilter(this.root, button, target, focus => this.closeFilter(focus));
+		if (this.closeFilterDialog) button.setAttribute('aria-expanded', 'true');
+	}
+
+	private closeFilter(focus: boolean): void {
+		const close = this.closeFilterDialog;
+		if (!close) return;
+		this.closeFilterDialog = null;
+		close();
+		this.filterButton?.setAttribute('aria-expanded', 'false');
+		if (focus) this.filterButton?.focus();
 	}
 
 	/** The display-calendar dropdown: present only when the model offers choices; the scale itself is the model's. */
@@ -731,26 +1013,14 @@ export class TimelineRenderer {
 		menu.showAtMouseEvent(mouse);
 	}
 
-	/**
-	 * Keeps the top row on one line while it fits; when its controls overflow (a wide Event Details panel, a long
-	 * filter choice) it wraps like a narrow Timeline, until the Timeline is wider than where it overflowed.
-	 */
-	private fitToolbar(): void {
-		const width = this.root.clientWidth;
-		if (!width) return;
-		if (this.crowdedAt !== null) {
-			if (width <= this.crowdedAt) return;
-			this.root.removeClass('is-crowded');
-			this.crowdedAt = null;
-		}
-		const overflows = (element: HTMLElement) => element.scrollWidth > element.clientWidth + 1;
-		if (overflows(this.topRow) || overflows(this.filtersRow)) { this.crowdedAt = width; this.root.addClass('is-crowded'); }
-	}
-
 	/** World ticks on the display calendar: its own divisions for a custom calendar, else the Standard ticks. */
 	private worldTicks(from: number, to: number, pxPerUnit: number, minSpacing = 90) {
 		const calendar = this.model?.calendar?.scale.calendar;
 		return calendar ? calendarTicks(calendar, from, to, pxPerUnit, minSpacing) : timelineWorldTicks(from, to, pxPerUnit, minSpacing);
+	}
+
+	private axisTicks(axis: TimelineAxis, from: number, to: number, scale: number, minSpacing = 90) {
+		return axis.ticks(from, to, scale, (start, end, px) => this.worldTicks(start, end, px, minSpacing), this.points, MAX_WORLD_SCALE);
 	}
 
 	private syncFilterOptions(): void {
@@ -767,9 +1037,13 @@ export class TimelineRenderer {
 			this.syncFilterBox(key);
 		};
 		fill('project', 'All projects', (this.model.series?.projects ?? []).map(project => ({ value: project.id, label: project.name })));
-		fill('chapter', 'All chapters', options.chapters);
-		fill('character', 'All characters', options.characters);
-		fill('location', 'All locations', options.locations);
+		this.chapters = options.chapters;
+		if (!this.chapters.some(option => option.value === this.filters.chapter)) this.filters = { ...this.filters, chapter: '' };
+		this.chapterField.set(this.chapters, this.filters.chapter);
+		this.references = { character: options.characters, location: options.locations };
+		this.readRanges();
+		// A condition names its note as the events do now; unlike a dropdown's choice it never resets by itself.
+		this.syncFilterButton();
 		const storylines = this.model.storylines;
 		this.facetOptions = {
 			category: options.categories,
@@ -783,7 +1057,7 @@ export class TimelineRenderer {
 		}
 		// The category filter is the chip row's: a vanished choice resets rather than hiding everything.
 		if (this.filters.category && !options.categories.some(option => option.value === this.filters.category)) this.filters = { ...this.filters, category: '' };
-		this.fitToolbar();
+		this.toolbarFit.update(true);
 	}
 
 	/**
@@ -795,16 +1069,11 @@ export class TimelineRenderer {
 		const scroll = new Map(Array.from(this.facets.querySelectorAll<HTMLElement>('[data-facet]'))
 			.map(strip => [strip.dataset.facet, strip.scrollLeft] as const));
 		this.facets.empty();
-		const inactive = this.model && !this.model.storylines;
-		const series = !!this.model?.series;
 		this.renderFacet('category', 'Categories', '');
 		// Moments or durations, single-select like the other groups; only when some event is a duration.
 		if (this.facetOptions.type.length) this.renderFacet('type', 'Type', '');
-		const empty = (noun: string) => series
-			? inactive ? `Switch to a project in this Series to filter by ${noun}.` : `This Series has no ${noun} yet.`
-			: inactive ? `Switch to this project to filter by ${noun}.` : `This project has no ${noun} yet.`;
-		this.renderFacet('plotline', 'Plotlines', empty('plotlines'));
-		this.renderFacet('thread', 'Threads', empty('threads'));
+		this.renderFacet('plotline', 'Plotlines', this.storylineReason('plotline'));
+		this.renderFacet('thread', 'Threads', this.storylineReason('thread'));
 		for (const strip of Array.from(this.facets.querySelectorAll<HTMLElement>('[data-facet]'))) strip.scrollLeft = scroll.get(strip.dataset.facet) ?? 0;
 		for (const key of this.selects.keys()) this.syncFilterBox(key);
 	}
@@ -888,7 +1157,7 @@ export class TimelineRenderer {
 		this.frame = window.requestAnimationFrame(() => { this.frame = null; this.renderStage(); });
 	}
 
-	private px(value: number): number { return (value - this.start) * this.scale; }
+	private px(value: number): number { return this.axis.distance(this.start, value, this.scale); }
 
 	/**
 	 * Rows per side the stage height allows; only icons reserve the outer cluster lanes, since only they cluster.
@@ -906,8 +1175,8 @@ export class TimelineRenderer {
 	private computeLayout(): TimelineLayoutState | null {
 		const width = this.stage.clientWidth;
 		if (!width || !this.scale) return null;
-		const [from, to] = this.extent();
-		const key = `${this.version}|${this.mode}|${this.scale}|${this.stage.clientHeight}|${from}|${to}`;
+		const [from, to] = this.extent(), { axis } = this;
+		const key = `${this.version}|${this.mode}|${this.scale}|${this.stage.clientHeight}|${from}|${to}|${axis.gap}`;
 		if (this.layoutCache?.key === key) return this.layoutCache;
 		const entries = new Map<string, { event: TimelineEventItem; value: number }>();
 		const positioned = this.positioned();
@@ -916,13 +1185,13 @@ export class TimelineRenderer {
 		// accepted layout over the height that remains. Manuscript order lays every event out as a moment.
 		const world = this.mode === 'world';
 		const durations = world ? layoutTimelineDurations(positioned.filter(entry => timelineIsDuration(entry.event))
-			.map(entry => ({ key: entry.event.path, start: entry.event.date!.start, end: entry.event.date!.end })),
+			.map(entry => ({ key: entry.event.path, start: entry.value, end: this.drawn(entry.event).end })),
 		(this.stage.clientHeight - HEADER) / 2 - STEM) : null;
 		const band = durations ? Math.max(...durations.band) : 0;
 		const items = positioned.filter(entry => !world || !timelineIsDuration(entry.event)).map(entry =>
-			({ key: entry.event.path, x: (entry.value - from) * this.scale, group: timelineCategoryId(entry.event) ?? TIMELINE_FILTER_NONE }))
+			({ key: entry.event.path, x: axis.distance(from, entry.value, this.scale), group: timelineCategoryId(entry.event) ?? TIMELINE_FILTER_NONE }))
 			.sort((left, right) => left.x - right.x);
-		const layout = layoutTimeline(items, level => this.rowsFor(level, band), { min: 0, max: (to - from) * this.scale });
+		const layout = layoutTimeline(items, level => this.rowsFor(level, band), { min: 0, max: axis.distance(from, to, this.scale) });
 		this.layoutCache = { key, layout, entries, origin: from, durations };
 		const overflow = durations?.overflow ?? [];
 		if (overflow.join('\n') !== this.durationOverflow.join('\n')) { this.durationOverflow = overflow; this.renderTray(); }
@@ -941,11 +1210,12 @@ export class TimelineRenderer {
 		this.stage.setCssProps({ '--saga-et-axis': `${axisY}px` });
 		this.zoomLabel.setText(`${Math.round(this.scale / this.fitScale() * 100)}%`);
 
-		const end = this.start + width / this.scale;
+		const { axis } = this, end = axis.offset(this.start, width, this.scale);
 		const ticks = this.mode === 'world'
-			? this.worldTicks(this.start, end, this.scale)
+			? this.axisTicks(axis, this.start, end, this.scale)
 			: timelineManuscriptTicks(this.model.manuscript, this.start, end, this.scale);
-		const rooms = timelineTickLabelRoom(ticks, this.scale);
+		const rooms = timelineTickLabelRoom(ticks.map(tick => ({ ...tick, value: this.px(tick.value) })), 1);
+		drawTimelineBreaks(this.grid, axis, this.start, this.scale, width, { layer: this.layer, calendar: this.model.calendar?.scale, expand: () => this.setShorten(false) });
 		ticks.forEach((tick, index) => {
 			const x = this.px(tick.value);
 			const line = this.grid.createDiv({ cls: `saga-et-tick${tick.minor ? ' is-minor' : ''}${tick.major ? ' is-major' : ''}` });
@@ -976,7 +1246,7 @@ ${tick.sublabel}` : tick.label);
 		if (!computed) return;
 		const { layout, entries } = computed;
 		// Layout positions are from the timeline's start; this shifts them into the viewport.
-		const offset = (this.start - computed.origin) * this.scale;
+		const offset = axis.distance(computed.origin, this.start, this.scale);
 		for (const item of layout.placed) {
 			const entry = entries.get(item.key);
 			if (!entry) continue;
@@ -1007,18 +1277,20 @@ ${tick.sublabel}` : tick.label);
 	 * its own ringed dot on top.
 	 */
 	private renderAxisMarks(layer: HTMLElement, positioned: readonly { event: TimelineEventItem; value: number }[], width: number,
-		matches: ReadonlySet<string>, view: TimelineViewport = { start: this.start, scale: this.scale }): void {
-		const px = (value: number) => (value - view.start) * view.scale;
+		matches: ReadonlySet<string>, view: TimelineViewport = { start: this.start, scale: this.scale, axis: this.axis }): void {
+		const px = (value: number) => view.axis.distance(view.start, value, view.scale);
 		const byState = new Map<string, TimelineAxisMarkInput[]>([[' is-dimmed', []], ['', []]]);
 		const selected: { event: TimelineEventItem; x: number }[] = [];
 		for (const { event, value } of positioned) {
+			// A duration cut at its start has no start to mark here.
+			if (this.mode === 'world' && timelineIsDuration(event) && this.drawn(event).cutStart) continue;
 			const x = px(value);
 			if (x < -40 || x > width + 40) continue;
 			const visual = categoryVisual(event);
 			const state = this.stateClasses(event, matches);
 			// A coarse moment's faint period bar; a duration draws its own extent instead (Batch 2's cards and bars).
 			if (this.mode === 'world' && event.date && event.date.precision !== 'day' && event.date.precision !== 'period') {
-				const span = (event.date.end - event.date.start) * view.scale;
+				const span = px(event.date.end) - px(event.date.start);
 				if (span >= 6) {
 					const range = layer.createDiv({ cls: `saga-et-range${state}`, attr: { 'aria-hidden': 'true' } });
 					range.setCssProps({ '--saga-et-x': `${px(event.date.start)}px`, '--saga-et-width': `${span}px` });
@@ -1140,7 +1412,7 @@ ${tick.sublabel}` : tick.label);
 		for (const placement of durations.placed) {
 			const event = entries.get(placement.key)?.event, date = event?.date;
 			if (!event || !date) continue;
-			const left = this.px(date.start), right = this.px(date.end);
+			const span = this.drawn(event), left = this.px(span.start), right = this.px(span.end);
 			if (right < -2 || left > width + 2) continue;
 			const kind = timelineDurationBox(durations, right - left);
 			const box = kind === 'bar' ? TIMELINE_DURATION_BAR : TIMELINE_DURATION_CARD, above = placement.side === 0;
@@ -1149,8 +1421,9 @@ ${tick.sublabel}` : tick.label);
 			// A bar sits on its row's axis side, where its stems start.
 			const top = above ? rowTop + durations.rowHeight - box : rowTop, edge = above ? top + box : top;
 			const visual = categoryVisual(event), state = this.stateClasses(event);
-			for (const x of [left, right]) {
-				if (x < -2 || x > width + 2) continue;
+			// Where a date range cuts it, the box just ends: a stem or ring there would claim that date as its own.
+			for (const [x, cut] of [[left, span.cutStart], [right, span.cutEnd]] as const) {
+				if (cut || x < -2 || x > width + 2) continue;
 				const stem = this.layer.createDiv({ cls: `saga-et-stem${state}`, attr: { 'aria-hidden': 'true' } });
 				stem.setCssProps({ '--saga-et-x': `${x}px`, '--saga-et-top': `${above ? edge : axisY}px`, '--saga-et-height': `${Math.abs(axisY - edge)}px` });
 				withColor(stem, visual.color);
@@ -1159,14 +1432,14 @@ ${tick.sublabel}` : tick.label);
 				withColor(dot, visual.color);
 			}
 			// The end's own axis mark, kept out of the merged axis marks: the start is the event.
-			if (right >= -2 && right <= width + 2) {
+			if (!span.cutEnd && right >= -2 && right <= width + 2) {
 				const end = this.layer.createDiv({ cls: `saga-et-duration-axis-end${state}`, attr: { 'aria-hidden': 'true' } });
 				end.setCssProps({ '--saga-et-x': `${right}px` });
 				withColor(end, visual.color);
 			}
 			const shownLeft = Math.max(left, -1), shownWidth = Math.max(3, Math.min(right, width + 1) - shownLeft);
 			const label = [event.title, visual.name, project(event), eventMeta(event), eventCut(event), eventStated(event), event.location?.name ?? '', characterSummary(event)].filter(Boolean).join(', ');
-			const element = this.layer.createEl('button', { cls: `saga-et-event saga-et-duration ${kind === 'bar' ? 'is-duration-bar' : kind === 'tile' ? 'is-duration-card is-duration-tile' : 'is-duration-card'}${state}`,
+			const element = this.layer.createEl('button', { cls: `saga-et-event saga-et-duration ${kind === 'bar' ? 'is-duration-bar' : kind === 'tile' ? 'is-duration-card is-duration-tile' : 'is-duration-card'}${span.cutStart ? ' is-cut-start' : ''}${span.cutEnd ? ' is-cut-end' : ''}${state}`,
 				attr: { type: 'button', 'aria-label': label } });
 			element.setCssProps({ '--saga-et-x': `${shownLeft}px`, '--saga-et-top': `${top}px`, '--saga-et-width': `${shownWidth}px` });
 			withColor(element, visual.color);
@@ -1224,7 +1497,7 @@ ${tick.sublabel}` : tick.label);
 		const from = Math.min(...values), to = Math.max(...values);
 		const [, max] = this.scaleLimits();
 		// Events at one instant can't be separated by zooming: list them instead.
-		if ((to - from) * max < TIMELINE_LEVEL_SIZE.icon.width || this.scale >= max * 0.99) {
+		if (this.axis.length(from, to) * max < TIMELINE_LEVEL_SIZE.icon.width || this.scale >= max * 0.99) {
 			const menu = new Menu();
 			for (const entry of sortTimelineEvents(events.map(item => item.event), this.mode)) {
 				const project = this.model?.series && entry.project ? `${entry.project.name} · ` : '';
@@ -1311,14 +1584,11 @@ ${tick.sublabel}` : tick.label);
 	private renderLaneTracks(): void {
 		if (!this.model?.series || !this.scale) return;
 		const mainWidth = this.stage.clientWidth;
-		const mainFrom = this.start, mainTo = this.start + mainWidth / this.scale;
+		const main = this.axis, mainFrom = this.start, mainTo = main.offset(this.start, mainWidth, this.scale);
 		const [, maxScale] = this.scaleLimits();
 		for (const [id, frame] of this.laneFrames) {
 			const events = this.laneEvents.get(id) ?? [];
-			const positioned = events.flatMap(event => {
-				const value = timelinePosition(event, this.mode);
-				return value === null ? [] : [{ event, value }];
-			});
+			const positioned = this.positioned(events);
 			const inView = positioned.filter(entry => entry.value >= mainFrom && entry.value <= mainTo).map(entry => entry.value);
 			frame.root.toggleClass('is-in-view', inView.length > 0);
 			const track = frame.track;
@@ -1333,16 +1603,18 @@ ${tick.sublabel}` : tick.label);
 				continue;
 			}
 			// A duration's end widens its lane's range in World time, as it does the combined Timeline's.
-			const [from, to] = this.laneExtent(id, [...positioned.map(entry => entry.value), ...this.mode === 'world'
-				? positioned.flatMap(entry => timelineIsDuration(entry.event) ? [entry.event.date!.end] : []) : []], width);
-			const view = timelineLaneViewport({ from, to, width, mainStart: this.start, mainScale: this.scale, mainWidth, maxScale });
-			const px = (value: number) => (value - view.start) * view.scale;
+			const axis = new TimelineAxis(main.breaks, width);
+			const [from, to] = this.laneExtent(axis, id, [...positioned.map(entry => entry.value), ...this.mode === 'world'
+				? positioned.flatMap(entry => timelineIsDuration(entry.event) ? [this.drawn(entry.event).end] : []) : []], width);
+			const view = { ...this.laneViewport(axis, { from, to, width, mainStart: this.start, mainScale: this.scale, mainWidth, maxScale }), axis };
+			const px = (value: number) => axis.distance(view.start, value, view.scale);
 			// The combined Timeline's visible window, where it overlaps this lane.
 			const left = Math.max(0, px(mainFrom)), right = Math.min(width, px(mainTo));
 			if (right > left) track.createDiv({ cls: 'saga-et-lane-window', attr: { 'aria-hidden': 'true' } })
 				.setCssProps({ '--saga-et-x': `${left}px`, '--saga-et-width': `${right - left}px` });
-			const end = view.start + width / view.scale;
-			const ticks = this.mode === 'world' ? this.worldTicks(view.start, end, view.scale, 110)
+			const end = axis.offset(view.start, width, view.scale);
+			drawTimelineBreaks(track, axis, view.start, view.scale, width);
+			const ticks = this.mode === 'world' ? this.axisTicks(axis, view.start, end, view.scale, 110)
 				: timelineManuscriptTicks(this.model.manuscript, view.start, end, view.scale, 110);
 			for (const tick of ticks) {
 				if (tick.minor) continue;
@@ -1356,7 +1628,7 @@ ${tick.sublabel}` : tick.label);
 			const world = this.mode === 'world';
 			if (world) for (const { event } of positioned) {
 				if (!timelineIsDuration(event)) continue;
-				const date = event.date!, barLeft = px(date.start), barRight = px(date.end);
+				const span = this.drawn(event), barLeft = px(span.start), barRight = px(span.end);
 				if (barRight < -2 || barLeft > width + 2) continue;
 				const visual = categoryVisual(event);
 				const bar = track.createEl('button', { cls: `saga-et-lane-duration${this.stateClasses(event, this.laneMatches)}`,
@@ -1368,19 +1640,19 @@ ${tick.sublabel}` : tick.label);
 				this.bindOpen(bar, event.path);
 			}
 			this.renderAxisMarks(track, positioned, width, this.laneMatches, view);
-			const key = `${this.version}|${this.mode}|${view.scale}|${from}|${to}`;
+			const key = `${this.version}|${this.mode}|${view.scale}|${from}|${to}|${axis.gap}`;
 			let cached = this.laneLayouts.get(id);
 			if (cached?.key !== key) {
 				const entries = new Map(positioned.map(entry => [entry.event.path, entry] as const));
-				const items = positioned.filter(entry => !world || !timelineIsDuration(entry.event)).map(entry => ({ key: entry.event.path, x: (entry.value - from) * view.scale,
+				const items = positioned.filter(entry => !world || !timelineIsDuration(entry.event)).map(entry => ({ key: entry.event.path, x: axis.distance(from, entry.value, view.scale),
 					group: timelineCategoryId(entry.event) ?? TIMELINE_FILTER_NONE })).sort((a, b) => a.x - b.x);
 				// The main Timeline's semantic zoom, within what the lane's height holds; what doesn't fit clusters.
 				const rows = (level: TimelineLevel) => 2 * Math.max(1, Math.floor((axisY - LANE_STEM - LANE_LABELS + LANE_ROW_GAP)
 					/ (TIMELINE_LEVEL_SIZE[level].height + LANE_ROW_GAP)));
-				cached = { key, entries, layout: layoutTimeline(items, rows, { min: 0, max: (to - from) * view.scale }, LANE_LEVELS) };
+				cached = { key, entries, layout: layoutTimeline(items, rows, { min: 0, max: axis.distance(from, to, view.scale) }, LANE_LEVELS) };
 				this.laneLayouts.set(id, cached);
 			}
-			const offset = (view.start - from) * view.scale;
+			const offset = axis.distance(from, view.start, view.scale);
 			for (const item of cached.layout.placed) {
 				const entry = cached.entries.get(item.key);
 				const size = TIMELINE_LEVEL_SIZE[item.level];
@@ -1418,12 +1690,22 @@ ${tick.sublabel}` : tick.label);
 	 * A lane's own range: its events plus a small margin, or in Series Manuscript order its project's whole block.
 	 * A lone event (or one day/scene) still gets a readable span.
 	 */
-	private laneExtent(projectId: string, values: readonly number[], width: number): [number, number] {
+	/** `timelineLaneViewport` on an axis with breaks: the same rules, measured in px, since a break has no fixed length in time. */
+	private laneViewport(axis: TimelineAxis, input: Parameters<typeof timelineLaneViewport>[0]): { start: number; scale: number } {
+		if (!axis.breaks.length) return timelineLaneViewport(input);
+		const { from, to, width } = input, fit = axis.fit(from, to, width);
+		const scale = Math.min(Math.max(input.mainScale * width / Math.max(input.mainWidth, 1), fit), Math.max(fit, input.maxScale));
+		if (width >= axis.distance(from, to, scale) - 1e-6) return { start: from, scale };
+		const center = this.axis.offset(input.mainStart, input.mainWidth / 2, input.mainScale);
+		return { start: Math.min(axis.offset(to, -width, scale), Math.max(from, axis.offset(center, -width / 2, scale))), scale };
+	}
+
+	private laneExtent(axis: TimelineAxis, projectId: string, values: readonly number[], width: number): [number, number] {
 		let from = Math.min(...values), to = Math.max(...values);
 		const block = this.mode === 'manuscript' ? this.model?.manuscript.projects?.find(candidate => candidate.id === projectId) : undefined;
 		if (block) { from = Math.min(from, block.firstScene); to = Math.max(to, block.firstScene + Math.max(1, block.sceneCount)); }
 		if (to - from < 1) { const middle = (from + to) / 2; from = middle - 0.5; to = middle + 0.5; }
-		const pad = width > EDGE_MARGIN * 4 ? (to - from) * EDGE_MARGIN / (width - 2 * EDGE_MARGIN) : (to - from) * 0.04;
+		const pad = this.edgePad(axis, from, to, width);
 		return [from - pad, to + pad];
 	}
 
@@ -1437,7 +1719,7 @@ ${tick.sublabel}` : tick.label);
 		});
 		this.stage.addEventListener('pointermove', event => {
 			if (!drag || event.pointerId !== drag.pointer || !this.scale) return;
-			this.start = drag.start - (event.clientX - drag.x) / this.scale;
+			this.start = this.axis.offset(drag.start, drag.x - event.clientX, this.scale);
 			this.requestStage();
 		});
 		const end = (event: PointerEvent) => {
@@ -1454,15 +1736,15 @@ ${tick.sublabel}` : tick.label);
 			// Pinch and Ctrl/Cmd + wheel zoom at the pointer; otherwise the wheel pans horizontally.
 			if (event.ctrlKey || event.metaKey) this.zoomBy(Math.exp(-event.deltaY * 0.0025), event.clientX - rect.left);
 			else {
-				this.start += (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) / this.scale;
+				this.start = this.axis.offset(this.start, Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY, this.scale);
 				this.requestStage();
 			}
 		}, { passive: false });
 		this.stage.addEventListener('keydown', event => {
 			if (event.target !== this.stage || !this.scale) return;
-			const step = this.stage.clientWidth * 0.15 / this.scale;
-			if (event.key === 'ArrowLeft') this.start -= step;
-			else if (event.key === 'ArrowRight') this.start += step;
+			const step = this.stage.clientWidth * 0.15;
+			if (event.key === 'ArrowLeft') this.start = this.axis.offset(this.start, -step, this.scale);
+			else if (event.key === 'ArrowRight') this.start = this.axis.offset(this.start, step, this.scale);
 			else if (event.key === '+' || event.key === '=') { this.zoomBy(1.6); event.preventDefault(); return; }
 			else if (event.key === '-') { this.zoomBy(1 / 1.6); event.preventDefault(); return; }
 			else if (event.key === '0') this.fit();
@@ -1479,8 +1761,8 @@ ${tick.sublabel}` : tick.label);
 		const moveTo = (clientX: number) => {
 			const rect = this.minimapTrack.getBoundingClientRect();
 			if (!rect.width || !this.scale) return;
-			const [from, to] = this.extent();
-			this.centerOn(from + (clientX - rect.left) / rect.width * (to - from));
+			const [from, to] = this.extent(), { axis } = this, fit = this.fitScale();
+			this.centerOn(axis.offset(from, (clientX - rect.left) / rect.width * axis.distance(from, to, fit), fit));
 		};
 		this.minimapTrack.addEventListener('pointerdown', event => {
 			if (event.button !== 0) return;
@@ -1494,46 +1776,53 @@ ${tick.sublabel}` : tick.label);
 		this.minimapTrack.addEventListener('pointercancel', end);
 	}
 
+	/** Where a position lies in the minimap, as a share of it: the whole timeline as Fit draws it, its breaks included. */
+	private minimapShare(): (value: number) => number {
+		const [from, to] = this.extent(), { axis } = this, fit = this.fitScale(), total = axis.distance(from, to, fit);
+		return value => axis.distance(from, value, fit) / total;
+	}
+
 	private renderMinimapDots(): void {
 		this.minimapDots.empty();
 		this.minimapTicks.empty();
 		if (!this.model) return;
-		const [from, to] = this.extent();
-		const span = to - from;
+		const [from, to] = this.extent(), { axis } = this, share = this.minimapShare();
+		for (const gap of axis.breaks) this.minimapDots.createDiv({ cls: 'saga-et-minimap-break' })
+			.setCssProps({ '--saga-et-left': `${share(gap.from) * 100}%`, '--saga-et-width': `${(share(gap.to) - share(gap.from)) * 100}%` });
 		const positioned = this.positioned();
 		// World time: each duration is a thin line over its range, above or below the centre by its row's side (rows depend
 		// only on chronology and filters, so the minimap needs no stage layout), a little farther out for later rows.
 		const durations = this.mode === 'world' ? positioned.filter(entry => timelineIsDuration(entry.event)) : [];
-		const rows = timelineDurationRows(durations.map(entry => ({ key: entry.event.path, start: entry.event.date!.start, end: entry.event.date!.end })));
+		const rows = timelineDurationRows(durations.map(entry => ({ key: entry.event.path, start: entry.value, end: this.drawn(entry.event).end })));
 		for (const { event } of durations) {
-			const row = rows.get(event.path) ?? 0, date = event.date!;
+			const row = rows.get(event.path) ?? 0, part = this.drawn(event);
 			const line = this.minimapDots.createDiv({ cls: `saga-et-minimap-duration${row % 2 ? ' is-below' : ''}${this.stateClasses(event)}` });
-			line.setCssProps({ '--saga-et-left': `${(date.start - from) / span * 100}%`, '--saga-et-width': `${(date.end - date.start) / span * 100}%`,
+			line.setCssProps({ '--saga-et-left': `${share(part.start) * 100}%`, '--saga-et-width': `${(share(part.end) - share(part.start)) * 100}%`,
 				'--saga-et-offset': `${6 + Math.min(2, Math.floor(row / 2)) * 4}px` });
 			withColor(line, categoryVisual(event).color);
 		}
 		for (const { event, value } of positioned) {
 			if (this.mode === 'world' && timelineIsDuration(event)) continue;
 			const dot = this.minimapDots.createDiv({ cls: `saga-et-minimap-dot${this.stateClasses(event)}` });
-			dot.setCssProps({ '--saga-et-left': `${(value - from) / span * 100}%` });
+			dot.setCssProps({ '--saga-et-left': `${share(value) * 100}%` });
 			withColor(dot, categoryVisual(event).color);
 		}
 		const width = this.minimapTrack.clientWidth || this.stage.clientWidth;
 		if (!width) return;
+		// The minimap's own px per unit, where it runs at true scale.
+		const scale = axis.fit(from, to, this.stage.clientWidth) * width / Math.max(this.stage.clientWidth, 1);
 		const ticks = this.mode === 'world'
-			? this.worldTicks(from, to, width / span, 80)
-			: timelineManuscriptTicks(this.model.manuscript, from, to, width / span, 80);
+			? this.axisTicks(axis, from, to, scale, 80)
+			: timelineManuscriptTicks(this.model.manuscript, from, to, scale, 80);
 		for (const tick of ticks) {
 			this.minimapTicks.createDiv({ cls: 'saga-et-minimap-tick', text: tick.label })
-				.setCssProps({ '--saga-et-left': `${(tick.value - from) / span * 100}%` });
+				.setCssProps({ '--saga-et-left': `${share(tick.value) * 100}%` });
 		}
 	}
 
 	private renderMinimapWindow(): void {
-		const [from, to] = this.extent();
-		const span = to - from;
-		const visible = this.stage.clientWidth / this.scale;
-		const left = Math.max(0, (this.start - from) / span), right = Math.min(1, (this.start + visible - from) / span);
+		const share = this.minimapShare();
+		const left = Math.max(0, share(this.start)), right = Math.min(1, share(this.axis.offset(this.start, this.stage.clientWidth, this.scale)));
 		this.minimapWindow.setCssProps({ '--saga-et-left': `${left * 100}%`, '--saga-et-width': `${Math.max(0, right - left) * 100}%` });
 	}
 
@@ -1604,7 +1893,7 @@ export function registerTimelineView(plugin: Plugin, host: TimelineViewHost): bo
 			/** Cover image paths the last Series derivation showed; a change to one re-derives. */
 			private covers = new Set<string>();
 			private readonly resize = new ResizeObserver(() => this.renderer.resized());
-			/** The owner whose display calendar this view shows (custom calendars). */
+			/** The project or Series this view shows: whose display calendar and filter presets it uses. */
 			private calendarOwner: TimelineCalendarOwner | null = null;
 
 			constructor(controller: QueryController, containerEl: HTMLElement, private readonly scope: TimelineScope) {
@@ -1613,7 +1902,8 @@ export function registerTimelineView(plugin: Plugin, host: TimelineViewHost): bo
 				const showKnowledge = host.showKnowledge, knowledge = showKnowledge && host.knowledgeAvailable?.()
 					? () => showKnowledge(containerEl, { project: this.config?.get(PLOTLINE_BASE_PROJECT_KEY), series: this.config?.get(SERIES_TIMELINE_BASE_KEY) }) : undefined;
 				this.renderer = new TimelineRenderer(containerEl, this.app, path => host.selectEvent(path, scope),
-					key => { if (this.calendarOwner) host.calendarChoices?.set(this.calendarOwner, key); }, host.newEvent, knowledge);
+					key => { if (this.calendarOwner) host.calendarChoices?.set(this.calendarOwner, key); }, host.newEvent, knowledge,
+					host.openFilter && ((container, anchor, target, onclose) => this.calendarOwner ? host.openFilter!(container, anchor, this.calendarOwner, target, onclose) : null));
 			}
 
 			onload(): void {
@@ -1631,7 +1921,10 @@ export function registerTimelineView(plugin: Plugin, host: TimelineViewHost): bo
 				};
 				this.registerEvent(this.app.vault.on('create', file => touched(file.path)));
 				this.registerEvent(this.app.vault.on('delete', file => touched(file.path)));
-				this.registerEvent(this.app.vault.on('rename', (file, oldPath) => { touched(oldPath); touched(file.path); }));
+				this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+					touched(oldPath); touched(file.path);
+					if (this.renderer.referenceRenamed(oldPath, file.path)) this.schedule();
+				}));
 				this.resize.observe(this.renderer.root);
 			}
 			onunload(): void {
@@ -1673,6 +1966,7 @@ export function registerTimelineView(plugin: Plugin, host: TimelineViewHost): bo
 			 * Standard-only owners): then the Standard reading runs exactly as before.
 			 */
 			private calendar(owner: TimelineCalendarOwner, inputs: readonly TimelineEventInput[]) {
+				if (this.calendarOwner && (this.calendarOwner.kind !== owner.kind || this.calendarOwner.id !== owner.id)) this.renderer.ownerChanged();
 				this.calendarOwner = owner;
 				if (!host.calendarChoices) return null;
 				const settings = host.settings(), frontmatters = inputs.map(input => input.frontmatter);
@@ -1683,7 +1977,7 @@ export function registerTimelineView(plugin: Plugin, host: TimelineViewHost): bo
 			private apply(model: TimelineModel, extra: unknown): void {
 				const signature = JSON.stringify([model.events, model.categories, model.manuscript.chapters, model.manuscript.scenes.length,
 					model.manuscript.projects, model.storylines, model.series, extra]);
-				if (signature === this.signature) { this.renderer.bodiesChanged(); return; }
+				if (signature === this.signature) { this.renderer.calendarChanged(model.calendar); this.renderer.bodiesChanged(); return; }
 				this.signature = signature;
 				this.renderer.setModel(model);
 			}
@@ -1713,7 +2007,7 @@ export function registerTimelineView(plugin: Plugin, host: TimelineViewHost): bo
 					resolveLink: (target, source) => this.app.metadataCache.getFirstLinkpathDest(target, source)?.path ?? null,
 					...calendar ? { calendar: calendar.placer } : {}, cut: host.cut?.() ?? null,
 				});
-				this.apply({ events, categories, manuscript, storylines, ...calendar ? { calendar: { scale: calendar.selected, options: calendar.options } } : {} },
+				this.apply({ events, categories, manuscript, storylines, ...calendar ? { calendar: { scale: calendar.selected, options: calendar.options, dates: calendar.dates } } : {} },
 					calendar?.signature ?? null);
 			}
 
@@ -1769,7 +2063,7 @@ export function registerTimelineView(plugin: Plugin, host: TimelineViewHost): bo
 				});
 				const storylines = planning && { plotlines: planning.plotlines, threads: planning.threads };
 				this.apply({ events, categories, manuscript, storylines, series: { id: series.id, name: series.name, projects },
-					...calendar ? { calendar: { scale: calendar.selected, options: calendar.options } } : {} }, calendar?.signature ?? null);
+					...calendar ? { calendar: { scale: calendar.selected, options: calendar.options, dates: calendar.dates } } : {} }, calendar?.signature ?? null);
 			}
 		}
 

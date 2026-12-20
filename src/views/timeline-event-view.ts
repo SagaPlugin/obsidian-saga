@@ -105,6 +105,8 @@ const rawText = (value: unknown): string => value === undefined || value === nul
 export class TimelineEventView extends ItemView {
 	private knowledgePanel = new KnowledgePanel();
 	private path: string | null = null;
+	/** Pinned (view memory only, as in Plot and Lore Details): selections elsewhere leave the panel on its event. */
+	private pinned = false;
 	/** The Timeline that selected the event (project or Series): Previous/Next step through its events. */
 	private timelineScope: TimelineScope = 'project';
 	private closed = true;
@@ -144,6 +146,7 @@ export class TimelineEventView extends ItemView {
 	}
 	/** The event note shown, or null. */
 	get eventPath(): string | null { return this.path; }
+	get isPinned(): boolean { return !this.closed && this.pinned; }
 
 	/**
 	 * Shows another event (or refreshes the same one), keeping the Timeline scope unless one is given. The previous
@@ -202,6 +205,7 @@ export class TimelineEventView extends ItemView {
 		this.frame = undefined; this.generation++;
 		this.eventFolders.clear(); this.historyFolder = null; this.scenes.clear();
 		this.loreStates?.clear(); this.loreStates = null;
+		this.pinned = false;
 		// Cleared first: the closing leaf still exists while Timeline views re-read the selection.
 		this.path = null;
 		this.plugin.participatingPanelClosed('timelineEvent');
@@ -299,6 +303,7 @@ export class TimelineEventView extends ItemView {
 	private async renderContent(container: HTMLElement, generation: number): Promise<void> {
 		const context = this.resolve();
 		if (!context) {
+			this.pinned = false;
 			if (this.path) { this.path = null; this.plugin.timelineEventSelectionChanged(); }
 			this.eventFolders.clear(); this.historyFolder = null;
 			container.createEl('p', { cls: 'wa-panel-empty', text: 'Select an event in a timeline to see and edit its details.' });
@@ -439,6 +444,7 @@ export class TimelineEventView extends ItemView {
 			}
 		}
 		this.openButton(this.iconButton(actions, 'file-text', 'Open note'), file.path);
+		this.pinButton(actions);
 		// In a Series, events of every member meet on one Timeline: name the project that owns this note.
 		const series = project?.seriesId ? this.plugin.settings.series.find(record => record.id === project.seriesId) : undefined;
 		if (project && series) {
@@ -447,6 +453,22 @@ export class TimelineEventView extends ItemView {
 			owner.createSpan({ text: project.name });
 			owner.createSpan({ cls: 'saga-ted-project-series', text: series.name });
 		}
+	}
+
+	/** Last in the header. Toggled in place, so an unsaved field and the button's focus stay as they are. */
+	private pinButton(parent: HTMLElement): void {
+		const button = this.iconButton(parent, 'pin', '', () => {
+			this.pinned = !this.pinned;
+			sync();
+			// As with the other pinned panels, an open Lore note's details may now take the panel's place.
+			if (!this.pinned) this.plugin.refreshLoreDetailsPanel(true);
+		});
+		button.addClass('saga-ted-pin');
+		const sync = () => {
+			const label = this.pinned ? 'Unpin this event' : 'Pin this event';
+			button.setAttribute('aria-label', label); button.setAttribute('title', label); button.setAttribute('aria-pressed', String(this.pinned));
+		};
+		sync();
 	}
 
 	/** Category tile (the category's icon and color) and the editable title, which is the note's filename. */

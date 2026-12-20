@@ -1,5 +1,6 @@
 import { resolveTimelineCategory, timelineEventCategoryValue, type TimelineCategory, type TimelineCategoryResolution } from './timeline-categories';
 import { timelineChapterFolder, timelineChapterFolders } from './events/timeline-event';
+import { narrativeLensConditionComplete, type NarrativeLensCondition, type NarrativeLensQuery } from '../binder/narrative-lens';
 
 /**
  * The project Timeline Bases view's model: pure derivation from event-note frontmatter, the effective category
@@ -687,9 +688,6 @@ export interface TimelineFilters {
 	category: string;
 	/** '' = all, a Chapter number, or TIMELINE_FILTER_NONE. */
 	chapter: string;
-	/** '' = all or a TimelineRef key. */
-	character: string;
-	location: string;
 	/** '' = all, a Plotline / Thread ID (of the event's Scene), or TIMELINE_FILTER_NONE. */
 	plotline: string;
 	thread: string;
@@ -699,7 +697,7 @@ export interface TimelineFilters {
 	type: string;
 }
 
-export const EMPTY_TIMELINE_FILTERS: TimelineFilters = { category: '', chapter: '', character: '', location: '', plotline: '', thread: '', project: '', type: '' };
+export const EMPTY_TIMELINE_FILTERS: TimelineFilters = { category: '', chapter: '', plotline: '', thread: '', project: '', type: '' };
 
 /** What an event is: a moment, or a duration (an event that states an End date, including one whose range needs repair). */
 export type TimelineEventType = 'moment' | 'duration';
@@ -723,28 +721,55 @@ export function timelineCategoryId(event: TimelineEventItem): string | null {
 	return event.category.status === 'resolved' ? event.category.category.id : event.category.status === 'unresolved' ? event.category.id : null;
 }
 
+const hasStoryline = (ids: readonly string[], value: string): boolean => value === TIMELINE_FILTER_NONE ? !ids.length : ids.includes(value);
+
 export function timelineEventPassesFilters(event: TimelineEventItem, filters: TimelineFilters): boolean {
 	if (filters.category && (timelineCategoryId(event) ?? TIMELINE_FILTER_NONE) !== filters.category) return false;
 	if (filters.project && event.project?.id !== filters.project) return false;
 	if (filters.type && timelineEventType(event) !== filters.type) return false;
 	if (filters.chapter && timelineChapterValue(event) !== filters.chapter) return false;
-	if (filters.character && !event.characters.some(ref => ref.key === filters.character)) return false;
-	if (filters.location && event.location?.key !== filters.location) return false;
 	for (const [value, ids] of [[filters.plotline, event.plotlines], [filters.thread, event.threads]] as const) {
-		if (value && (value === TIMELINE_FILTER_NONE ? ids.length > 0 : !ids.includes(value))) return false;
+		if (value && !hasStoryline(ids, value)) return false;
 	}
 	return true;
 }
 
 /**
+ * The filter dialog's query over one event: Match all (AND) or Match any (OR) of its complete conditions. `rangeOf` gives
+ * a date condition's half-open range on the display calendar, or null when it can't be read there. An event is inside
+ * when any part of its stated period is, so "1024" may lie in March 1024; one without a placed date never is.
+ * Without storyline data (`storylines` false) no storyline condition matches, "No plotline" included: none is known.
+ */
+export function timelineEventMatches(event: TimelineEventItem, query: NarrativeLensQuery,
+	rangeOf: (condition: NarrativeLensCondition) => { from: number; to: number } | null = () => null, storylines = true): boolean {
+	const conditions = query.conditions.filter(narrativeLensConditionComplete);
+	if (!conditions.length) return false;
+	const test = (condition: NarrativeLensCondition): boolean => {
+		switch (condition.kind) {
+			case 'character': return event.characters.some(ref => ref.key === condition.id);
+			case 'location': return event.location?.key === condition.id;
+			case 'eventPlotline': case 'seriesPlotline': return storylines && hasStoryline(event.plotlines, condition.id);
+			case 'eventThread': case 'seriesThread': return storylines && hasStoryline(event.threads, condition.id);
+			case 'worldDate': {
+				const range = rangeOf(condition), date = event.date;
+				return !!range && !!date && date.start < range.to && date.end > range.from;
+			}
+			default: return false;
+		}
+	};
+	return query.match === 'any' ? conditions.some(test) : conditions.every(test);
+}
+
+/**
  * Plotline or Thread filter choices: every one given (the project's in Storylines order, or the Series storyline
- * entries), then "No plotline"/"No thread" when some event's Scene has none.
+ * entries), then "No plotline"/"No thread" when some event's Scene has none, or always (`none`) for the filter dialog,
+ * whose applied or saved condition keeps its name.
  */
 export function timelineStorylineOptions(records: readonly TimelineStoryline[], events: readonly TimelineEventItem[],
-	kind: 'plotlines' | 'threads'): TimelineFilterOption[] {
+	kind: 'plotlines' | 'threads', none = false): TimelineFilterOption[] {
 	const options: TimelineFilterOption[] = records.map(record => ({ value: record.id, label: record.name,
 		...(record.color ? { color: record.color } : {}), ...(record.detail ? { detail: record.detail } : {}) }));
-	if (records.length && events.some(event => !event[kind].length)) {
+	if (records.length && (none || events.some(event => !event[kind].length))) {
 		options.push({ value: TIMELINE_FILTER_NONE, label: kind === 'plotlines' ? 'No plotline' : 'No thread' });
 	}
 	return options;

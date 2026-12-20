@@ -11,6 +11,8 @@ export interface SearchDropdownIndicator { icon: string; label: string }
  * or `dot`, a Plotline/Thread color dot (hollow without a color, like Plot's storyline dots).
  */
 export type SearchDropdownIcon = { icon: string; color?: string } | { dot: true; color?: string };
+/** Results listed at once; typing narrows the rest. */
+const RESULT_LIMIT = 50;
 export interface SearchDropdownBinding { (): void; refresh(): void; close(): void; dispose(): void; }
 
 /**
@@ -27,10 +29,12 @@ export interface SearchDropdownBinding { (): void; refresh(): void; close(): voi
  * of an Obsidian dialog: the list then waits for a click, typing or an arrow key.
  * An optional queryText reads a completion query from within a value; null leaves ordinary field keys alone and
  * suppresses the dropdown without loading candidates (used for property wikilinks).
+ * An optional `more` words the line shown when the results are cut at `RESULT_LIMIT`.
  */
 export function bindSearchDropdown<T extends { title: string; path: string; detail?: string; indicator?: SearchDropdownIndicator; icon?: SearchDropdownIcon }>(parent: HTMLElement,
 	input: HTMLInputElement | HTMLTextAreaElement, key: string, source: readonly T[] | (() => readonly T[]), choose: (candidate: T) => void,
-	footer?: SearchDropdownFooter, floating: boolean | { anchor: HTMLElement } = false, openOnFocus = true, queryText?: () => string | null): SearchDropdownBinding {
+	footer?: SearchDropdownFooter, floating: boolean | { anchor: HTMLElement } = false, openOnFocus = true, queryText?: () => string | null,
+	more?: (shown: number, total: number) => string): SearchDropdownBinding {
 	const listeners: (() => void)[] = [];
 	let restoringFocus = false;
 	const on = (element: HTMLElement, name: string, callback: EventListener) => { element.addEventListener(name, callback); listeners.push(() => element.removeEventListener(name, callback)); };
@@ -41,7 +45,16 @@ export function bindSearchDropdown<T extends { title: string; path: string; deta
 	results.hidden = true;
 	if (floating) results.setAttribute('popover', 'manual');
 	// HTMLElement exposes hidePopover even on ordinary elements; calling it without the attribute throws.
-	const close = () => { if (floating) results.hidePopover?.(); results.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+	// A floating list is placed once, so scrolling or resizing closes it; listened for only while it is open.
+	let unfollow: (() => void) | null = null;
+	const follow = () => {
+		if (unfollow) return;
+		const document = input.ownerDocument, view = document.defaultView;
+		const dismiss = () => close(), scroll = (event: Event) => { if (!results.contains(event.target as Node)) close(); };
+		document.addEventListener('scroll', scroll, true); view?.addEventListener('resize', dismiss);
+		unfollow = () => { document.removeEventListener('scroll', scroll, true); view?.removeEventListener('resize', dismiss); unfollow = null; };
+	};
+	const close = () => { unfollow?.(); if (floating) results.hidePopover?.(); results.hidden = true; input.setAttribute('aria-expanded', 'false'); };
 	let candidates: readonly T[] | null = null;
 	const titleCounts = new Map<string, number>();
 	const titleKey = (candidate: T) => candidate.detail === undefined ? candidate.title : `${candidate.title}\u0000${candidate.detail}`;
@@ -84,15 +97,18 @@ export function bindSearchDropdown<T extends { title: string; path: string; deta
 		const query = (explicitQuery ?? (input.dataset.showAll === 'true' ? '' : input.value)).trim().toLocaleLowerCase();
 		const matches = (candidates ?? load()).filter(candidate => !query || candidate.title.toLocaleLowerCase().includes(query)
 			|| candidate.path.toLocaleLowerCase().includes(query));
-		for (const candidate of matches.slice(0, 50)) {
+		const shown = matches.slice(0, RESULT_LIMIT);
+		for (const candidate of shown) {
 			const duplicateTitle = (titleCounts.get(titleKey(candidate)) ?? 0) > 1;
 			option(duplicateTitle ? candidate.title + ' — ' + candidate.path : candidate.title, candidate.path, () => choose(candidate),
 				undefined, candidate.indicator, candidate.icon, candidate.detail);
 		}
+		if (more && shown.length < matches.length) results.createDiv({ cls: 'saga-plot-lore-more', text: more(shown.length, matches.length) });
 		if (footer) option(`+ ${footer.label}`, footer.label, footer.action, 'saga-plot-lore-option saga-plot-lore-option-create');
 		results.toggleClass('is-empty', matches.length === 0 && !footer);
 		results.hidden = false; input.setAttribute('aria-expanded', 'true');
 		if (floating) {
+			follow();
 			results.showPopover?.();
 			const anchor = (floating === true ? input : floating.anchor).getBoundingClientRect(), view = input.ownerDocument.defaultView;
 			const width = view?.innerWidth ?? 1000, height = view?.innerHeight ?? 800;
@@ -128,13 +144,6 @@ export function bindSearchDropdown<T extends { title: string; path: string; deta
 		const next = index < 0 ? event.key === 'ArrowDown' ? 0 : options.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length;
 		options[next]?.focus();
 	});
-	if (floating) {
-		const document = input.ownerDocument, view = document.defaultView;
-		const dismiss = () => close();
-		const scroll = (event: Event) => { if (!results.contains(event.target as Node)) close(); };
-		document.addEventListener('scroll', scroll, true); view?.addEventListener('resize', dismiss);
-		listeners.push(() => { document.removeEventListener('scroll', scroll, true); view?.removeEventListener('resize', dismiss); });
-	}
 	const open = () => { input.dataset.showAll = 'true'; load(); render(); input.focus(); };
 	return Object.assign(open, { close, refresh: () => { candidates = null; if (!results.hidden) { load(); render(); } },
 		dispose: () => { close(); for (const remove of listeners) remove(); listeners.length = 0; results.remove(); } });

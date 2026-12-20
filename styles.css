@@ -891,9 +891,9 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 .saga-timeline-event-single-field .saga-timeline-event-search { flex: 1; min-width: 0; }
 .saga-timeline-event-icon[hidden] { display: none; }
 /* Scene options: the name above a muted folder line; the row grows to fit instead of clipping into the next. */
-:is(.saga-timeline-event-modal, .saga-timeline-event-panel, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option.has-detail { height: auto; padding-block: var(--size-2-2); }
-:is(.saga-timeline-event-modal, .saga-timeline-event-panel, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-text { display: flex; flex-direction: column; min-width: 0; line-height: var(--line-height-tight); }
-:is(.saga-timeline-event-modal, .saga-timeline-event-panel, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-detail { overflow: hidden; color: var(--text-muted); font-size: var(--font-ui-smaller); text-overflow: ellipsis; white-space: nowrap; }
+:is(.saga-timeline-event-modal, .saga-timeline-event-panel, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option.has-detail { height: auto; padding-block: var(--size-2-2); }
+:is(.saga-timeline-event-modal, .saga-timeline-event-panel, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-text { display: flex; flex-direction: column; min-width: 0; line-height: var(--line-height-tight); }
+:is(.saga-timeline-event-modal, .saga-timeline-event-panel, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-detail { overflow: hidden; color: var(--text-muted); font-size: var(--font-ui-smaller); text-overflow: ellipsis; white-space: nowrap; }
 .saga-timeline-event-add-scene { flex: none; margin-left: var(--size-4-1); white-space: nowrap; }
 .saga-timeline-event-project { margin-top: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
 .saga-timeline-event-category-icon { display: inline-flex; flex: none; margin-right: var(--size-4-1); }
@@ -906,16 +906,16 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 
 /* Timeline Event Details panel: title and chronology primary, Location/Characters secondary. */
 .saga-timeline-event-panel { gap: var(--size-4-3) !important; }
-:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-create { border-top: 1px solid var(--background-modifier-border); color: var(--text-accent); }
-:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option.has-icon { display: flex; align-items: center; gap: var(--size-4-2); }
-:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-icon { display: inline-flex; flex: none; color: var(--text-muted); }
-:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-icon.has-color { color: var(--saga-option-icon-color); }
+:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-create { border-top: 1px solid var(--background-modifier-border); color: var(--text-accent); }
+:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option.has-icon { display: flex; align-items: center; gap: var(--size-4-2); }
+:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-icon { display: inline-flex; flex: none; color: var(--text-muted); }
+:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-icon.has-color { color: var(--saga-option-icon-color); }
 .saga-plot-lore-option-icon.is-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--saga-option-icon-color, var(--text-faint)); }
 .saga-plot-lore-option-icon.is-dot.is-uncolored { background: transparent; border: 1px solid var(--text-faint); }
-:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-icon svg { width: var(--icon-s); height: var(--icon-s); }
+:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-icon svg { width: var(--icon-s); height: var(--icon-s); }
 .saga-timeline-event-panel .saga-ted-header { display: flex; align-items: center; justify-content: space-between; gap: var(--size-4-2); }
 .saga-timeline-event-panel .saga-ted-kind { color: var(--text-muted); font-size: var(--font-ui-small); font-weight: var(--font-semibold); }
-.saga-timeline-event-panel .saga-ted-actions { display: flex; gap: 2px; }
+.saga-timeline-event-panel .saga-ted-actions { display: flex; gap: var(--size-4-1); }
 .saga-timeline-event-panel .saga-ted-project { display: flex; align-items: center; gap: var(--size-4-1); min-width: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
 .saga-timeline-event-panel .saga-ted-project .saga-ted-row-icon { padding-top: 0; }
 .saga-timeline-event-panel .saga-ted-project-series { overflow: hidden; color: var(--text-faint); text-overflow: ellipsis; white-space: nowrap; }
@@ -964,7 +964,6 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 :is(.saga-timeline-event-panel, .saga-knowledge-workspace, .saga-knowledge-form, .saga-knowledge-inspector, .saga-knowledge-related, .saga-knowledge-event, .saga-relationship-event) .saga-ted-pill-target:focus-visible, :is(.saga-timeline-event-panel, .saga-knowledge-workspace, .saga-knowledge-form, .saga-knowledge-inspector, .saga-knowledge-related, .saga-knowledge-event, .saga-relationship-event) .saga-ted-pill .saga-ted-icon-button:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: 0; border-radius: var(--radius-s); }
 :is(.saga-timeline-event-panel, .saga-knowledge-workspace, .saga-knowledge-form, .saga-knowledge-inspector, .saga-knowledge-related, .saga-knowledge-event, .saga-relationship-event) .saga-ted-icon-button { flex: none; padding: 2px; }
 :is(.saga-timeline-event-panel, .saga-knowledge-workspace, .saga-knowledge-form, .saga-knowledge-inspector, .saga-knowledge-related, .saga-knowledge-event, .saga-relationship-event) .saga-ted-icon-button svg { width: var(--icon-xs); height: var(--icon-xs); }
-.saga-timeline-event-panel .saga-ted-actions .saga-ted-icon-button svg { width: var(--icon-s); height: var(--icon-s); }
 :is(.saga-timeline-event-panel, .saga-knowledge-event, .saga-relationship-event) .saga-ted-add { display: inline-flex; align-items: center; align-self: flex-start; gap: var(--size-4-1); height: auto; min-height: 26px; padding: 0 var(--size-4-2); border: 1px dashed var(--background-modifier-border); border-radius: var(--radius-l); background: transparent; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
 :is(.saga-timeline-event-panel, .saga-knowledge-event, .saga-relationship-event) .saga-ted-add span { display: inline-flex; }
 :is(.saga-timeline-event-panel, .saga-knowledge-event, .saga-relationship-event) .saga-ted-add svg { width: var(--icon-xs); height: var(--icon-xs); color: var(--text-accent); }
@@ -2900,16 +2899,39 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 .saga-plot-panel { overflow: auto; }
 .saga-plot-panel .saga-plot-pinbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--size-4-2); min-height: 24px; margin: 0 0 var(--size-4-1); }
 .saga-plot-panel .saga-plot-pin-status { color: var(--text-accent); font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); }
-.saga-plot-panel .saga-plot-pin-toggle { width: 24px; height: 24px; min-width: 24px; padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; box-shadow: none; color: var(--text-faint); }
-.saga-plot-panel .saga-plot-pin-toggle svg { width: 14px; height: 14px; }
+.saga-plot-panel .saga-plot-pin-toggle { width: 30px; height: 30px; min-width: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-s); background: transparent; box-shadow: none; color: var(--text-muted); }
 .saga-plot-panel .saga-plot-pin-toggle:hover, .saga-plot-panel .saga-plot-pin-toggle:focus-visible { background: var(--background-modifier-hover); color: var(--text-normal); }
-.saga-plot-panel .saga-plot-pinbar.is-pinned .saga-plot-pin-toggle { background: color-mix(in srgb, var(--interactive-accent) 16%, transparent); color: var(--text-accent); }
-:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--size-4-2); margin: 0 0 var(--size-4-2); }
+/* A pin looks like the buttons beside it; pressed, the accent alone marks it (the icon doesn't change). */
+:is(.saga-plot-panel .saga-plot-pin-toggle, .saga-lore-details-panel .saga-lore-pin, .saga-timeline-event-panel .saga-ted-pin)[aria-pressed="true"]:is(*, :hover, :focus-visible) { background: color-mix(in srgb, var(--interactive-accent) 16%, transparent); color: var(--text-accent); }
+/* The context heading's row holds the icon buttons and the pin; the title has the full width below it. The heading and
+   the pin keep their size, and the strip between them gives way (shared/header-actions.ts). */
+:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-header { display: grid; grid-template-columns: minmax(min-content, auto) minmax(0, 1fr) auto; align-items: center; gap: 2px var(--size-4-1); margin: 0 0 var(--size-4-2); }
 :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-kind { grid-column: 1; grid-row: 1; color: var(--text-muted); font-size: var(--font-ui-small); font-weight: var(--font-semibold); }
-:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-title { grid-column: 1; grid-row: 2; min-width: 0; margin: 0; font-size: 1.3rem; font-weight: var(--font-semibold); line-height: var(--line-height-tight); overflow-wrap: anywhere; }
+:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-title { grid-column: 1 / -1; grid-row: 2; min-width: 0; margin: 0; font-size: calc(var(--font-ui-medium) * 1.5); font-weight: var(--font-semibold); line-height: var(--line-height-tight); overflow-wrap: anywhere; }
 .saga-plot-title button.saga-plot-rename-title { display: inline; height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; color: inherit; font: inherit; text-align: inherit; white-space: normal; overflow-wrap: anywhere; }
 .saga-plot-title button.saga-plot-rename-title:focus-visible { outline: 2px solid var(--background-modifier-border-focus); }
-:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-header .saga-plot-actions { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+/* Laid out from the right, so a button that doesn't fit leaves at the left, behind the heading. It scrolls with the wheel
+   and keyboard focus but shows no scrollbar; the padding, taken back by the margin, keeps focus outlines whole. */
+.saga-header-actions { position: relative; grid-column: 2; grid-row: 1; display: flex; justify-content: flex-end; min-width: 0; margin: -3px; }
+.saga-header-actions-scroll { position: relative; z-index: 1; min-width: 0; padding: 3px; overflow: auto hidden; direction: rtl; scrollbar-width: none; scroll-padding-inline: min(24px, 25%); }
+.saga-header-actions-scroll::-webkit-scrollbar { display: none; }
+.saga-header-actions-scroll > .saga-plot-actions { width: max-content; direction: ltr; }
+/* Where buttons are hidden, even partly, they fade out beside a faint warning line with a soft falloff: a hint, not a mark. */
+.saga-header-actions::before, .saga-header-actions::after {
+	content: ''; position: absolute; inset-block: 5px; width: 10px; opacity: 0; pointer-events: none; transition: opacity 150ms ease;
+	background: linear-gradient(to var(--saga-header-glow-to), color-mix(in srgb, var(--text-warning) 60%, transparent) 1px, color-mix(in srgb, var(--text-warning) 14%, transparent) 1px, transparent);
+	-webkit-mask-image: linear-gradient(transparent, #000 35%, #000 65%, transparent); mask-image: linear-gradient(transparent, #000 35%, #000 65%, transparent);
+}
+.saga-header-actions::before { --saga-header-glow-to: right; left: 3px; }
+.saga-header-actions::after { --saga-header-glow-to: left; right: 3px; }
+.saga-header-actions.is-hidden-left::before, .saga-header-actions.is-hidden-right::after { opacity: 1; }
+.saga-header-actions.is-hidden-left > .saga-header-actions-scroll { --saga-header-fade-left: min(24px, 33%); }
+.saga-header-actions.is-hidden-right > .saga-header-actions-scroll { --saga-header-fade-right: min(24px, 33%); }
+.saga-header-actions:is(.is-hidden-left, .is-hidden-right) > .saga-header-actions-scroll {
+	-webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--saga-header-fade-left, 0px), #000 calc(100% - var(--saga-header-fade-right, 0px)), transparent 100%);
+	mask-image: linear-gradient(to right, transparent 0, #000 var(--saga-header-fade-left, 0px), #000 calc(100% - var(--saga-header-fade-right, 0px)), transparent 100%);
+}
+@media (prefers-reduced-motion: reduce) { .saga-header-actions::before, .saga-header-actions::after { transition: none; } }
 
 .saga-binder-rename-input { margin: 1rem 0; }
 .saga-binder-rename-input input { width: 100%; }
@@ -2932,12 +2954,12 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-control, :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-row input, :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-row textarea, :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-row select { width: 100%; min-width: 0; }
 .saga-plot-panel .saga-plot-wide-control { display: block; width: 100%; min-height: 4.3em; padding: var(--size-4-1) var(--size-4-2); resize: vertical; line-height: var(--line-height-normal); }
 :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-actions { display: flex; align-items: center; justify-content: end; gap: var(--size-4-1); }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-icon-button { width: 30px; height: 30px; min-width: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-icon-button:hover, :is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-icon-button:focus-visible { color: var(--text-normal); }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-quiet-icon { width: 22px; height: 22px; min-width: 22px; padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; box-shadow: none; color: var(--text-muted); }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-quiet-icon svg { width: 14px; height: 14px; }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-quiet-icon:hover, :is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-quiet-icon:focus-visible { background: var(--background-modifier-hover); color: var(--text-normal); }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog) .saga-plot-quiet-icon:disabled { opacity: 0.4; cursor: default; background: transparent; }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-icon-button { width: 30px; height: 30px; min-width: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-icon-button:hover, :is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-icon-button:focus-visible { color: var(--text-normal); }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-quiet-icon { width: 22px; height: 22px; min-width: 22px; padding: 0; border: 0; border-radius: var(--radius-s); background: transparent; box-shadow: none; color: var(--text-muted); }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-quiet-icon svg { width: 14px; height: 14px; }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-quiet-icon:hover, :is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-quiet-icon:focus-visible { background: var(--background-modifier-hover); color: var(--text-normal); }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-history-overlay, .saga-lens-dialog, .saga-event-timeline .saga-et-choice) .saga-plot-quiet-icon:disabled { opacity: 0.4; cursor: default; background: transparent; }
 .saga-plot-panel .saga-plot-values { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-1); }
 .saga-plot-panel .saga-plot-lore-rows { padding: var(--size-4-2) 0; }
 :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-row { position: relative; grid-template-columns: minmax(9ch, 11ch) minmax(0, 1fr) 26px; align-items: center; margin: var(--size-4-1) 0; }
@@ -2952,19 +2974,19 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 :is(.saga-plot-panel, .saga-lore-details-panel) :is(.saga-plot-lore-item, .saga-plot-relationship-pill, .saga-plot-beat-pill) .saga-plot-quiet-icon:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: 0; }
 :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); }
 :is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-add { justify-self: end; color: var(--text-accent); }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-search-host, .saga-timeline-event-modal .saga-plot-search-host, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find) .saga-plot-search-host { position: relative; }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-results, .saga-timeline-event-modal .saga-plot-lore-results, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find) .saga-plot-lore-results { position: absolute; z-index: var(--layer-popover, 100); top: calc(100% - 1px); left: 0; right: 0; max-height: min(13rem, 40vh); overflow: auto; padding: var(--size-4-1); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-results[hidden], .saga-timeline-event-modal .saga-plot-lore-results[hidden], :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find) .saga-plot-lore-results[hidden] { display: none; }
-:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option, .saga-timeline-event-modal .saga-plot-lore-option, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option { display: block; width: 100%; min-height: 28px; padding: 2px var(--size-4-2); border: 0; background: transparent; text-align: left; white-space: normal; }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-search-host, .saga-timeline-event-modal .saga-plot-search-host, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find) .saga-plot-search-host { position: relative; }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-results, .saga-timeline-event-modal .saga-plot-lore-results, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find) .saga-plot-lore-results { position: absolute; z-index: var(--layer-popover, 100); top: calc(100% - 1px); left: 0; right: 0; max-height: min(13rem, 40vh); overflow: auto; padding: var(--size-4-1); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-results[hidden], .saga-timeline-event-modal .saga-plot-lore-results[hidden], :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find) .saga-plot-lore-results[hidden] { display: none; }
+:is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option, .saga-timeline-event-modal .saga-plot-lore-option, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option { display: block; width: 100%; min-height: 28px; padding: 2px var(--size-4-2); border: 0; background: transparent; text-align: left; white-space: normal; }
 :is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog) .saga-plot-lore-option:hover, :is(.saga-plot-panel, .saga-lore-details-panel, .saga-maps-location-modal, .saga-add-lore-modal, .saga-add-scene-modal, .saga-lens-dialog) .saga-plot-lore-option:focus-visible,
 .saga-timeline-event-modal .saga-plot-lore-option:hover, .saga-timeline-event-modal .saga-plot-lore-option:focus-visible,
-:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option:hover, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option:focus-visible { background: var(--background-modifier-hover); }
+:is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option:hover, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option:focus-visible { background: var(--background-modifier-hover); }
 .saga-maps-location-picker .saga-plot-search-host > input { width: 100%; }
 .saga-maps-location-picker .saga-plot-lore-results[popover] { position: fixed; inset: auto; margin: 0; }
 /* Narrative lens pickers float in the top layer, so the dialog never clips their lists. */
 .saga-lens-dialog .saga-plot-lore-results[popover] { position: fixed; inset: auto; margin: 0; }
-:is(.saga-lens-dialog, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option { color: var(--text-normal); box-shadow: none; }
-:is(.saga-lens-dialog, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-results.is-empty::after { content: 'No matches'; display: block; padding: var(--size-4-1) var(--size-4-2); color: var(--text-faint); font-size: var(--font-ui-small); }
+:is(.saga-lens-dialog, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option { color: var(--text-normal); box-shadow: none; }
+:is(.saga-lens-dialog, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-results.is-empty::after { content: 'No matches'; display: block; padding: var(--size-4-1) var(--size-4-2); color: var(--text-faint); font-size: var(--font-ui-small); }
 .saga-maps-location-picker .saga-plot-lore-option { color: var(--text-normal); box-shadow: none; }
 .saga-maps-location-picker .saga-plot-lore-results.is-empty::after { content: 'No matching locations'; display: block; padding: var(--size-4-1) var(--size-4-2); color: var(--text-faint); font-size: var(--font-ui-small); }
 .saga-maps-location-modal .saga-maps-folder-field { width: min(22rem, 100%); min-width: 0; }
@@ -2999,10 +3021,10 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 .saga-plot-panel .saga-plot-tension .saga-plot-quiet-icon { flex: none; }
 .saga-plot-panel .saga-plot-tension-row.is-unset .saga-plot-tension-slider { opacity: 0.6; }
 .saga-plot-panel .saga-plot-tension-note { flex: 1 0 100%; color: var(--text-warning); font-size: var(--font-ui-smaller); }
-:is(.saga-plot-panel, .saga-lens-dialog) .saga-plot-pov-values { position: relative; min-width: 0; }
-:is(.saga-plot-panel, .saga-lens-dialog) .saga-plot-pov-control { display: flex; align-items: center; gap: 1px; min-height: 34px; padding: 0 3px 0 var(--size-4-2); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-secondary); }
-:is(.saga-plot-panel, .saga-lens-dialog) .saga-plot-pov-control input { flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; }
-:is(.saga-plot-panel, .saga-lens-dialog) .saga-plot-pov-control .saga-plot-quiet-icon { flex: 0 0 22px; }
+:is(.saga-plot-panel, .saga-lens-dialog, .saga-event-timeline) .saga-plot-pov-values { position: relative; min-width: 0; }
+:is(.saga-plot-panel, .saga-lens-dialog, .saga-event-timeline) .saga-plot-pov-control { display: flex; align-items: center; gap: 1px; min-height: 34px; padding: 0 3px 0 var(--size-4-2); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-secondary); }
+:is(.saga-plot-panel, .saga-lens-dialog, .saga-event-timeline) .saga-plot-pov-control input { flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; }
+:is(.saga-plot-panel, .saga-lens-dialog, .saga-event-timeline) .saga-plot-pov-control .saga-plot-quiet-icon { flex: 0 0 22px; }
 .saga-plot-panel .saga-plot-point-glyph { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--saga-plot-semantic-color, var(--interactive-accent)) 12%, var(--background-secondary)); color: var(--saga-plot-semantic-color, var(--interactive-accent)); }
 .saga-plot-panel .saga-plot-object-row { display: flex; justify-content: flex-start; align-items: center; gap: var(--size-4-2); width: 100%; height: auto; min-height: 32px; padding: var(--size-4-1) var(--size-4-2); border: 0; border-radius: var(--radius-s); background: transparent; box-shadow: none; text-align: left; }
 .saga-plot-panel .saga-plot-object-row + .saga-plot-object-row { border-block-start: 1px solid color-mix(in srgb, var(--background-modifier-border) 55%, transparent); }
@@ -3254,11 +3276,11 @@ body [data-saga-rail-host] .saga-rail-bridged::-webkit-scrollbar-track {
 .saga-plot-panel :is(.saga-plot-header, .saga-plot-beat-actions) .saga-plot-icon-button:active { background: var(--background-modifier-active-hover, var(--background-modifier-hover)); }
 .saga-plot-panel :is(.saga-plot-header, .saga-plot-beat-actions) .saga-plot-icon-button:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: 1px; box-shadow: none; }
 .saga-plot-panel :is(.saga-plot-header, .saga-plot-beat-actions) .saga-plot-icon-button[aria-pressed="true"] { background: color-mix(in srgb, var(--interactive-accent) 16%, transparent); color: var(--text-accent); }
-.saga-plot-panel .saga-plot-header .saga-plot-pinbar { grid-column: 2; grid-row: 1; min-height: 20px; margin: 0; }
-.saga-plot-panel .saga-plot-title { font-size: 1.5em; }
+.saga-plot-panel .saga-plot-header .saga-plot-pinbar { grid-column: 3; grid-row: 1; min-height: 20px; margin: 0; }
+/* A narrow panel gives the pin's words to the buttons; the pressed pin still shows the state and names it. */
+@container saga-plot (max-width: 24em) { .saga-plot-panel .saga-plot-header .saga-plot-pin-status { display: none; } }
 .saga-plot-panel .saga-plot-beat-placement .saga-plot-row-label { display: inline-flex; align-items: center; gap: var(--size-4-1); }
 .saga-plot-panel .saga-plot-beat-placement .saga-plot-row-label svg { width: 14px; height: 14px; vertical-align: middle; }
-.saga-plot-panel .saga-plot-header .saga-plot-actions { grid-row: 2; }
 .saga-plot-panel :is(.saga-plot-fold, .saga-plot-storylines), .saga-lore-details-panel .saga-plot-fold {
 	margin-block: 0 var(--size-4-1); padding: 0; border: 1px solid var(--background-modifier-border);
 	border-radius: var(--radius-m); background: transparent; min-width: 0;
@@ -3970,10 +3992,10 @@ button.saga-bs-row-more { flex: none; }
 	.saga-story-inspector .saga-story-inspector-overview > .saga-story-icon-tile { display: none; }
 }
 /* Plot and Add timeline event lore pickers: a candidate the scene already mentions carries a compact right-hand indicator. */
-:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option.has-indicator, .saga-timeline-event-modal .saga-plot-lore-option.has-indicator, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option.has-indicator { display: flex; align-items: center; gap: var(--size-4-2); }
-:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option-label, .saga-timeline-event-modal .saga-plot-lore-option-label, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-label { flex: 1 1 auto; min-width: 0; }
-:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option-indicator, .saga-timeline-event-modal .saga-plot-lore-option-indicator, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-indicator { display: inline-flex; flex: none; color: var(--text-muted); }
-:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option-indicator svg, .saga-timeline-event-modal .saga-plot-lore-option-indicator svg, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-option-indicator svg { width: var(--icon-xs); height: var(--icon-xs); }
+:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option.has-indicator, .saga-timeline-event-modal .saga-plot-lore-option.has-indicator, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option.has-indicator { display: flex; align-items: center; gap: var(--size-4-2); }
+:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option-label, .saga-timeline-event-modal .saga-plot-lore-option-label, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-label { flex: 1 1 auto; min-width: 0; }
+:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option-indicator, .saga-timeline-event-modal .saga-plot-lore-option-indicator, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-indicator { display: inline-flex; flex: none; color: var(--text-muted); }
+:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-lore-option-indicator svg, .saga-timeline-event-modal .saga-plot-lore-option-indicator svg, :is(.saga-timeline-event-panel, .saga-maps-timeline, .saga-atlas-find, .saga-lens-dialog, .saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-option-indicator svg { width: var(--icon-xs); height: var(--icon-xs); }
 
 /* Project Timeline Bases view. Every selector is scoped under .saga-event-timeline (Obsidian's
    button:not(.clickable-icon) outranks a single class). Category color (--saga-et-color, set inline with
@@ -4000,7 +4022,8 @@ button.saga-bs-row-more { flex: none; }
 }
 :is(.saga-event-timeline .saga-et-search, .saga-maps-view .saga-maps-search):focus-within { border-color: var(--interactive-accent); }
 .saga-event-timeline .saga-et-search-icon { display: inline-flex; color: var(--text-faint); }
-.saga-event-timeline .saga-et-search-icon svg { width: 1rem; height: 1rem; }
+.saga-event-timeline .saga-et-search-icon { flex: none; }
+.saga-event-timeline .saga-et-search-icon svg { width: 16px; height: 16px; }
 :is(.saga-event-timeline .saga-et-search, .saga-maps-view .saga-maps-search) input { flex: 1 1 auto; min-width: 0; border: none; background: transparent; box-shadow: none; padding-left: 0; }
 .saga-event-timeline .saga-et-match-count { color: var(--text-muted); font-size: var(--font-ui-smaller); white-space: nowrap; }
 .saga-event-timeline .saga-et-icon-button.is-active { color: var(--text-on-accent); background: var(--interactive-accent); }
@@ -4022,6 +4045,27 @@ button.saga-bs-row-more { flex: none; }
 	position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer;
 	border: 0; box-shadow: none; appearance: none;
 }
+/* Chapter and Learner: Saga's search field (`.saga-plot-pov-control`), sized for the toolbar. */
+.saga-event-timeline .saga-et-choice { flex: 0 1 176px; min-width: 118px; }
+.saga-event-timeline .saga-et-choice .saga-plot-pov-control { min-height: 0; height: var(--input-height); box-sizing: border-box; border-radius: var(--input-radius); background: var(--background-primary); }
+.saga-event-timeline .saga-et-choice .saga-plot-pov-control:focus-within { border-color: var(--interactive-accent); }
+.saga-event-timeline .saga-et-choice.is-active .saga-plot-pov-control { border-color: var(--interactive-accent); }
+.saga-event-timeline .saga-et-choice .saga-plot-pov-control input { width: 0; height: 100%; padding: 0; color: var(--text-normal); font-size: var(--font-ui-small); text-overflow: ellipsis; }
+.saga-event-timeline .saga-et-choice .saga-plot-pov-control input::placeholder { color: var(--text-normal); }
+.saga-event-timeline .saga-et-choice .saga-plot-pov-control input:is(:hover, :focus, :focus-visible) { border: 0; outline: none; background: transparent; box-shadow: none; }
+.saga-event-timeline .saga-et-choice .saga-plot-quiet-icon[hidden] { display: none; }
+.saga-event-timeline .saga-et-choice input::-webkit-search-cancel-button { display: none; }
+.saga-event-timeline .saga-plot-lore-results[popover] { min-width: min(280px, calc(100vw - 16px)); }
+/* Results cut at the list's limit (an opt-in line of the shared search dropdown). */
+.saga-plot-lore-results > .saga-plot-lore-more { padding: var(--size-4-1) var(--size-4-2); border-top: 1px solid var(--background-modifier-border); color: var(--text-faint); font-size: var(--font-ui-smaller); }
+/* Opens the filter dialog; applied conditions show as Scene overview's Filter does (accent and count). */
+.saga-event-timeline .saga-et-filter-button { display: inline-flex; flex: none; align-items: center; gap: var(--size-2-3); white-space: nowrap; font-size: var(--font-ui-small); }
+.saga-event-timeline .saga-et-filter-button-icon { display: inline-flex; }
+.saga-event-timeline .saga-et-filter-button-icon svg { width: var(--icon-s); height: var(--icon-s); }
+.saga-event-timeline .saga-et-filter-button-count { font-variant-numeric: tabular-nums; }
+.saga-event-timeline .saga-et-filter-button-count:empty { display: none; }
+.saga-event-timeline .saga-et-filter-button.is-active { color: var(--text-accent); background: color-mix(in srgb, var(--interactive-accent) 12%, var(--interactive-normal)); }
+.saga-event-timeline .saga-et-filter-button:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: 1px; }
 :is(.saga-event-timeline .saga-et-zoom, .saga-maps-view .saga-maps-zoom, .saga-relationships-view .saga-maps-zoom) {
 	display: inline-flex; align-items: center; gap: var(--size-2-1); padding: 0 var(--size-2-1);
 	border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s);
@@ -4046,37 +4090,52 @@ button.saga-bs-row-more { flex: none; }
 .saga-event-timeline button.saga-et-view-button.is-active, .saga-event-timeline button.saga-et-view-button.is-active:hover { background: var(--interactive-accent); color: var(--text-on-accent); cursor: default; }
 .saga-event-timeline button.saga-et-view-button:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: 1px; box-shadow: none; }
 .saga-event-timeline .saga-et-view-button svg { width: 16px; height: 16px; }
-/* The top row stays one line as the workspace narrows (e.g. when the Event Details panel opens): search and the
-   filter selects shrink first (selects truncate their text), zoom and the order switch keep their size. Only a
-   genuinely narrow Timeline (container query on its own width) lets the row wrap. */
+/* The top row stays one line as the workspace narrows (e.g. when the Event Details panel opens). The search field takes
+   only what the other controls leave, so it gives way first, then the filter boxes (truncating their text). When that
+   isn't enough, `TimelineToolbarFit` measures and tightens: is-compact, is-tight, and only then is-crowded, which wraps.
+   Sizes are px: rem grows with the text size and wrapped the row long before it was full. */
 .saga-event-timeline { container-type: inline-size; }
 .saga-event-timeline .saga-et-toolbar-row:first-child { flex-wrap: nowrap; min-width: 0; }
-.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-search { flex: 1 1 14rem; min-width: 7.5rem; }
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-search { flex: 1 1 0; min-width: 205px; max-width: 400px; }
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-search input { flex: 1 1 0; width: 0; min-width: 36px; }
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-search .saga-et-icon-button { flex: none; }
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-match-count { flex: none; }
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-match-count:empty { display: none; }
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-filter { min-width: 80px; }
 .saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-filters { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
 /* Each filter box is as wide as the choice it shows (not its longest option) and never grows, so search gets the
    free space; crowded, they shrink to an ellipsis. */
 .saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-zoom, .saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-mode { flex: none; }
 :is(.saga-event-timeline, .saga-relationships-view) .saga-et-mode-button { white-space: nowrap; }
-/* New event: just left of the order switch (taking its push to the right), its size kept like zoom and the switch; icon only when narrow. */
-.saga-event-timeline .saga-et-new-event + .saga-et-mode { margin-left: 0; }
-.saga-event-timeline .saga-et-new-event { display: inline-flex; flex: none; align-items: center; margin-left: auto; gap: var(--size-2-3); white-space: nowrap; font-size: var(--font-ui-small); }
+/* Search and the filters stand at the left; zoom, New event and the order switch at the right, zoom taking the push. */
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-zoom { margin-left: auto; }
+.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-zoom ~ .saga-et-mode { margin-left: 0; }
+/* New event: just left of the order switch, its size kept like zoom and the switch; icon only. */
+.saga-event-timeline .saga-et-new-event { display: inline-flex; flex: none; align-items: center; gap: var(--size-2-3); white-space: nowrap; font-size: var(--font-ui-small); }
 .saga-event-timeline .saga-et-new-event-icon { display: inline-flex; }
-.saga-event-timeline .saga-et-new-event-icon svg { width: 1rem; height: 1rem; }
+.saga-event-timeline .saga-et-new-event-icon svg { width: 16px; height: 16px; }
 @container (max-width: 44rem) {
-	.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-match-count:empty { display: none; }
-	:is(.saga-event-timeline .saga-et-zoom-label, .saga-maps-view .saga-maps-zoom-label, .saga-relationships-view .saga-maps-zoom-label) { min-width: 2.75rem; }
-	.saga-event-timeline .saga-et-mode-button { padding: var(--size-2-2) var(--size-4-2); }
-	.saga-event-timeline .saga-et-new-event-label { display: none; }
+	:is(.saga-maps-view .saga-maps-zoom-label, .saga-relationships-view .saga-maps-zoom-label) { min-width: 2.75rem; }
 }
-/* The top row's controls overflowed one line (measured, `fitToolbar`): wrap like a narrow Timeline. */
-.saga-event-timeline.is-crowded .saga-et-toolbar-row:first-child { flex-wrap: wrap; }
+.saga-event-timeline .saga-et-zoom-label { min-width: 48px; }
+/* Compact: the Filter button keeps its icon and count, the order switch and zoom lose spare room. */
+.saga-event-timeline.is-compact .saga-et-filter-button-label { display: none; }
+.saga-event-timeline.is-compact .saga-et-filter-button { padding-inline: var(--size-4-2); }
+.saga-event-timeline.is-compact .saga-et-mode-button { padding: var(--size-2-2) var(--size-4-2); }
+.saga-event-timeline.is-compact .saga-et-zoom-label { min-width: 40px; }
+.saga-event-timeline.is-compact .saga-et-toolbar-row:first-child .saga-et-search { min-width: 186px; }
+.saga-event-timeline.is-compact .saga-et-search .saga-et-icon-button { padding: 2px; }
+/* Tight: the zoom percentage and the match count go, their buttons stay; everything stands closer. */
+.saga-event-timeline.is-tight .saga-et-toolbar-row:first-child { gap: var(--size-4-1); }
+.saga-event-timeline.is-tight .saga-et-toolbar-row:first-child .saga-et-filters { gap: var(--size-4-1); }
+.saga-event-timeline.is-tight .saga-et-zoom-label { display: none; }
+.saga-event-timeline.is-tight .saga-et-mode-button { padding-inline: var(--size-2-3); }
+.saga-event-timeline.is-tight .saga-et-toolbar-row:first-child .saga-et-search { min-width: 130px; gap: 2px; }
+.saga-event-timeline.is-tight:not(.is-crowded) .saga-et-match-count { display: none; }
+/* Crowded: nothing is left to give, so the row wraps, search first on its own line and at full width. */
+.saga-event-timeline.is-crowded .saga-et-toolbar-row:first-child { flex-wrap: wrap; gap: var(--size-4-2); }
 .saga-event-timeline.is-crowded .saga-et-toolbar-row:first-child .saga-et-search { flex-basis: 100%; max-width: none; }
 .saga-event-timeline.is-crowded .saga-et-toolbar-row:first-child .saga-et-filters { flex-wrap: wrap; }
-@container (max-width: 34rem) {
-	.saga-event-timeline .saga-et-toolbar-row:first-child { flex-wrap: wrap; }
-	.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-search { flex-basis: 100%; max-width: none; }
-	.saga-event-timeline .saga-et-toolbar-row:first-child .saga-et-filters { flex: 1 1 100%; }
-}
 .saga-event-timeline .saga-et-facets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-2-3) var(--size-4-3); flex: 1 1 auto; min-width: 0; }
 .saga-event-timeline .saga-et-facet { display: flex; align-items: center; gap: var(--size-2-3); min-width: 0; max-width: 100%; }
 /* Expanded groups share the row and each keeps its chips on one line that scrolls sideways. */
@@ -4244,6 +4303,24 @@ button.saga-bs-row-more { flex: none; }
 .saga-event-timeline .saga-et-event.is-duration-tile { gap: var(--size-2-2); padding: 0 var(--size-2-3); }
 .saga-event-timeline .saga-et-event.is-duration-bar { height: 10px; padding: 0; border-color: transparent; border-radius: 5px; background: color-mix(in srgb, var(--saga-et-color) 70%, transparent); }
 .saga-event-timeline .saga-et-event.is-duration-bar:hover { border-color: transparent; background: var(--saga-et-color); }
+/* Cut by a date range: the side just ends, without the corner and border that close a real end. */
+.saga-event-timeline .saga-et-event.saga-et-duration.is-cut-start { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.saga-event-timeline .saga-et-event.saga-et-duration.is-cut-end { border-right-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+/* A long gap drawn shortened: a quiet band between dashed edges, named on the axis; the name shows true scale. */
+.saga-event-timeline .saga-et-break {
+	position: absolute; left: var(--saga-et-x); width: var(--saga-et-width); top: 0; bottom: 0; box-sizing: border-box;
+	border-inline: 1px dashed var(--background-modifier-border-hover);
+	background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--background-modifier-border) 45%, transparent) 7px 8px);
+}
+.saga-event-timeline button.saga-et-break-label {
+	position: absolute; left: var(--saga-et-x); top: var(--saga-et-axis, 50%); z-index: 1; max-width: calc(var(--saga-et-width) - 8px); height: 24px; padding: 0 8px; overflow: hidden; transform: translate(-50%, -50%);
+	border: 1px solid var(--background-modifier-border-hover); border-radius: 12px; background: var(--background-primary); box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.saga-event-timeline button.saga-et-break-label:hover { background: var(--background-secondary); color: var(--text-normal); }
+.saga-event-timeline button.saga-et-break-label:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: 1px; }
+.saga-event-timeline .saga-et-minimap-break { position: absolute; left: var(--saga-et-left); width: var(--saga-et-width); top: 0; bottom: 0; border-inline: 1px dashed var(--background-modifier-border-hover); }
+.saga-event-timeline .saga-et-gap-toggle[hidden] { display: none; }
+.saga-event-timeline .saga-et-gap-toggle.is-active { color: var(--text-accent); background: color-mix(in srgb, var(--interactive-accent) 12%, transparent); }
 .saga-event-timeline .saga-et-duration-end {
 	position: absolute; left: var(--saga-et-x); top: var(--saga-et-top); width: 7px; height: 7px; transform: translate(-50%, -50%);
 	border-radius: 50%; background: var(--saga-et-color); pointer-events: none;
@@ -5479,10 +5556,10 @@ button.saga-bs-row-more { flex: none; }
 
 /* Lore Details shares Scene Details' compact rows and Geography's field controls. */
 .saga-lore-details-panel { overflow: auto; }
-.saga-lore-details-panel .saga-lore-pin { grid-column: 2; grid-row: 1; justify-self: end; }
-.saga-lore-details-panel .saga-lore-pin[aria-pressed="true"] { color: var(--text-accent); background: var(--background-modifier-hover); }
-.saga-lore-details-panel .saga-lore-geographical-information { grid-column: 2; grid-row: 1; justify-self: end; margin-inline-end: calc(var(--icon-size, 18px) + var(--size-4-4)); }
-.saga-lore-details-panel .saga-plot-header .saga-plot-actions { grid-row: 2; }
+.saga-lore-details-panel .saga-lore-pin { grid-column: 3; grid-row: 1; }
+/* Lore Details' and Event details' header buttons take Plot's size, so the three inspector headers match. */
+.saga-lore-details-panel .saga-plot-header .saga-plot-quiet-icon, .saga-timeline-event-panel .saga-ted-actions .saga-ted-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; min-width: 30px; padding: 0; }
+:is(.saga-plot-panel, .saga-lore-details-panel) .saga-plot-header :is(.saga-plot-icon-button, .saga-plot-pin-toggle) svg, .saga-timeline-event-panel .saga-ted-actions .saga-ted-icon-button svg { width: var(--icon-m, 18px); height: var(--icon-m, 18px); }
 .saga-lore-details-panel .saga-plot-row { grid-template-columns: minmax(9ch, 11ch) minmax(0, 1fr); }
 :is(.saga-lore-details-panel, .saga-maps-location-gallery) .saga-lore-gallery-actions, :is(.saga-lore-details-panel, .saga-maps-location-gallery) .saga-lore-image-navigation { display: flex; align-items: center; justify-content: center; gap: var(--size-4-2); }
 :is(.saga-lore-details-panel, .saga-maps-location-gallery) .saga-lore-gallery-actions { justify-content: end; }
@@ -6703,7 +6780,7 @@ button.saga-bs-row-more { flex: none; }
 .saga-scene-overview-modal .saga-so-segmented button { height: 26px; padding: 0 var(--size-4-3); border: 0; background: transparent; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-small); }
 .saga-scene-overview-modal .saga-so-segmented button.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
 /* The picker list floats in the top layer under its field, so the dialog edge never clips it. */
-:is(.saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview) .saga-plot-lore-results[popover] { position: fixed; inset: auto; margin: 0; }
+:is(.saga-scene-overview-modal, .saga-knowledge-form, .saga-restructuring-review, .saga-knowledge-related, .saga-knowledge-workspace, .saga-relationships-view, .saga-snapshots, .saga-chapter-overview, .saga-event-timeline) .saga-plot-lore-results[popover] { position: fixed; inset: auto; margin: 0; }
 /* Resolved lore pills (POV, Characters, Locations, Lore) and chosen values carry a faint Saga accent, like the Timeline event pills. */
 :is(.saga-scene-overview .saga-so-chip.is-lore:not(.is-unresolved), .saga-scene-overview-modal .saga-so-chip) { border-color: color-mix(in srgb, var(--interactive-accent) 22%, var(--background-modifier-border)); background: color-mix(in srgb, var(--interactive-accent) 6%, var(--background-secondary)); }
 .saga-scene-overview-modal .saga-so-modal-summary { padding: var(--size-4-2) var(--size-4-3); border-radius: var(--radius-m); background: var(--background-secondary); font-size: var(--font-ui-small); }
@@ -7143,6 +7220,46 @@ button.saga-bs-row-more { flex: none; }
 .saga-lens-range { display: flex; align-items: center; gap: 6px; }
 .saga-lens-range .saga-lens-select { width: auto; flex: 1 1 0; }
 .saga-lens-range-to { color: var(--text-muted); }
+/* A date range: its two ends need the dialog's width, so the fields sit below the label. */
+.saga-lens-condition.is-dates { grid-template-columns: minmax(0, 1fr) auto; }
+.saga-lens-condition.is-dates > .saga-lens-condition-control { grid-column: 1 / -1; grid-row: 2; gap: 6px; }
+/* A line below a condition: a range's calendar, or why the condition can't match. */
+.saga-lens-date-note { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+/* The range's two fields read as one, with the calendar's button at their end (timeline/calendar/calendar-range-picker.ts). */
+.saga-date-range { position: relative; }
+.saga-date-range-fields { display: flex; align-items: stretch; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-secondary); }
+.saga-date-field { position: relative; display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; padding: 4px 24px 4px 10px; border-radius: var(--radius-m); }
+.saga-date-field + .saga-date-field { border-left: 1px solid var(--background-modifier-border); border-radius: 0; }
+.saga-date-field.is-current { box-shadow: inset 0 -2px 0 var(--interactive-accent); }
+.saga-date-field.is-invalid { box-shadow: inset 0 -2px 0 var(--text-error); }
+.saga-date-field-name { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.saga-date-range .saga-date-field > input { width: 100%; height: auto; min-width: 0; padding: 1px 0; border: 0; background: transparent; box-shadow: none; color: var(--text-normal); font-size: var(--font-ui-small); }
+.saga-date-range .saga-date-field > input:is(:hover, :focus, :focus-visible) { outline: none; background: transparent; box-shadow: none; }
+.saga-date-field:focus-within { box-shadow: inset 0 -2px 0 var(--interactive-accent); }
+.saga-date-field-clear { position: absolute; inset-block-end: 5px; right: 4px; padding: 1px; }
+.saga-date-field-clear svg { width: 14px; height: 14px; }
+.saga-date-field-clear[hidden] { display: none; }
+.saga-date-range-open { flex: none; align-self: stretch; align-items: center; padding: 0 9px; border-left: 1px solid var(--background-modifier-border); border-radius: 0; }
+.saga-date-calendar { position: fixed; inset: auto; margin: 0; width: 280px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-l); color: var(--text-normal); }
+.saga-date-calendar[hidden] { display: none; }
+.saga-date-calendar-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.saga-date-calendar button.saga-date-title { flex: 1; height: 28px; padding: 0 8px; border: 0; background: transparent; box-shadow: none; color: var(--text-normal); font-size: var(--font-ui-small); font-weight: var(--font-semibold); }
+.saga-date-calendar button.saga-date-title:not(:disabled):hover { background: var(--background-modifier-hover); }
+.saga-date-calendar button.saga-date-title:disabled { opacity: 1; cursor: default; }
+.saga-date-grid { display: grid; grid-template-columns: repeat(var(--saga-date-columns), minmax(0, 1fr)); gap: 2px 0; max-height: 260px; overflow-y: auto; }
+.saga-date-weekday { padding: 2px 0; color: var(--text-faint); font-size: var(--font-ui-smaller); text-align: center; }
+.saga-date-calendar button.saga-date-cell { position: relative; justify-content: center; height: 30px; min-width: 0; padding: 0 4px; border: 0; border-radius: var(--radius-s); background: transparent; box-shadow: none; color: var(--text-normal); font-size: var(--font-ui-small); font-variant-numeric: tabular-nums; }
+.saga-date-calendar button.saga-date-cell:hover { background: var(--background-modifier-hover); }
+.saga-date-calendar button.saga-date-cell.is-inside { border-radius: 0; background: color-mix(in srgb, var(--interactive-accent) 18%, transparent); }
+.saga-date-calendar button.saga-date-cell.is-chosen { border-radius: var(--radius-s); background: var(--interactive-accent); color: var(--text-on-accent); }
+.saga-date-calendar button.saga-date-cell.is-marked::after { content: ''; position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; border-radius: 50%; transform: translateX(-50%); background: var(--text-faint); }
+.saga-date-calendar button.saga-date-cell.is-chosen.is-marked::after { background: currentColor; }
+.saga-date-calendar :is(button.saga-date-cell, button.saga-date-title, button.saga-date-whole):focus-visible, .saga-date-range .saga-date-range-open:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: -2px; }
+.saga-date-calendar-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); }
+.saga-date-hint { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.saga-date-calendar button.saga-date-whole { height: auto; min-height: 24px; padding: 2px 8px; border: 1px solid var(--background-modifier-border); background: transparent; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); white-space: normal; }
+.saga-date-calendar button.saga-date-whole:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.saga-lens-date-note.is-warning { color: var(--text-warning); }
 .saga-lens-remove { padding: 4px; }
 .saga-lens-add {
     display: inline-flex;

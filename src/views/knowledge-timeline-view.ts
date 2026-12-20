@@ -12,7 +12,10 @@ import {
 	timelineManuscriptTicks, timelineTickLabelRoom, timelineWorldTicks, type TimelineCluster, type TimelineEventItem, type TimelineLayout,
 	type TimelineLevel, type TimelineMode, type TimelineScope,
 } from '../timeline/timeline-view-model';
-import { categoryVisual, cutMarker, eventCut, eventMeta, iconSpan, timelineCardClamped, timelineViewSwitch, withColor } from './timeline-view';
+import { categoryVisual, cutMarker, drawTimelineBreaks, eventCut, eventMeta, iconSpan, syncTimelineGapButton, timelineCardClamped, timelineGapButton, timelineViewSwitch, withColor } from './timeline-view';
+import { TimelineAxis, timelineBreaks, type TimelineBreak } from '../timeline/timeline-axis';
+import { TimelineToolbarFit } from './timeline-toolbar-fit';
+import { TimelineChoiceField } from './timeline-choice-field';
 import { KnowledgeConsumer, type KnowledgeReadout } from '../planning/knowledge/knowledge-consumer';
 import { knowledgeConcernsProject } from '../planning/knowledge/knowledge-filter';
 import { storylineChoices, storylineItems } from '../planning/knowledge/knowledge-assignment';
@@ -77,6 +80,7 @@ const LANE_BOTTOM = 16;
 const CLUSTER_CHIP = 36;
 const EDGE_MARGIN = 36;
 const MAX_WORLD_SCALE = 3200;
+const NO_BREAKS: readonly TimelineBreak[] = [];
 const MAX_MANUSCRIPT_SCALE = 900;
 const NONE_ICON = 'circle-dashed';
 
@@ -124,8 +128,14 @@ export class KnowledgeTimelineRenderer {
 	readonly root: HTMLElement;
 	private readonly searchInput: HTMLInputElement;
 	private readonly matchCount: HTMLElement;
-	private readonly selects = new Map<FilterKey, HTMLSelectElement>();
-	private readonly boxes = new Map<FilterKey, { box: HTMLElement; label: HTMLElement }>();
+	private readonly toolbarFit: TimelineToolbarFit;
+	private readonly learnerField: TimelineChoiceField;
+	/** Long empty stretches of World time, shortened as in the Timeline (`timelineBreaks`), with the same switch. */
+	private breaks: readonly TimelineBreak[] = [];
+	private points: readonly number[] = [];
+	private shorten = true;
+	private axisCache: { axis: TimelineAxis; width: number; breaks: readonly TimelineBreak[] } | null = null;
+	private readonly gapButton: HTMLButtonElement;
 	private readonly facets: HTMLElement;
 	/** Expanded chip groups, as the Timeline's: Knowledge items open, Plotlines and Threads collapsed. */
 	private readonly expanded = new Set<FacetKey>(['item']);
@@ -184,17 +194,9 @@ export class KnowledgeTimelineRenderer {
 			if (event.key === 'Escape' && this.searchInput.value) { event.preventDefault(); event.stopPropagation(); this.searchInput.value = ''; this.query = ''; this.refresh(); }
 		});
 		const filters = top.createDiv({ cls: 'saga-et-filters' });
+		this.toolbarFit = new TimelineToolbarFit(this.root, [top, filters]);
 		// Items, Plotlines and Threads are the chip row's, as the Timeline's categories are; the top row keeps Learner.
-		for (const [key, label] of [['character', 'Learner']] as const) {
-			// The Timeline's filter box: it shows only the current choice; the native select lies invisibly over it.
-			const box = filters.createDiv({ cls: 'saga-et-filter' });
-			const shown = box.createSpan({ cls: 'saga-et-filter-label', attr: { 'aria-hidden': 'true' } });
-			iconSpan(box, 'chevrons-up-down', 'saga-et-filter-chevron');
-			const select = box.createEl('select', { cls: 'saga-et-filter-select', attr: { 'aria-label': `Show ${label.toLocaleLowerCase()}` } });
-			select.addEventListener('change', () => this.setFilter(key, select.value));
-			this.selects.set(key, select);
-			this.boxes.set(key, { box, label: shown });
-		}
+		this.learnerField = new TimelineChoiceField(filters, { key: 'learner', name: 'Learner', all: 'All learners', change: value => this.setFilter('character', value) });
 		const iconButton = (host: HTMLElement, icon: string, label: string) => {
 			const button = host.createEl('button', { cls: 'clickable-icon saga-et-icon-button', attr: { type: 'button', 'aria-label': label } });
 			setIcon(button, icon);
@@ -205,6 +207,7 @@ export class KnowledgeTimelineRenderer {
 		this.zoomLabel = zoom.createSpan({ cls: 'saga-et-zoom-label', attr: { 'aria-live': 'polite' } });
 		iconButton(zoom, 'plus', 'Zoom in').addEventListener('click', () => this.zoomBy(1.6));
 		iconButton(zoom, 'maximize-2', 'Fit all').addEventListener('click', () => { this.fit(); this.requestStage(); });
+		this.gapButton = timelineGapButton(zoom, () => this.setShorten(!this.shorten));
 		this.modeGroup = top.createDiv({ cls: 'saga-et-mode', attr: { role: 'group', 'aria-label': 'Timeline order' } });
 		for (const [mode, label] of [['world', 'World time'], ['manuscript', 'Manuscript order']] as const) {
 			const button = this.modeGroup.createEl('button', { cls: 'saga-et-mode-button', text: label, attr: { type: 'button', 'aria-pressed': 'false' } });
@@ -236,6 +239,7 @@ export class KnowledgeTimelineRenderer {
 	}
 
 	dispose(): void {
+		this.learnerField.dispose();
 		if (this.frame !== null) window.cancelAnimationFrame(this.frame);
 		this.frame = null;
 		this.root.remove();
@@ -282,7 +286,7 @@ export class KnowledgeTimelineRenderer {
 		this.refresh();
 	}
 
-	resized(): void { this.renderMinimapDots(); this.requestStage(); }
+	resized(): void { this.toolbarFit.update(); this.renderMinimapDots(); this.requestStage(); }
 
 	// ── Derived sets ────────────────────────────────────────────────────────
 
@@ -314,7 +318,9 @@ export class KnowledgeTimelineRenderer {
 		items = [...items].sort((a, b) => a.title.localeCompare(b.title));
 		if (this.filters.item && !items.some(item => item.id === this.filters.item)) this.filters.item = '';
 		this.shownItems = items;
-		this.fill('character', 'All learners', characters);
+		this.learnerField.set(characters.map(({ value, label }) => ({ value, label, path: value })), this.filters.character);
+		// Its choice sets the box's width, so the row may now fit, or no longer.
+		this.toolbarFit.update(true);
 		this.renderFacets({ item: items.map(item => ({ value: item.id, label: item.title })), plotline: plotlines, thread: threads });
 		this.matchCount.setText(tokens.length ? plural(items.length, 'item') : '');
 		this.root.toggleClass('is-searching', tokens.length > 0);
@@ -330,6 +336,9 @@ export class KnowledgeTimelineRenderer {
 			const event = source.events.get(path), at = event && !event.event.calendarExclusion ? knowledgeEventAt(event, this.mode) : null;
 			return event && at !== null ? [{ path, at, color: categoryVisual(event.event).color ?? null, event: event.event }] : [];
 		}) : [];
+		this.points = this.mode === 'world' ? this.positions().sort((a, b) => a - b) : [];
+		this.breaks = timelineBreaks(this.points);
+		if (syncTimelineGapButton(this.gapButton, this.breaks.length > 0, this.shorten)) this.toolbarFit.update(true);
 		this.version++;
 		if (atFit) this.fit();
 		this.stage.setCssProps({ '--saga-kt-stage-height': `${AXIS + LANE_TOP + (this.presentation?.lanes.length ?? 0) * LANE_HEIGHT + LANE_BOTTOM}px` });
@@ -377,19 +386,6 @@ export class KnowledgeTimelineRenderer {
 		};
 		chip('', key === 'item' ? 'All tracked' : 'All');
 		for (const option of options) chip(option.value, option.label, option);
-	}
-
-	private fill(key: FilterKey, all: string, options: readonly Option[]): void {
-		const select = this.selects.get(key)!, parts = this.boxes.get(key)!;
-		select.empty();
-		select.createEl('option', { value: '', text: all });
-		for (const option of options) select.createEl('option', { value: option.value, text: option.label });
-		select.value = this.filters[key];
-		const shown = options.find(option => option.value === this.filters[key])?.label ?? all;
-		parts.label.setText(shown);
-		parts.box.toggleClass('is-active', !!this.filters[key]);
-		parts.box.setAttribute('title', shown);
-		select.disabled = !options.length && !this.filters[key];
 	}
 
 	private setFilter(key: FilterKey, value: string): void {
@@ -481,10 +477,30 @@ export class KnowledgeTimelineRenderer {
 
 	private manuscriptLength(): number { return Math.max(1, this.data?.source?.manuscript.scenes.length ?? 1); }
 
-	private extent(): [number, number] {
-		// The Events timeline's range: in World time a duration's whole span widens it (no duration cards are drawn here).
+	private get axis(): TimelineAxis {
+		const width = this.stage.clientWidth, breaks = this.shorten && this.mode === 'world' ? this.breaks : NO_BREAKS;
+		if (!this.axisCache || this.axisCache.width !== width || this.axisCache.breaks !== breaks) this.axisCache = { axis: new TimelineAxis(breaks, width), width, breaks };
+		return this.axisCache.axis;
+	}
+
+	private setShorten(shorten: boolean): void {
+		const atFit = this.scale > 0 && Math.abs(this.scale / this.fitScale() - 1) < 1e-9;
+		this.shorten = shorten;
+		this.version++;
+		syncTimelineGapButton(this.gapButton, this.breaks.length > 0, shorten);
+		if (atFit) this.fit();
+		this.renderMinimapDots();
+		this.requestStage();
+	}
+
+	/** What the axis covers, the Events timeline's range: in World time a duration's whole span widens it (no duration cards are drawn here). */
+	private positions(): number[] {
 		const durations = this.mode === 'world' ? this.context.flatMap(entry => entry.event.date?.precision === 'period' ? [entry.event.date.start, entry.event.date.end] : []) : [];
-		const values = [...this.presentation?.values ?? [], ...this.context.map(entry => entry.at), ...durations].filter(Number.isFinite);
+		return [...this.presentation?.values ?? [], ...this.context.map(entry => entry.at), ...durations].filter(Number.isFinite);
+	}
+
+	private extent(): [number, number] {
+		const values = this.positions();
 		if (!values.length) return this.mode === 'world' ? [0, 1] : [0, this.manuscriptLength()];
 		let from = Math.min(...values), to = Math.max(...values);
 		// Series Manuscript order spans whole books, as in the Timeline, so each book's boundary stays in view.
@@ -493,12 +509,12 @@ export class KnowledgeTimelineRenderer {
 			from = Math.min(from, block.firstScene); to = Math.max(to, block.firstScene + Math.max(1, block.sceneCount));
 		}
 		if (to - from < 1) { const middle = (from + to) / 2; from = middle - 0.5; to = middle + 0.5; }
-		const width = this.stage.clientWidth;
-		const pad = width > EDGE_MARGIN * 4 ? (to - from) * EDGE_MARGIN / (width - 2 * EDGE_MARGIN) : (to - from) * 0.04;
+		const width = this.stage.clientWidth, { axis } = this;
+		const pad = width > EDGE_MARGIN * 4 ? EDGE_MARGIN / axis.fit(from, to, width - 2 * EDGE_MARGIN) : axis.length(from, to) * 0.04;
 		return [from - pad, to + pad];
 	}
 
-	private fitScale(): number { const [from, to] = this.extent(); return this.stage.clientWidth / Math.max(to - from, 1e-9); }
+	private fitScale(): number { const [from, to] = this.extent(); return this.axis.fit(from, to, this.stage.clientWidth); }
 
 	private scaleLimits(): [number, number] {
 		const fit = this.fitScale();
@@ -515,16 +531,16 @@ export class KnowledgeTimelineRenderer {
 	private clampView(): void {
 		const [min, max] = this.scaleLimits();
 		this.scale = Math.min(max, Math.max(min, this.scale));
-		const [from, to] = this.extent(), visible = this.stage.clientWidth / this.scale;
-		this.start = visible >= to - from ? from : Math.min(to - visible, Math.max(from, this.start));
+		const [from, to] = this.extent(), { axis } = this, width = this.stage.clientWidth;
+		this.start = width >= axis.distance(from, to, this.scale) ? from : Math.min(axis.offset(to, -width, this.scale), Math.max(from, this.start));
 	}
 
 	private zoomBy(factor: number, px = this.stage.clientWidth / 2): void {
 		if (!this.scale) return;
-		const unit = this.start + px / this.scale;
+		const unit = this.axis.offset(this.start, px, this.scale);
 		const [min, max] = this.scaleLimits();
 		this.scale = Math.min(max, Math.max(min, this.scale * factor));
-		this.start = unit - px / this.scale;
+		this.start = this.axis.offset(unit, -px, this.scale);
 		this.requestStage();
 	}
 
@@ -533,13 +549,14 @@ export class KnowledgeTimelineRenderer {
 		this.frame = window.requestAnimationFrame(() => { this.frame = null; this.renderStage(); });
 	}
 
-	private px(value: number): number { return (value - this.start) * this.scale; }
+	private px(value: number): number { return this.axis.distance(this.start, value, this.scale); }
 
 	private ticks(from: number, to: number, pxPerUnit: number, minSpacing = 90) {
 		const source = this.data?.source;
 		if (this.mode === 'manuscript') return source ? timelineManuscriptTicks(source.manuscript, from, to, pxPerUnit, minSpacing) : [];
 		const calendar = source?.scale?.calendar;
-		return calendar ? calendarTicks(calendar, from, to, pxPerUnit, minSpacing) : timelineWorldTicks(from, to, pxPerUnit, minSpacing);
+		const world = (start: number, end: number, scale: number) => calendar ? calendarTicks(calendar, start, end, scale, minSpacing) : timelineWorldTicks(start, end, scale, minSpacing);
+		return this.axis.ticks(from, to, pxPerUnit, world, this.points, MAX_WORLD_SCALE);
 	}
 
 	// ── Stage ───────────────────────────────────────────────────────────────
@@ -553,13 +570,13 @@ export class KnowledgeTimelineRenderer {
 	private computeLayout() {
 		const width = this.stage.clientWidth;
 		if (!width || !this.scale || !this.presentation) return null;
-		const [from, to] = this.extent();
-		const key = `${this.version}|${this.mode}|${this.scale}|${from}|${to}`;
+		const [from, to] = this.extent(), { axis } = this;
+		const key = `${this.version}|${this.mode}|${this.scale}|${from}|${to}|${axis.gap}`;
 		if (this.layoutCache?.key === key) return this.layoutCache;
 		const cards = new Map(this.presentation.cards.map(card => [card.path, card] as const));
-		const items = this.presentation.cards.map(card => ({ key: card.path, x: (card.at - from) * this.scale, group: timelineCategoryId(card.event.event) ?? TIMELINE_FILTER_NONE }))
+		const items = this.presentation.cards.map(card => ({ key: card.path, x: axis.distance(from, card.at, this.scale), group: timelineCategoryId(card.event.event) ?? TIMELINE_FILTER_NONE }))
 			.sort((a, b) => a.x - b.x);
-		this.layoutCache = { key, layout: layoutTimeline(items, level => this.rowsFor(level), { min: 0, max: (to - from) * this.scale }), cards, origin: from };
+		this.layoutCache = { key, layout: layoutTimeline(items, level => this.rowsFor(level), { min: 0, max: axis.distance(from, to, this.scale) }), cards, origin: from };
 		return this.layoutCache;
 	}
 
@@ -573,9 +590,9 @@ export class KnowledgeTimelineRenderer {
 		this.grid.empty();
 		this.layer.empty();
 		this.zoomLabel.setText(`${Math.round(this.scale / this.fitScale() * 100)}%`);
-		const end = this.start + width / this.scale;
-		const ticks = this.ticks(this.start, end, this.scale);
-		const rooms = timelineTickLabelRoom(ticks, this.scale);
+		const ticks = this.ticks(this.start, this.axis.offset(this.start, width, this.scale), this.scale);
+		const rooms = timelineTickLabelRoom(ticks.map(tick => ({ ...tick, value: this.px(tick.value) })), 1);
+		drawTimelineBreaks(this.grid, this.axis, this.start, this.scale, width, { layer: this.layer, calendar: data.source?.scale ?? undefined, expand: () => this.setShorten(false) });
 		ticks.forEach((tick, index) => {
 			const line = this.grid.createDiv({ cls: `saga-et-tick${tick.minor ? ' is-minor' : ''}${tick.major ? ' is-major' : ''}` });
 			line.setCssProps({ '--saga-et-x': `${this.px(tick.value)}px` });
@@ -602,7 +619,7 @@ export class KnowledgeTimelineRenderer {
 	private renderCards(): void {
 		const computed = this.computeLayout();
 		if (!computed) return;
-		const width = this.stage.clientWidth, offset = (this.start - computed.origin) * this.scale;
+		const width = this.stage.clientWidth, offset = this.axis.distance(computed.origin, this.start, this.scale);
 		// The Base's other Events, faint, so the Knowledge view keeps the Events timeline's chronology in sight. Each names
 		// itself on hover and opens Event Details, like a card.
 		for (const entry of this.context) {
@@ -693,17 +710,17 @@ export class KnowledgeTimelineRenderer {
 		button.addEventListener('click', mouse => {
 			const values = members.map(card => card.at), from = Math.min(...values), to = Math.max(...values);
 			const [, max] = this.scaleLimits();
-			if ((to - from) * max < TIMELINE_LEVEL_SIZE.icon.width || this.scale >= max * 0.99) {
+			if (this.axis.length(from, to) * max < TIMELINE_LEVEL_SIZE.icon.width || this.scale >= max * 0.99) {
 				const menu = new Menu();
 				for (const card of members) menu.addItem(item => item.setTitle(`${card.event.event.title} (${eventMeta(card.event.event)})`)
 					.setIcon(categoryVisual(card.event.event).icon).onClick(() => this.actions.selectEvent(card.path)));
 				menu.showAtMouseEvent(mouse);
 				return;
 			}
-			this.scale = width / (Math.max(to - from, 1e-9) * 1.3);
+			this.scale = this.axis.fit(from, to, width / 1.3);
 			const [min, top] = this.scaleLimits();
 			this.scale = Math.min(top, Math.max(min, this.scale));
-			this.start = (from + to) / 2 - width / 2 / this.scale;
+			this.start = this.axis.offset(from, (this.axis.distance(from, to, this.scale) - width) / 2, this.scale);
 			this.requestStage();
 		});
 	}
@@ -787,7 +804,7 @@ export class KnowledgeTimelineRenderer {
 		const x = this.px(mark.at);
 		if (x < -20 || x > width + 20) return;
 		if (mark.chapter) {
-			const span = (mark.to - mark.from) * this.scale;
+			const span = this.px(mark.to) - this.px(mark.from);
 			if (span >= 6) this.layer.createDiv({ cls: 'saga-kt-range', attr: { 'aria-hidden': 'true' } })
 				.setCssProps({ '--saga-et-x': `${this.px(mark.from)}px`, '--saga-et-width': `${span}px`, '--saga-et-top': `${middle}px` });
 		}
@@ -866,7 +883,7 @@ export class KnowledgeTimelineRenderer {
 			if (!drag || event.pointerId !== drag.pointer || !this.scale) return;
 			if (Math.abs(event.clientX - drag.x) > 3) { drag.moved = true; this.stage.addClass('is-dragging'); }
 			if (!drag.moved) return;
-			this.start = drag.start - (event.clientX - drag.x) / this.scale;
+			this.start = this.axis.offset(drag.start, drag.x - event.clientX, this.scale);
 			this.requestStage();
 		});
 		const end = (event: PointerEvent, place: boolean) => {
@@ -877,7 +894,7 @@ export class KnowledgeTimelineRenderer {
 			// A click without a drag places the World time cursor there.
 			if (place && click && this.mode === 'world' && this.scale) {
 				const rect = this.stage.getBoundingClientRect();
-				this.cursor = this.start + (event.clientX - rect.left) / this.scale;
+				this.cursor = this.axis.offset(this.start, event.clientX - rect.left, this.scale);
 				this.requestStage();
 			}
 		};
@@ -891,13 +908,13 @@ export class KnowledgeTimelineRenderer {
 			event.preventDefault();
 			const rect = this.stage.getBoundingClientRect();
 			if (event.ctrlKey || event.metaKey) this.zoomBy(Math.exp(-event.deltaY * 0.0025), event.clientX - rect.left);
-			else { this.start += (vertical ? event.deltaY : event.deltaX) / this.scale; this.requestStage(); }
+			else { this.start = this.axis.offset(this.start, vertical ? event.deltaY : event.deltaX, this.scale); this.requestStage(); }
 		}, { passive: false });
 		this.stage.addEventListener('keydown', event => {
 			if (event.target !== this.stage || !this.scale) return;
-			const step = this.stage.clientWidth * 0.15 / this.scale;
-			if (event.key === 'ArrowLeft') this.start -= step;
-			else if (event.key === 'ArrowRight') this.start += step;
+			const step = this.stage.clientWidth * 0.15;
+			if (event.key === 'ArrowLeft') this.start = this.axis.offset(this.start, -step, this.scale);
+			else if (event.key === 'ArrowRight') this.start = this.axis.offset(this.start, step, this.scale);
 			else if (event.key === '+' || event.key === '=') { this.zoomBy(1.6); event.preventDefault(); return; }
 			else if (event.key === '-') { this.zoomBy(1 / 1.6); event.preventDefault(); return; }
 			else if (event.key === '0') this.fit();
@@ -913,8 +930,9 @@ export class KnowledgeTimelineRenderer {
 		const moveTo = (clientX: number) => {
 			const rect = this.minimapTrack.getBoundingClientRect();
 			if (!rect.width || !this.scale) return;
-			const [from, to] = this.extent();
-			this.start = from + (clientX - rect.left) / rect.width * (to - from) - this.stage.clientWidth / 2 / this.scale;
+			const [from, to] = this.extent(), { axis } = this, fit = this.fitScale();
+			const at = axis.offset(from, (clientX - rect.left) / rect.width * axis.distance(from, to, fit), fit);
+			this.start = axis.offset(at, -this.stage.clientWidth / 2, this.scale);
 			this.requestStage();
 		};
 		this.minimapTrack.addEventListener('pointerdown', event => {
@@ -929,31 +947,41 @@ export class KnowledgeTimelineRenderer {
 		this.minimapTrack.addEventListener('pointercancel', end);
 	}
 
+	/** Where a position lies in the minimap, as a share of the whole timeline as Fit draws it, its breaks included. */
+	private minimapShare(): (value: number) => number {
+		const [from, to] = this.extent(), { axis } = this, fit = this.fitScale(), total = axis.distance(from, to, fit);
+		return value => axis.distance(from, value, fit) / total;
+	}
+
 	private renderMinimapDots(): void {
 		this.minimapDots.empty();
 		this.minimapTicks.empty();
 		const presentation = this.presentation;
 		if (!presentation) return;
-		const [from, to] = this.extent(), span = to - from;
+		const [from, to] = this.extent(), share = this.minimapShare();
+		for (const gap of this.axis.breaks) this.minimapDots.createDiv({ cls: 'saga-et-minimap-break' })
+			.setCssProps({ '--saga-et-left': `${share(gap.from) * 100}%`, '--saga-et-width': `${(share(gap.to) - share(gap.from)) * 100}%` });
 		const seen = new Set<string>();
 		for (const lane of presentation.lanes) for (const mark of lane.marks) {
 			if (seen.has(`${mark.kind}:${mark.path}`)) continue;
 			seen.add(`${mark.kind}:${mark.path}`);
 			const card = presentation.cards.find(candidate => candidate.path === mark.path);
 			const dot = this.minimapDots.createDiv({ cls: `saga-et-minimap-dot${mark.kind === 'reader' ? ' saga-kt-minimap-reader' : ''}` });
-			dot.setCssProps({ '--saga-et-left': `${(mark.at - from) / span * 100}%` });
+			dot.setCssProps({ '--saga-et-left': `${share(mark.at) * 100}%` });
 			if (card) withColor(dot, categoryVisual(card.event.event).color);
 		}
 		const width = this.minimapTrack.clientWidth || this.stage.clientWidth;
 		if (!width) return;
-		for (const tick of this.ticks(from, to, width / span, 80)) {
-			this.minimapTicks.createDiv({ cls: 'saga-et-minimap-tick', text: tick.label }).setCssProps({ '--saga-et-left': `${(tick.value - from) / span * 100}%` });
+		// The minimap's own px per unit, where it runs at true scale.
+		const scale = this.fitScale() * width / Math.max(this.stage.clientWidth, 1);
+		for (const tick of this.ticks(from, to, scale, 80)) {
+			this.minimapTicks.createDiv({ cls: 'saga-et-minimap-tick', text: tick.label }).setCssProps({ '--saga-et-left': `${share(tick.value) * 100}%` });
 		}
 	}
 
 	private renderMinimapWindow(): void {
-		const [from, to] = this.extent(), span = to - from, visible = this.stage.clientWidth / this.scale;
-		const left = Math.max(0, (this.start - from) / span), right = Math.min(1, (this.start + visible - from) / span);
+		const share = this.minimapShare();
+		const left = Math.max(0, share(this.start)), right = Math.min(1, share(this.axis.offset(this.start, this.stage.clientWidth, this.scale)));
 		this.minimapWindow.setCssProps({ '--saga-et-left': `${left * 100}%`, '--saga-et-width': `${Math.max(0, right - left) * 100}%` });
 	}
 

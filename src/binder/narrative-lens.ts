@@ -16,6 +16,24 @@ export type NarrativeLensChapterCondition =
 	/** `id` names the beat, not its card: "<structure>/<beat>", so a preset works in every book of a Series. */
 	| { kind: 'plotPoint'; id: string };
 
+/**
+ * Conditions on a Timeline event itself, offered only by the Timelines' filter. They never match a scene. `id` is the
+ * Timeline's reference key: the resolved note path, or `text:<name>` for a name without a note. A storyline condition
+ * names a Plotline or Thread of the event's Scene as the Timeline reads it (no Canvas, unlike the lens's `thread`), or
+ * none of them: a project's by its local ID, a Series' by its Series storyline key, which only that Timeline knows. They
+ * are kinds of their own, so a preset is offered only where its ID means something. A date range keeps its
+ * bounds as date tokens on the calendar they were written in (null: Standard, one `YYYY[-MM[-DD]]` token); an empty bound
+ * leaves that side open. `timeline/timeline-date-range.ts` reads it.
+ */
+export type NarrativeLensEventCondition =
+	| { kind: 'character'; id: string }
+	| { kind: 'location'; id: string }
+	| { kind: 'eventPlotline'; id: string }
+	| { kind: 'eventThread'; id: string }
+	| { kind: 'seriesPlotline'; id: string }
+	| { kind: 'seriesThread'; id: string }
+	| { kind: 'worldDate'; calendar: { id: string; revision: number } | null; from: readonly string[]; to: readonly string[] };
+
 export type NarrativeLensCondition =
 	| { kind: 'pov'; path: string }
 	| { kind: 'lore'; path: string; match: NarrativeLensLoreMatch }
@@ -24,7 +42,8 @@ export type NarrativeLensCondition =
 	| { kind: 'promise'; id: string }
 	| { kind: 'tension'; min: number; max: number }
 	| { kind: 'status'; id: string }
-	| NarrativeLensChapterCondition;
+	| NarrativeLensChapterCondition
+	| NarrativeLensEventCondition;
 
 export type NarrativeLensConditionKind = NarrativeLensCondition['kind'];
 
@@ -80,6 +99,17 @@ export const CHAPTER_FILTER_KINDS: typeof NARRATIVE_LENS_KINDS = [
 	...NARRATIVE_LENS_KINDS,
 ];
 
+const timelineKinds = (plotline: NarrativeLensConditionKind, thread: NarrativeLensConditionKind): typeof NARRATIVE_LENS_KINDS => [
+	{ kind: 'character', label: 'Character', icon: 'user' },
+	{ kind: 'location', label: 'Location', icon: 'map-pin' },
+	{ kind: plotline, label: 'Plotline', icon: 'git-branch' },
+	{ kind: thread, label: 'Thread', icon: 'route' },
+	{ kind: 'worldDate', label: 'Date range', icon: 'calendar-days' },
+];
+/** The Timelines' conditions, on the events themselves; a Series Timeline's storylines are the Series'. */
+export const TIMELINE_FILTER_KINDS = timelineKinds('eventPlotline', 'eventThread');
+export const SERIES_TIMELINE_FILTER_KINDS = timelineKinds('seriesPlotline', 'seriesThread');
+
 export const NARRATIVE_LENS_LORE_MATCHES: readonly { value: NarrativeLensLoreMatch; label: string }[] = [
 	{ value: 'either', label: 'Assigned or mentioned' },
 	{ value: 'assigned', label: 'Assigned' },
@@ -87,7 +117,7 @@ export const NARRATIVE_LENS_LORE_MATCHES: readonly { value: NarrativeLensLoreMat
 ];
 
 export function narrativeLensKind(kind: NarrativeLensConditionKind): { kind: NarrativeLensConditionKind; label: string; icon: string } {
-	return CHAPTER_FILTER_KINDS.find(entry => entry.kind === kind) ?? NARRATIVE_LENS_KINDS[0]!;
+	return [...CHAPTER_FILTER_KINDS, ...TIMELINE_FILTER_KINDS, ...SERIES_TIMELINE_FILTER_KINDS].find(entry => entry.kind === kind) ?? NARRATIVE_LENS_KINDS[0]!;
 }
 
 /** A new, still-empty condition of a kind (Tension starts on the full range). */
@@ -96,8 +126,21 @@ export function emptyNarrativeLensCondition(kind: NarrativeLensConditionKind): N
 		case 'pov': return { kind, path: '' };
 		case 'lore': return { kind, path: '', match: 'either' };
 		case 'tension': return { kind, min: NARRATIVE_LENS_TENSION_MIN, max: NARRATIVE_LENS_TENSION_MAX };
+		case 'worldDate': return { kind, calendar: null, from: [], to: [] };
 		default: return { kind, id: '' };
 	}
+}
+
+/** Which of an event's storylines a condition names, or null for any other condition. */
+export function narrativeLensEventStoryline(kind: NarrativeLensConditionKind): 'plotline' | 'thread' | null {
+	return kind === 'eventPlotline' || kind === 'seriesPlotline' ? 'plotline' : kind === 'eventThread' || kind === 'seriesThread' ? 'thread' : null;
+}
+
+/** The name of an event condition's target once nothing offers it any more: its note's, the name as written, or only what it was. */
+export function narrativeLensReferenceName(id: string, kind?: NarrativeLensConditionKind): string {
+	const storyline = kind && narrativeLensEventStoryline(kind);
+	if (storyline) return `Unavailable ${storyline}`;
+	return id.startsWith('text:') ? id.slice(5) : id.slice(id.lastIndexOf('/') + 1).replace(/\.md$/iu, '');
 }
 
 /** A condition is complete once it names its target; an incomplete one cannot be applied. */
@@ -106,6 +149,7 @@ export function narrativeLensConditionComplete(condition: NarrativeLensCondition
 		case 'pov': case 'lore': return condition.path.length > 0;
 		case 'tension': return Number.isInteger(condition.min) && Number.isInteger(condition.max)
 			&& condition.min >= NARRATIVE_LENS_TENSION_MIN && condition.max <= NARRATIVE_LENS_TENSION_MAX && condition.min <= condition.max;
+		case 'worldDate': return condition.from.length + condition.to.length > 0;
 		default: return condition.id.length > 0;
 	}
 }

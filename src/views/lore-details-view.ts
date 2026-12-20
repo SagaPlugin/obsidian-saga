@@ -5,6 +5,7 @@ import type SagaPlugin from '../main';
 import { sessionDrafts } from '../core/store';
 import { DRAFT_DISCARD_LABEL, DRAFT_SAVE_LABEL, DRAFT_USE_SAVED_LABEL, type DraftTarget } from '../core/session-drafts';
 import { actionButton } from '../shared/action-button';
+import { bindHeaderActions, createHeaderActions } from '../shared/header-actions';
 import { LoreTypeAssignment, loreTypeFromFrontmatter } from '../lore/types/lore-type';
 import { configuredPathContains, effectiveLoreAssociatedProperties, effectiveLoreTypes } from '../core/projects';
 import { associatedReading, loreAssociatedPropertiesFor, readSagaScalarProperties } from '../lore/types/lore-associated-properties';
@@ -36,6 +37,7 @@ export class LoreDetailsView extends ItemView {
 	private frame: number | undefined;
 	private deferred = false;
 	private writeQueue: Promise<void> = Promise.resolve();
+	private releaseHeaderActions?: () => void;
 	private unsubscribe?: () => void;
 	private unsubscribeSettings?: () => void;
 	private unsubscribeMaps?: () => void;
@@ -85,6 +87,7 @@ export class LoreDetailsView extends ItemView {
 	}
 	private clearTarget(): void {
 		this.targetVersion++; this.generation++; this.imageGallery.clear(); this.relationshipSection?.show(null);
+		this.releaseHeaderActions?.(); this.releaseHeaderActions = undefined;
 		this.file = null; this.renderedKey = ''; this.contentEl.empty();
 	}
 	async onOpen(): Promise<void> {
@@ -429,11 +432,11 @@ export class LoreDetailsView extends ItemView {
 			}
 			const properties = loreDetailProperties(source, registry), values = Object.fromEntries(properties.map(property => [property.key, property.value]));
 			const header = container.createDiv('saga-plot-header'); header.createDiv({ cls: 'saga-plot-kind', text: 'Lore details' });
-			const pin = this.iconButton(header, this.pinned ? 'pin-off' : 'pin', this.pinned ? 'Unpin this Lore note' : 'Pin this Lore note', () => {
+			const actions = createHeaderActions(header);
+			const pin = this.iconButton(header, 'pin', this.pinned ? 'Unpin this Lore note' : 'Pin this Lore note', () => {
 				this.pinned = !this.pinned; this.plugin.refreshLoreDetailsPanel(); this.schedule();
 			}); pin.addClass('saga-lore-pin'); pin.setAttribute('aria-pressed', String(this.pinned));
 			header.createEl('h3', { cls: 'saga-plot-title', text: file.basename });
-			const actions = header.createDiv('saga-plot-actions');
 			this.iconButton(actions, 'history', 'History', () => this.plugin.historyUI.toggle(file));
 			this.iconButton(actions, 'plus', 'New state', () => this.plugin.historyUI.newState(file, this.guard(file)));
 			this.refreshFrontmatterAction(container, file);
@@ -446,7 +449,7 @@ export class LoreDetailsView extends ItemView {
 				installMapInformation = () => {
 					void locationMapInformation(this.plugin, file).then(maps => {
 						if (!current() || !this.contentEl.contains(header) || !(maps.primary || maps.associations.length)) return;
-						const information = this.iconButton(header, 'info', 'Geographical information', () => showLocationMapInformation(this.plugin, file, information, current)); information.addClass('saga-lore-geographical-information'); header.insertBefore(information, pin);
+						const information = this.iconButton(actions, 'info', 'Geographical information', () => showLocationMapInformation(this.plugin, file, information, current)); information.addClass('saga-lore-geographical-information'); actions.insertBefore(information, actions.firstChild);
 					}).catch(() => { /* The map opener reports invalid storage; never present stale information. */ });
 				};
 			}
@@ -514,7 +517,9 @@ export class LoreDetailsView extends ItemView {
 			else container.querySelector('.saga-lore-other-properties')?.append(row);
 		}
 		const scroll = this.contentEl.scrollTop;
+		this.releaseHeaderActions?.();
 		this.contentEl.replaceChildren(...Array.from(container.childNodes)); this.contentEl.scrollTop = scroll;
+		this.releaseHeaderActions = bindHeaderActions(this.contentEl);
 		this.renderedKey = renderedKey; this.renderedRegistryKey = renderedRegistryKey; installGallery?.(); installMapInformation?.();
 		if (focusedProperty) {
 			const replacement = Array.from(this.contentEl.querySelectorAll<HTMLElement>('[data-property]')).find(element => element.dataset.property === focusedProperty);

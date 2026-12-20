@@ -2,8 +2,11 @@ import type { ProjectSettingsState } from '../core/projects';
 import { narrativeLensApplicable, type NarrativeLensCondition, type NarrativeLensQuery } from './narrative-lens';
 
 export interface NarrativeLensPresetScope {
-	projectId: string;
+	/** Null for a Series' own scope (a Series Timeline): its presets only. */
+	projectId: string | null;
 	seriesId: string | null;
+	/** The scope of a chosen owner, whichever project is active; absent, the scope follows the active project. */
+	fixed?: true;
 }
 
 export interface NarrativeLensPreset {
@@ -24,6 +27,21 @@ export function narrativeLensPresetScope(settings: Pick<ProjectSettingsState, 'a
 	return { projectId: project.id, seriesId };
 }
 
+/** The presets a Timeline offers: its project's and that project's Series', or a Series Timeline's Series' only. */
+export function narrativeLensOwnerPresetScope(settings: Pick<ProjectSettingsState, 'projects' | 'series'>,
+	owner: { kind: 'project' | 'series'; id: string }): NarrativeLensPresetScope | null {
+	if (owner.kind === 'series') return settings.series.some(record => record.id === owner.id) ? { projectId: null, seriesId: owner.id, fixed: true } : null;
+	const scope = narrativeLensPresetScope({ ...settings, activeProjectId: owner.id });
+	return scope && { ...scope, fixed: true };
+}
+
+/** Whether a scope an open dialog holds still describes the same owner and membership. */
+export function narrativeLensPresetScopeCurrent(settings: Pick<ProjectSettingsState, 'activeProjectId' | 'projects' | 'series'>, scope: NarrativeLensPresetScope): boolean {
+	const current = !scope.fixed ? narrativeLensPresetScope(settings)
+		: narrativeLensOwnerPresetScope(settings, scope.projectId ? { kind: 'project', id: scope.projectId } : { kind: 'series', id: scope.seriesId ?? '' });
+	return current?.projectId === scope.projectId && current.seriesId === scope.seriesId;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -34,7 +52,10 @@ function isCondition(value: unknown): value is NarrativeLensCondition {
 		case 'pov': return typeof value.path === 'string';
 		case 'lore': return typeof value.path === 'string' && (value.match === 'either' || value.match === 'assigned' || value.match === 'mentioned');
 		case 'tension': return typeof value.min === 'number' && typeof value.max === 'number';
-		case 'plotline': case 'thread': case 'promise': case 'status': case 'endingType': case 'tone': case 'plotPoint': return typeof value.id === 'string';
+		case 'plotline': case 'thread': case 'promise': case 'status': case 'endingType': case 'tone': case 'plotPoint':
+		case 'character': case 'location': case 'eventPlotline': case 'eventThread': case 'seriesPlotline': case 'seriesThread': return typeof value.id === 'string';
+		case 'worldDate': return (value.calendar === null || isRecord(value.calendar) && typeof value.calendar.id === 'string' && Number.isInteger(value.calendar.revision))
+			&& [value.from, value.to].every(tokens => Array.isArray(tokens) && tokens.every(token => typeof token === 'string'));
 		default: return false;
 	}
 }
@@ -75,7 +96,7 @@ export function changeNarrativeLensPresets(stored: readonly NarrativeLensPreset[
 	if (!name) throw new Error('Enter a preset name.');
 	if (!isQuery(change.query)) throw new Error('Complete every condition before saving the preset.');
 	const ownerId = change.owner === 'series' ? scope.seriesId : scope.projectId;
-	if (!ownerId) throw new Error('The active project does not belong to a Series.');
+	if (!ownerId) throw new Error(change.owner === 'series' ? 'The active project does not belong to a Series.' : 'Presets of a Series timeline belong to the Series.');
 	const preset: NarrativeLensPreset = {
 		id: previous?.id ?? crypto.randomUUID(),
 		name,

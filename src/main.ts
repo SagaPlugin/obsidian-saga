@@ -111,6 +111,7 @@ import { registerTimelineView } from './views/timeline-view';
 import { KnowledgeTimelineLinks, registerKnowledgeTimelineView, showKnowledgeOnTimeline, switchTimelineBaseView } from './views/knowledge-timeline-view';
 import { timelineManuscript, type TimelineCutContext, type TimelineMode, type TimelineScope } from './timeline/timeline-view-model';
 import { TimelineEventView, VIEW_TYPE_TIMELINE_EVENT } from './views/timeline-event-view';
+import { openTimelineFilter } from './views/timeline-filter-dialog';
 import { applyPlanningConfigurationTransition, saveConfigurationSnapshot } from './planning/planning-file-operations';
 import { calendarAuthoringBlock, retainRemovedCalendarOwner, withProjectCalendarConfiguration, withProjectUsesSeriesCalendar, withSeriesCalendarConfiguration,
 	withSeriesCalendarConversions, withProjectCalendarConversions, type StoredCalendarConversions } from './timeline/calendar/calendar-settings';
@@ -694,6 +695,7 @@ export default class SagaPlugin extends Plugin {
 			selectEvent: (path, scope) => { void this.toggleTimelineEventPanel(path, scope); },
 			selectedEvent: () => this.selectedTimelineEvent(),
 			newEvent: () => this.openNewTimelineEvent(),
+			openFilter: (host, anchor, owner, target, onclose) => openTimelineFilter(this, host, anchor, owner, target, onclose),
 			// The Events / Knowledge switch, once the Knowledge view registered beside the Timeline views.
 			knowledgeAvailable: () => this.knowledgeTimelineRegistered,
 			showKnowledge: (container, stored) => { void switchTimelineBaseView(this.knowledgeTimelineHost(), container, 'knowledge', stored)
@@ -1421,10 +1423,15 @@ export default class SagaPlugin extends Plugin {
 	public async openTimelineEventPanel(path: string): Promise<void> {
 		await this.openParticipatingPanel('timelineEvent', { path });
 	}
-	/** Selecting the event the panel already shows closes the panel; decided inside the serialized transition. */
+	/**
+	 * Selecting the event the panel already shows closes the panel; decided inside the serialized transition. A pinned
+	 * panel keeps its event and stays open, whichever event is selected.
+	 */
 	public toggleTimelineEventPanel(path: string, scope: TimelineScope = 'project'): Promise<void> {
 		return this.enqueuePanelTransition(async () => {
 			try {
+				const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_TIMELINE_EVENT)[0]?.view;
+				if (view instanceof TimelineEventView && view.isPinned) { await this.showParticipatingPanel('timelineEvent'); return; }
 				if (this.selectedTimelineEvent() === path) { this.closeParticipatingPanel('timelineEvent', true); return; }
 				await this.showParticipatingPanel('timelineEvent', { path, scope });
 			} finally {

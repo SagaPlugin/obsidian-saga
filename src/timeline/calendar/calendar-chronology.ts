@@ -4,8 +4,9 @@ import {
 	type TimelineCalendarPlacement, type TimelineCalendarPlacer, type TimelineWorldDate,
 } from '../timeline-view-model';
 import { CALENDAR_EVENT_PROPERTIES, calendarRefKey, type CalendarRef, type CompiledCalendar } from './calendar-model';
-import { parseCalendarTime } from './calendar-arithmetic';
-import { convertCalendarSpan, ratDiv, ratEq, ratInt, ratSub, STANDARD_GREGORIAN_SCALE, type CalendarScale } from './calendar-conversion';
+import { formatCalendarDate, parseCalendarDateTokens, parseCalendarTime } from './calendar-arithmetic';
+import { UNREADABLE_TIMELINE_DATE, type TimelineDateReading, type TimelineDateSource } from '../timeline-date-range';
+import { convertCalendarSpan, customCalendarScale, ratDiv, ratEq, ratInt, ratSub, STANDARD_GREGORIAN_SCALE, type CalendarScale } from './calendar-conversion';
 import { calendarDefinitionIndex, ownerCalendarConversions, resolveCalendarAuthoring, type CalendarSettingsState } from './calendar-settings';
 import { eventCalendarState, type EventCalendarState } from './calendar-event-facts';
 
@@ -33,6 +34,8 @@ export interface TimelineCalendarView {
 	options: readonly TimelineCalendarOption[];
 	/** Everything about the choice that can change rendering, for the view's re-render signature. */
 	signature: string;
+	/** Reads a stated date of any calendar on the selected one, by the same conversions as the Events (filter ranges). */
+	dates: TimelineDateSource;
 }
 
 type Frontmatter = Record<string, unknown> | null | undefined;
@@ -196,7 +199,36 @@ export function timelineCalendarView(state: CalendarSettingsState, owner: Timeli
 				dateText: read.label, timeText: shownTime, label: read.label, original: `${read.label} · ${calendar.name}`, key: read.interval.key });
 		},
 	};
-	return { placer, selected, options, signature: JSON.stringify([selected.key, options]) };
+	const dates: TimelineDateSource = {
+		current: selected.calendar ? selected.ref : null,
+		scale(ref) {
+			if (!ref) return STANDARD_GREGORIAN_SCALE;
+			const found = index.resolve(ref);
+			return found.ok ? customCalendarScale(found.entry.calendar) : null;
+		},
+		read(ref, tokens): TimelineDateReading {
+			const unread = (message: string): TimelineDateReading => ({ label: '', own: null, span: null, message });
+			let own: readonly [number, number], label: string, source: CalendarScale, joined = conversions;
+			if (!ref) {
+				const date = tokens.length === 1 ? parseTimelineDate(tokens[0]) : null;
+				if (!date) return unread(UNREADABLE_TIMELINE_DATE);
+				own = [date.start * 1440, date.end * 1440]; label = formatTimelineDate(date); source = STANDARD_GREGORIAN_SCALE;
+			} else {
+				const found = index.resolve(ref);
+				if (!found.ok) return unread(found.message);
+				const { calendar } = found.entry, parsed = parseCalendarDateTokens(calendar, tokens);
+				if (!parsed.ok || !parsed.interval) return unread(UNREADABLE_TIMELINE_DATE);
+				own = [parsed.interval.startTicks, parsed.interval.endTicks]; label = formatCalendarDate(calendar, parsed.interval.parts); source = customCalendarScale(calendar);
+				// A calendar no Event here uses any more still converts, if the owner joins it to the shown one.
+				if (!byKey.has(source.key)) joined = ownerCalendarConversions(state, owner, [...extra.values(), calendar]).conversions;
+			}
+			if (source.key === selected.key) return { label, own, span: [own[0] / selected.ticksPerBase, own[1] / selected.ticksPerBase], message: null };
+			const transform = joined.transform(source.ref, selected.ref);
+			const converted = transform.ok ? convertCalendarSpan(transform.transform, selected, own[0], own[1]) : transform;
+			return converted.ok ? { label, own, span: [converted.start, converted.end], message: null } : { label, own, span: null, message: converted.message };
+		},
+	};
+	return { placer, selected, options, signature: JSON.stringify([selected.key, options]), dates };
 }
 
 /**

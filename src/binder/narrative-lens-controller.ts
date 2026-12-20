@@ -8,18 +8,23 @@ import { SCENE_FIELDS, sceneTension } from '../planning/scenes/planning-scene-fi
 import { filterPlotLoreCandidates, sceneMentionedLore } from '../planning/plot-panel-model';
 import { containsPath } from '../snapshots/snapshot-paths';
 import type { SearchDropdownIcon } from '../shared/search-dropdown';
+import type { CalendarRef } from '../timeline/calendar/calendar-model';
+import type { CalendarScale } from '../timeline/calendar/calendar-conversion';
 import {
 	migrateNarrativeLensPaths, narrativeLensApplicable, narrativeLensKind, narrativeLensLinkTarget, narrativeLensListValue, narrativeLensMatches,
 	narrativeLensNeedsPlanning, narrativeLensTensionLabel, removeNarrativeLensPaths,
-	type NarrativeLensChapterCondition, type NarrativeLensCondition, type NarrativeLensConditionKind, type NarrativeLensPlanningFacts, type NarrativeLensQuery, type NarrativeLensSceneFacts,
+	type NarrativeLensChapterCondition, type NarrativeLensCondition, type NarrativeLensConditionKind, type NarrativeLensEventCondition, type NarrativeLensPlanningFacts, type NarrativeLensQuery, type NarrativeLensSceneFacts,
 } from './narrative-lens';
 import {
-	changeNarrativeLensPresets, narrativeLensPresetScope, visibleNarrativeLensPresets,
+	changeNarrativeLensPresets, narrativeLensPresetScope, narrativeLensPresetScopeCurrent, visibleNarrativeLensPresets,
 	type NarrativeLensPreset, type NarrativeLensPresetChange, type NarrativeLensPresetScope,
 } from './narrative-lens-presets';
 
-/** One choice of a condition's value list; `icon` is its identity marker (status icon and colour, storyline colour dot). */
-export interface NarrativeLensChoice { value: string; label: string; detail?: string; icon?: SearchDropdownIcon }
+/**
+ * One choice of a condition's value list; `icon` is its identity marker (status icon and colour, storyline colour dot).
+ * `path` is what the list searches and shows as its tooltip besides the label, when that isn't the value itself.
+ */
+export interface NarrativeLensChoice { value: string; label: string; detail?: string; icon?: SearchDropdownIcon; path?: string }
 
 /** Canvas-derived facts plus the Promise choices read from the same snapshot. */
 export interface NarrativeLensPlanning { facts: NarrativeLensPlanningFacts; promises: readonly NarrativeLensChoice[] }
@@ -33,16 +38,32 @@ export interface NarrativeLensSession {
 }
 
 /**
- * What the dialog filters when it isn't scenes: the Chapter overview's Chapters, with their own conditions, choices and
- * live count.
+ * What the dialog filters when it isn't scenes: the Chapter overview's Chapters or a Timeline's events, with their own
+ * conditions, choices and live count.
  */
 export interface NarrativeLensSubject {
 	readonly one: string;
 	readonly many: string;
 	readonly total: number;
 	readonly kinds: readonly { kind: NarrativeLensConditionKind; label: string; icon: string }[];
-	choices(kind: NarrativeLensChapterCondition['kind']): readonly NarrativeLensChoice[];
+	/** The live count's icon. */
+	readonly icon: string;
+	/** Asked only for the conditions `kinds` offers. */
+	choices(kind: (NarrativeLensChapterCondition | NarrativeLensEventCondition)['kind']): readonly NarrativeLensChoice[];
+	/** Why a condition has no choices, where that isn't only that nothing uses it. Also shown under an applied one. */
+	unavailable?(kind: NarrativeLensConditionKind): string;
 	count(query: NarrativeLensQuery, planning: NarrativeLensPlanningFacts | null): number;
+	/** Date range conditions: their calendars, and what stops one from applying. Needed where `kinds` offers them. */
+	readonly dates?: {
+		readonly current: CalendarRef | null;
+		scale(calendar: CalendarRef | null): CalendarScale | null;
+		/** The events' span in that calendar's ticks, where an empty range opens; null when they aren't shown on it. */
+		home(calendar: CalendarRef | null): readonly [number, number] | null;
+		/** Whether an event begins within a span of those ticks. */
+		marked(calendar: CalendarRef | null, start: number, end: number): boolean;
+		/** Null when the range reads well. `blocked`: it can't be applied or saved as it stands. */
+		check(condition: Extract<NarrativeLensCondition, { kind: 'worldDate' }>): { message: string; blocked: boolean } | null;
+	};
 }
 
 /**
@@ -56,6 +77,8 @@ export interface NarrativeLensTarget {
 	readonly applyLabel: string;
 	/** Absent for scenes. */
 	readonly subject?: NarrativeLensSubject;
+	/** Whose presets the dialog offers and saves; absent, the active project's. Null: none. */
+	readonly presetScope?: NarrativeLensPresetScope | null;
 	apply(query: NarrativeLensQuery): void | Promise<void>;
 	clear(): void;
 }
@@ -91,8 +114,7 @@ export class NarrativeLensController extends Component {
 	get presetScope(): NarrativeLensPresetScope | null { return narrativeLensPresetScope(this.plugin.settings); }
 
 	private isPresetScopeCurrent(scope: NarrativeLensPresetScope): boolean {
-		const current = this.presetScope;
-		return current?.projectId === scope.projectId && current.seriesId === scope.seriesId;
+		return narrativeLensPresetScopeCurrent(this.plugin.settings, scope);
 	}
 
 	/** Only open dialogs subscribe. Membership and definitions come from the current plugin data. */
@@ -108,7 +130,7 @@ export class NarrativeLensController extends Component {
 	async changePreset(scope: NarrativeLensPresetScope, change: NarrativeLensPresetChange): Promise<void> {
 		try {
 			await this.persistPresets(settings => {
-				if (!this.isPresetScopeCurrent(scope)) throw new Error('The active project or Series changed. Reopen the filter.');
+				if (!this.isPresetScopeCurrent(scope)) throw new Error(scope.fixed ? 'This timeline’s project or Series changed. Reopen the filter.' : 'The active project or Series changed. Reopen the filter.');
 				return changeNarrativeLensPresets(settings.narrativeLensPresets, scope, change);
 			});
 		} finally {

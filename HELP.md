@@ -242,7 +242,8 @@ and in the manuscript stack, for example every scene from one character's point 
 To reuse a lens, choose **Save criteria**, name it, and keep it for **This project** or,
 in a Series, **This Series**. Saved lenses appear as pills at the bottom of the dialog:
 click one to apply it, or use **Manage presets** to edit or remove them. The Scene
-overview and Chapter overview filters use the same dialog and presets.
+overview and Chapter overview filters use the same dialog and presets. A Timeline's
+**Filter** uses the same dialog with presets of its own.
 
 A lens never changes your notes. The project card still shows the whole manuscript's
 totals, and right-click actions such as statuses, snapshots, and Trash act on the real
@@ -979,6 +980,8 @@ the wording and choose **Add alias** instead.
 5. Use the gallery controls to select vault images or import computer images,
    and manage the note's displayed images.
 6. Pin the panel if you want it to stay on that note while navigating elsewhere.
+7. In a narrow panel, a thin orange line beside the **Lore details** heading means that some
+   buttons don't fit. Scroll over the buttons to reach them, or widen the panel. Plot does the same.
 
 The panel's **Relationships** section lists the note's
 [Lore relationships](#lore-relationships).
@@ -1440,13 +1443,26 @@ Obsidian's **Date** property see a duration as its start date.
 
 1. Open `Timeline.base` in the project's planning folder; choose its Saga Timeline view.
 2. Choose **World time** for dates or **Manuscript order** for narrative placement.
-3. Use the available search, character, location, chapter, category, and storyline
-   filters; pan and zoom to inspect events.
+3. Use search and the chapter, category, and storyline filters; pan and zoom to
+   inspect events. Choose **Filter** to show only events with the characters, locations,
+   plotlines, or threads you pick, or within a date range: **Match all** with two
+   characters or plotlines finds the events they share. For a range, click the
+   first and the last day in the calendar, or type dates such as `1200` or `Jan 1200`.
+   Either end can stay empty, and an event that lies only partly inside is shown too.
+   Save a filter for this project or its Series with **Save criteria**. Plotlines and
+   threads belong to an event's Scene, and filtering by them needs the timeline's
+   project, or a project in its Series, to be active.
 4. Select an event to open **Event Details** and edit its supported fields or notes.
-   Its arrows step to the previous or next event in world time.
+   Its arrows step to the previous or next event in world time. Pin it to keep that
+   event open while you select others or open Lore notes.
 5. Open its event note for native Properties or ordinary note editing.
 6. Run **Saga: Create Series Timeline Base** for the combined view, with project filters
    and book lanes.
+
+When a few events lie far from the rest, World time shortens the empty time between
+them to a narrow band that says how much is skipped, so the main story keeps its room.
+Choose the band's label, or the fold button beside the zoom controls, to see the gap at
+its true length.
 
 Dates can be partial or absent. Saga keeps unknown or overlapping chronology explicit.
 Event order breaks otherwise unresolved ordering; it does not supply a missing date.

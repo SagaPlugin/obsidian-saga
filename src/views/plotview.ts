@@ -35,6 +35,7 @@ import { openThreadDeleteModal, openThreadEditModal } from '../planning/storylin
 import { plotlineEntryLabel } from '../planning/storylines/planning-plotline-membership';
 import { bindSearchDropdown, type SearchDropdownBinding, type SearchDropdownFooter, type SearchDropdownIndicator } from '../shared/search-dropdown';
 import { actionButton } from '../shared/action-button';
+import { bindHeaderActions, createHeaderActions } from '../shared/header-actions';
 import {
 	planOrphanThreadNote,
 	THREAD_ROLES,
@@ -99,6 +100,7 @@ export class PlotView extends ItemView {
 	private pinnedId: string | null = null;
 	private renderedKey = '';
 	private releaseFieldHeights?: () => void;
+	private releaseHeaderActions?: () => void;
 	private closed = false;
 	private selectionScope = '';
 	private mode: PlotMode | 'project' = 'project';
@@ -158,6 +160,8 @@ export class PlotView extends ItemView {
 		this.closed = true;
 		this.releaseFieldHeights?.();
 		this.releaseFieldHeights = undefined;
+		this.releaseHeaderActions?.();
+		this.releaseHeaderActions = undefined;
 		this.renderedKey = '';
 		this.unsubscribePlanning?.(); this.unsubscribeLore?.(); this.unsubscribeActive?.(); this.unsubscribeSurface?.(); this.unsubscribeDrafts?.();
 		this.unsubscribePlanning = this.unsubscribeLore = this.unsubscribeActive = this.unsubscribeSurface = this.unsubscribeDrafts = undefined;
@@ -199,7 +203,9 @@ export class PlotView extends ItemView {
 		const scroll = this.contentEl.scrollTop;
 		this.releaseFieldHeights?.();
 		this.releaseFieldHeights = bindPlotFieldHeights(this.app, container);
+		this.releaseHeaderActions?.();
 		this.contentEl.replaceChildren(...Array.from(container.childNodes));
+		this.releaseHeaderActions = bindHeaderActions(this.contentEl);
 		// Knowledge reads attach only to the tree that won; an unchanged target keeps its live section.
 		if (this.plugin.knowledge) { this.knowledgePanel.bind(this.plugin, this.contentEl); this.knowledgeShortcuts.bind(this.plugin, this.contentEl); }
 		this.contentEl.scrollTop = scroll;
@@ -237,7 +243,8 @@ export class PlotView extends ItemView {
 		else if (target.mode === 'chapter') this.chapter(container, snapshot, target.object, scope.manuscriptRoot);
 		else if (target.mode === 'relationship') this.relationship(container, snapshot, target.object);
 		else this.card(container, snapshot, target.object);
-		container.querySelector('.saga-plot-header')?.appendChild(pin);
+		const header = container.querySelector('.saga-plot-header');
+		header?.insertBefore(pin, header.querySelector('.saga-plot-title'));
 		return snapshot;
 	}
 	private currentTarget(snapshot:PlanningCanvasSnapshot) {
@@ -258,7 +265,7 @@ export class PlotView extends ItemView {
 		if (pinned) bar.createSpan({ cls: 'saga-plot-pin-status', text: `Pinned ${noun}` });
 		const label = pinned ? `Unpin this ${noun}` : `Pin this ${noun} in Plot`;
 		const button = bar.createEl('button', { cls: 'saga-plot-pin-toggle', attr: { type: 'button', title: label, 'aria-label': label, 'aria-pressed': String(pinned) } });
-		setIcon(button, pinned ? 'pin-off' : 'pin');
+		setIcon(button, 'pin');
 		button.addEventListener('click', () => { if (pinned) this.releasePin(); else this.pinnedId = objectId; this.schedule(); });
 		return bar;
 	}
@@ -718,9 +725,11 @@ export class PlotView extends ItemView {
 		button.classList.add('saga-plot-quiet-icon');
 		return button;
 	}
+	/** The context heading, its icon row and the title below them. Returns the icon row; `renderContent` adds the pin. */
 	private heading(parent: HTMLElement, title: string, name: string, tooltip = '', rename?: { kind: 'chapter' | 'scene'; path: string }): HTMLElement {
 		const header = parent.createDiv('saga-plot-header');
 		header.createDiv({ cls: 'saga-plot-kind', text: title });
+		const actions = createHeaderActions(header);
 		const heading = header.createEl('h3', { cls: 'saga-plot-title', text: rename ? '' : name, ...(tooltip ? { attr: { title: tooltip } } : {}) });
 		if (rename) {
 			const button = heading.createEl('button', { cls: 'saga-plot-rename-title', text: name,
@@ -730,7 +739,7 @@ export class PlotView extends ItemView {
 			// Keyboard and assistive technology activate the button with a zero-detail click.
 			button.addEventListener('click', event => { if (event.detail === 0) open(); });
 		}
-		return header;
+		return actions;
 	}
 	private disclosure(parent: HTMLElement, label: string, options: { project?: boolean; count?: string; expanded?: boolean } = {}) {
 		const key = `${options.project ? 'project' : this.mode}:${label}`;
@@ -971,8 +980,7 @@ export class PlotView extends ItemView {
 		try { fields = await this.plugin.planning.sceneFields(path, loreTypes.map(entry => entry.property)); }
 		catch (error) { if (generation === this.generation) parent.createEl('p', { text: error instanceof Error ? error.message : String(error) }); return; }
 		if (generation !== this.generation) return;
-		const title = this.heading(parent, 'Scene details', binderCoreTitle(file.name, false, 'md'), '', { kind: 'scene', path });
-		const actions = title.createDiv('saga-plot-actions');
+		const actions = this.heading(parent, 'Scene details', binderCoreTitle(file.name, false, 'md'), '', { kind: 'scene', path });
 		this.middleClickOpens(this.iconButton(actions, 'file-search', 'Open scene in manuscript', () => this.plugin.planning.openScene(path)), path);
 		this.iconButton(actions, 'crosshair', 'Show scene in Planning', () => this.plugin.planning.showPlanningObject(node.id).then(() => undefined));
 		const summary = this.section(parent, 'Summary');
@@ -1496,9 +1504,9 @@ export class PlotView extends ItemView {
 		const connectedFolder = folder ? this.app.vault.getFolderByPath(folder) : null;
 		const chapterName = connectedFolder ? binderCoreTitle(connectedFolder.name, true)
 			: typeof node.data.label === 'string' ? node.data.label : 'Chapter';
-		const header = this.heading(parent, 'Chapter details', chapterName, '',
+		const actions = this.heading(parent, 'Chapter details', chapterName, '',
 			connectedFolder ? { kind: 'chapter', path: connectedFolder.path } : undefined);
-		this.iconButton(header.createDiv('saga-plot-actions'), 'crosshair', 'Show chapter in Planning', () => this.plugin.planning.showPlanningObject(node.id).then(() => undefined));
+		this.iconButton(actions, 'crosshair', 'Show chapter in Planning', () => this.plugin.planning.showPlanningObject(node.id).then(() => undefined));
 		this.chapterFields(parent, snapshot, node);
 		const folderLabel = folder ? folder.slice(root.length).replace(/^[/\\]/u, '') || chapterName : 'No folder connected';
 		const connection = this.section(parent, 'Connected folder');
@@ -1692,9 +1700,8 @@ export class PlotView extends ItemView {
 		const isGroup = node.type === 'group';
 		const point = plotPoint(node, this.plugin.planning.resolveActiveStructure);
 		const marker = readSagaCanvasMetadata(node.data);
-		const header = this.heading(parent, point ? 'Plot point details' : marker?.kind === 'act-group' ? 'Act details' : isGroup ? 'Group details' : 'Card details',
+		const headerActions = this.heading(parent, point ? 'Plot point details' : marker?.kind === 'act-group' ? 'Act details' : isGroup ? 'Group details' : 'Card details',
 			point?.label ?? this.name(node), planningDisplayName(node).tooltip);
-		const headerActions = header.createDiv('saga-plot-actions');
 		this.iconButton(headerActions, 'crosshair', 'Show card in Planning', () => this.plugin.planning.showPlanningObject(node.id).then(() => undefined));
 		const thread = node.type === 'text' && marker?.kind === 'thread-event' ? marker : null;
 		if (node.type !== 'text' || (marker && marker.kind !== 'planning-card' && !thread)) {

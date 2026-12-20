@@ -683,7 +683,7 @@ export class ChapterOverviewView extends ItemView {
 			applyLabel: 'Apply filter',
 			apply: query => this.applyFilter(query),
 			clear: () => { void this.applyFilter(null); },
-			subject: { one: 'chapter', many: 'chapters', total: this.chapters.filter(isChapterRow).length, kinds: CHAPTER_FILTER_KINDS, choices: kind => this.chapterChoices(kind),
+			subject: { one: 'chapter', many: 'chapters', icon: 'folder', total: this.chapters.filter(isChapterRow).length, kinds: CHAPTER_FILTER_KINDS, choices: kind => kind === 'endingType' || kind === 'tone' || kind === 'plotPoint' ? this.chapterChoices(kind) : [],
 				count: (query, planning) => this.matching(query, planning, session).length },
 		};
 		this.filterDialog = mount(NarrativeLensDialog, { target: this.shell, props: { controller: this.plugin.narrativeLens, anchor: this.filterButton, onclose: (focus: boolean) => this.closeFilter(focus), target } });

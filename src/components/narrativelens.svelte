@@ -3,11 +3,12 @@
     import { Notice, setIcon } from 'obsidian';
     import { bindSearchDropdown } from '../shared/search-dropdown';
     import { isDomInstance } from '../shared/dom-instance';
+    import { renderCalendarRange } from '../timeline/calendar/calendar-range-picker';
     import type { NarrativeLensController, NarrativeLensChoice, NarrativeLensPlanning, NarrativeLensTarget } from '../binder/narrative-lens-controller';
     import type { NarrativeLensPreset, NarrativeLensPresetChange } from '../binder/narrative-lens-presets';
     import {
         NARRATIVE_LENS_KINDS, NARRATIVE_LENS_LORE_MATCHES, NARRATIVE_LENS_TENSION_MAX, NARRATIVE_LENS_TENSION_MIN,
-        emptyNarrativeLensCondition, narrativeLensApplicable, narrativeLensConditionComplete, narrativeLensKind, narrativeLensNeedsPlanning,
+        emptyNarrativeLensCondition, narrativeLensApplicable, narrativeLensConditionComplete, narrativeLensKind, narrativeLensNeedsPlanning, narrativeLensReferenceName,
         type NarrativeLensCondition, type NarrativeLensConditionKind, type NarrativeLensMatch, type NarrativeLensQuery,
     } from '../binder/narrative-lens';
 
@@ -24,7 +25,7 @@
     } = $props();
 
     // Markup reads these through script constants: TypeScript preprocessing (no verbatimModuleSyntax) drops imports used only in markup.
-    // What is filtered: scenes, or the target's own subject (Chapters) with its conditions and count.
+    // What is filtered: scenes, or the target's own subject (Chapters, Timeline events) with its conditions and count.
     const subject = untrack(() => target?.subject ?? null);
     const kinds = subject?.kinds ?? NARRATIVE_LENS_KINDS;
     const noun = subject ?? { one: 'scene', many: 'scenes' };
@@ -48,24 +49,33 @@
     let panel: HTMLDivElement;
     let mounted = false;
 
-    const presetScope = untrack(() => controller.presetScope);
+    const presetScope = untrack(() => target?.presetScope === undefined ? controller.presetScope : target.presetScope);
     let presets = $state.raw<readonly NarrativeLensPreset[]>([]);
     let managingPresets = $state(false);
     let presetForm = $state.raw<{ previous: NarrativeLensPreset | null; restore: NarrativeLensQuery | null } | null>(null);
     let presetName = $state('');
-    let presetOwner = $state<NarrativeLensPreset['owner']['kind']>('project');
+    const newPresetOwner: NarrativeLensPreset['owner']['kind'] = presetScope?.projectId === null ? 'series' : 'project';
+    let presetOwner = $state<NarrativeLensPreset['owner']['kind']>(newPresetOwner);
 
     // Choices are read once per opening; the dialog is short-lived.
     const session = untrack(() => controller.session());
+    const offered = (kind: NarrativeLensConditionKind, read: () => readonly NarrativeLensChoice[] | undefined) =>
+        kinds.some(entry => entry.kind === kind) ? read() ?? [] : [];
     const choices = untrack(() => ({
-        pov: controller.characterChoices(),
-        lore: controller.loreNoteChoices(),
-        plotline: controller.plotlineChoices(),
-        thread: controller.threadChoices(),
-        status: controller.statusChoices(),
-        endingType: subject?.choices('endingType') ?? [],
-        tone: subject?.choices('tone') ?? [],
-        plotPoint: subject?.choices('plotPoint') ?? [],
+        pov: offered('pov', () => controller.characterChoices()),
+        lore: offered('lore', () => controller.loreNoteChoices()),
+        plotline: offered('plotline', () => controller.plotlineChoices()),
+        thread: offered('thread', () => controller.threadChoices()),
+        status: offered('status', () => controller.statusChoices()),
+        endingType: offered('endingType', () => subject?.choices('endingType')),
+        tone: offered('tone', () => subject?.choices('tone')),
+        plotPoint: offered('plotPoint', () => subject?.choices('plotPoint')),
+        character: offered('character', () => subject?.choices('character')),
+        location: offered('location', () => subject?.choices('location')),
+        eventPlotline: offered('eventPlotline', () => subject?.choices('eventPlotline')),
+        eventThread: offered('eventThread', () => subject?.choices('eventThread')),
+        seriesPlotline: offered('seriesPlotline', () => subject?.choices('seriesPlotline')),
+        seriesThread: offered('seriesThread', () => subject?.choices('seriesThread')),
     }));
     const total = subject?.total ?? session.sceneCount;
     let planning = $state<NarrativeLensPlanning | null>(null);
@@ -73,9 +83,13 @@
 
     const query = $derived<NarrativeLensQuery>({ match, conditions: rows.map(row => row.condition) });
     const needsPlanning = $derived(narrativeLensNeedsPlanning(query));
-    const completeCount = $derived(rows.filter(row => narrativeLensConditionComplete(row.condition)).length);
+    type DateCondition = Extract<NarrativeLensCondition, { kind: 'worldDate' }>;
+    /** What stops a date range from reading: its ends in the wrong order (blocked), or no way onto this calendar. */
+    const dateCheck = (condition: NarrativeLensCondition) => condition.kind === 'worldDate' ? subject?.dates?.check(condition) ?? null : null;
+    const complete = (condition: NarrativeLensCondition) => narrativeLensConditionComplete(condition) && !dateCheck(condition)?.blocked;
+    const completeCount = $derived(rows.filter(row => complete(row.condition)).length);
     const matches = $derived(needsPlanning && planningState !== 'ready' ? null : (subject ?? session).count(query, planning?.facts ?? null));
-    const completeQuery = $derived(narrativeLensApplicable(query));
+    const completeQuery = $derived(narrativeLensApplicable(query) && rows.every(row => complete(row.condition)));
     const canApply = $derived(!busy && completeQuery && (!needsPlanning || planningState === 'ready'));
 
     $effect(() => {
@@ -96,10 +110,13 @@
 
     function kindAvailable(kind: NarrativeLensConditionKind): boolean {
         if (kind === 'promise' || kind === 'tension') return true;
+        if (kind === 'worldDate') return Boolean(subject?.dates);
         return choices[kind].length > 0;
     }
 
     function kindUnavailableReason(kind: NarrativeLensConditionKind): string {
+        const reason = subject?.unavailable?.(kind);
+        if (reason) return reason;
         switch (kind) {
             case 'pov': return 'No character lore in this project';
             case 'lore': return 'No lore notes in this project';
@@ -107,12 +124,16 @@
             case 'thread': return 'No threads in this project';
             case 'status': return 'No Binder statuses are defined';
             case 'plotPoint': return 'No plot point cards on the Planning Canvas';
+            case 'character': return 'No event in this timeline has a character';
+            case 'location': return 'No event in this timeline has a location';
             default: return '';
         }
     }
 
     function addCondition(kind: NarrativeLensConditionKind): void {
-        rows = [...rows, { key: nextKey++, condition: emptyNarrativeLensCondition(kind) }];
+        const condition = emptyNarrativeLensCondition(kind);
+        // A new range is written on the calendar the timeline shows; it keeps that calendar afterwards.
+        rows = [...rows, { key: nextKey++, condition: condition.kind === 'worldDate' ? { ...condition, calendar: subject?.dates?.current ?? null } : condition }];
         choosingKind = false;
     }
 
@@ -121,7 +142,7 @@
     }
 
     function setId(row: Row, value: string): void {
-        if (row.condition.kind !== 'pov' && row.condition.kind !== 'lore' && row.condition.kind !== 'tension') row.condition = { ...row.condition, id: value };
+        if (row.condition.kind !== 'pov' && row.condition.kind !== 'lore' && row.condition.kind !== 'tension' && row.condition.kind !== 'worldDate') row.condition = { ...row.condition, id: value };
     }
 
     function setTension(row: Row, edge: 'min' | 'max', value: number): void {
@@ -137,7 +158,26 @@
             row.condition = { ...row.condition, match: value as typeof row.condition.match };
     }
 
-    type PickedCondition = Exclude<NarrativeLensCondition, { kind: 'tension' }>;
+    type PickedCondition = Exclude<NarrativeLensCondition, { kind: 'tension' | 'worldDate' }>;
+
+    /** A date range: two fields over one calendar, the range's own. Redrawn only with its row. */
+    function dateRange(host: HTMLElement, params: { row: Row }) {
+        const { row } = params, condition = row.condition, dates = subject?.dates;
+        const scale = condition.kind === 'worldDate' ? dates?.scale(condition.calendar) : null;
+        if (condition.kind !== 'worldDate' || !dates || !scale) return {};
+        const { calendar } = condition;
+        const picker = renderCalendarRange(host, scale, {
+            from: [...condition.from], to: [...condition.to], home: dates.home(calendar), marked: (start, end) => dates.marked(calendar, start, end),
+            change: (from, to) => { if (row.condition.kind === 'worldDate') row.condition = { ...row.condition, from, to }; },
+        });
+        return { destroy() { picker.dispose(); } };
+    }
+
+    /** Names the range's calendar where more than Standard dates are in play. */
+    function dateCalendarName(condition: DateCondition): string {
+        const scale = subject?.dates?.scale(condition.calendar);
+        return scale && (condition.calendar || subject?.dates?.current) ? scale.name : '';
+    }
 
     /** The condition's value: a lore path for POV/Lore note, otherwise an ID. */
     function pickedValue(condition: PickedCondition): string {
@@ -165,7 +205,8 @@
         const value = pickedValue(condition);
         if (!value) return '';
         if (condition.kind === 'pov' || condition.kind === 'lore') return controller.loreTitle(value);
-        return pickerOptions(condition).find(option => option.value === value)?.label ?? value;
+        return pickerOptions(condition).find(option => option.value === value)?.label
+            ?? (subject?.unavailable ? narrativeLensReferenceName(value, condition.kind) : value);
     }
 
     /** Placeholder, or why the picker can't be used yet (Promise/Payoff needs the Canvas). */
@@ -177,7 +218,9 @@
             return { text: 'Choose a promise', disabled: false };
         }
         const text = { pov: 'Choose a character', lore: 'Choose a lore note', plotline: 'Choose a plotline', thread: 'Choose a thread', status: 'Choose a status',
-            endingType: 'Choose an ending type', tone: 'Choose a tone', plotPoint: 'Choose a plot point' }[condition.kind];
+            endingType: 'Choose an ending type', tone: 'Choose a tone', plotPoint: 'Choose a plot point',
+            character: 'Choose a character', location: 'Choose a location',
+            eventPlotline: 'Choose a plotline', seriesPlotline: 'Choose a plotline', eventThread: 'Choose a thread', seriesThread: 'Choose a thread' }[condition.kind];
         return { text, disabled: !pickerOptions(condition).length };
     }
 
@@ -193,11 +236,11 @@
         let current = params;
         const candidates = () => {
             const condition = current.row.condition;
-            return condition.kind === 'tension' ? [] : pickerOptions(condition)
-                .map(option => ({ title: option.label, path: option.value, ...(option.detail ? { detail: option.detail } : {}), ...(option.icon ? { icon: option.icon } : {}) }));
+            return condition.kind === 'tension' || condition.kind === 'worldDate' ? [] : pickerOptions(condition)
+                .map(option => ({ title: option.label, path: option.path ?? option.value, value: option.value, ...(option.detail ? { detail: option.detail } : {}), ...(option.icon ? { icon: option.icon } : {}) }));
         };
         const binding = bindSearchDropdown(host, input, `lens-${current.row.key}`, candidates, candidate => {
-            setPicked(current.row, candidate.path);
+            setPicked(current.row, candidate.value);
             input.value = candidate.title;
         }, undefined, { anchor: control }, false);
         const open = () => { if (!input.disabled) binding(); };
@@ -242,7 +285,7 @@
     function openPresetForm(previous: NarrativeLensPreset | null): void {
         presetForm = { previous, restore: previous ? $state.snapshot(query) : null };
         presetName = previous?.name ?? '';
-        presetOwner = previous?.owner.kind ?? 'project';
+        presetOwner = previous?.owner.kind ?? newPresetOwner;
         if (previous) loadDraft(previous.query);
         void tick().then(() => {
             if (mounted) panel.querySelector<HTMLInputElement>('.saga-lens-preset-name')?.focus();
@@ -290,6 +333,8 @@
         choosingKind = false;
         if (target) target.clear();
         else controller.clear();
+        // Clear disables itself; keep focus in the dialog, so Escape still closes it.
+        panel.focus({ preventScroll: true });
     }
 
     function position(): void {
@@ -383,7 +428,7 @@
         {#each rows as row (row.key)}
             {@const kind = kindOf(row.condition.kind)}
             {@const condition = row.condition}
-            <div class="saga-lens-condition" class:is-incomplete={!narrativeLensConditionComplete(condition)}>
+            <div class="saga-lens-condition" class:is-incomplete={!complete(condition)} class:is-dates={condition.kind === 'worldDate'}>
                 <span class="saga-lens-condition-label">
                     <span class="saga-lens-condition-icon" use:icon={kind.icon} aria-hidden="true"></span>
                     <span>{kind.label}</span>
@@ -405,9 +450,16 @@
                                 {/each}
                             </select>
                         </div>
+                    {:else if condition.kind === 'worldDate'}
+                        {@const check = dateCheck(condition)}
+                        {@const calendarName = dateCalendarName(condition)}
+                        <div use:dateRange={{ row }}></div>
+                        {#if calendarName}<div class="saga-lens-date-note">{calendarName}</div>{/if}
+                        {#if check}<div class="saga-lens-date-note is-warning" role="status">{check.message}</div>{/if}
                     {:else}
                         {@const placeholder = pickerPlaceholder(condition)}
                         {@const chosen = pickedIcon(condition)}
+                        {@const reason = placeholder.disabled ? subject?.unavailable?.(condition.kind) : ''}
                         <!-- The Plot picker: field, clear and chevron in one control over Saga's searchable dropdown. -->
                         <div class="saga-plot-pov-values saga-lens-picker" use:picker={{ row }}>
                             <div class="saga-plot-pov-control">
@@ -436,6 +488,7 @@
                                     aria-label={`Choose ${kind.label.toLocaleLowerCase()}`} title={`Choose ${kind.label.toLocaleLowerCase()}`} use:icon={'chevron-down'}></button>
                             </div>
                         </div>
+                        {#if reason}<div class="saga-lens-date-note is-warning" role="status">{reason}</div>{/if}
                         {#if condition.kind === 'lore'}
                             <select class="dropdown saga-lens-select" aria-label="Lore presence" value={condition.match}
                                 onchange={event => setLoreMatch(row, event.currentTarget.value)}>
@@ -470,7 +523,7 @@
 
     <div class="saga-lens-footer">
         <span class="saga-lens-count" role="status">
-            <span class="saga-lens-count-icon" use:icon={subject ? 'folder' : 'file-text'} aria-hidden="true"></span>
+            <span class="saga-lens-count-icon" use:icon={subject?.icon ?? 'file-text'} aria-hidden="true"></span>
             {#if !completeCount}
                 {total} {total === 1 ? noun.one : noun.many}
             {:else if matches === null}
@@ -498,7 +551,7 @@
                         <label>
                             Scope
                             <select class="dropdown saga-lens-select" bind:value={presetOwner} disabled={busy}>
-                                <option value="project">This project</option>
+                                {#if presetScope.projectId}<option value="project">This project</option>{/if}
                                 {#if presetScope.seriesId}<option value="series">This Series</option>{/if}
                             </select>
                         </label>

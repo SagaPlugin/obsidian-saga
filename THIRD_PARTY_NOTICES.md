@@ -136,7 +136,7 @@ license file is preserved below. No listed runtime license requires a payment.
 | `bignumber.js` | 9.3.1 | MIT | LICENCE.md |
 | `clsx` | 2.1.1 | MIT | license |
 | `crelt` | 1.0.6 | MIT | LICENSE |
-| `devalue` | 5.9.2 | MIT | LICENSE |
+| `devalue` | 5.9.4 | MIT | LICENSE |
 | `earcut` | 3.2.4 | ISC | LICENSE |
 | `esm-env` | 1.2.2 | MIT | LICENSE |
 | `esrap` | 2.3.7 | MIT | LICENSE |
@@ -1610,7 +1610,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### devalue 5.9.2
+### devalue 5.9.4
 
 ```text
 Copyright (c) 2018-19 [these people](https://github.com/rich-harris/devalue/graphs/contributors)
