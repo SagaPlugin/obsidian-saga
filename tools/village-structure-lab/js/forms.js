@@ -10,13 +10,14 @@
 
   // How a form lays its streets (`P.streets`, read by planStreets) and its lots (`P.style`, read by fillFrontage).
   V.formPlan = function (composition, demand) {
-    const form = composition.form, lots = {};
-    if (composition.livelihood === 'mining') lots.cottage = { w: .72, f: .65 };
-    if (composition.livelihood === 'trade') lots.cottage = { w: .85, f: .85 };
-    if (form === 'planned') { lots.cottage = { w: 1.4, f: 1 }; lots.farmstead = { w: 1.25, f: 1 }; }
-    const streets = form === 'linear' ? { wanted: 2, widen: false, length: Math.max(160, Math.min(650, demand.households * 5.5)) }
+    const form = composition.form, dense = composition.core === 'dense', near = composition.compactness ?? 'balanced', age = composition.age ?? 'established';
+    // A planned village's plots repeat one module: its frontage by how close and how long settled the village is and by
+    // its trade (miners' and craftsmen's rows are narrow), its depth from the street to the back lane.
+    const module = { open: 25, balanced: 20.5, compact: 17 }[near] * { young: 1.18, established: 1, old: .84 }[age] * ({ mining: .78, trade: .86, fishing: .86 }[composition.livelihood] ?? 1) * (dense ? .82 : 1);
+    const pitch = { open: 62, balanced: 54, compact: 47 }[near] - (dense ? 5 : 0);
+    const streets = form === 'linear' ? { wanted: 2, widen: false, length: dense ? Math.max(110, Math.min(420, demand.households * 2.9)) : Math.max(160, Math.min(650, demand.households * 5.5)) }
       : form === 'planned' ? { wanted: 2, widen: false, axis: V.planPlannedAxis } : form === 'dispersed' ? { wanted: 2, widen: false } : {};
-    return { streets, style: { regular: form === 'planned', lots }, branches: form === 'clustered', wedge: form === 'clustered' };
+    return { streets, style: form === 'planned' ? { regular: true, module, pitch, depth: pitch - 7 } : { regular: false }, branches: form === 'clustered', wedge: form === 'clustered' };
   };
 
   // Survey a route between actual street contacts. The guide preserves approach
@@ -41,6 +42,18 @@
   // its best local street contact. Inherited interior vertices never form a hub.
   V.planVillageNetwork = function(P) {
     if(['linear','planned'].includes(P.composition.form))return false;
+    const occ=P.occ.slice(),owner=P.owner.slice(),seq=P.seq;
+    try{return surveyNetwork(P);}
+    catch(error){
+      // A cramped frame or bench can leave the survey no way to join every approach. The approaches then keep their
+      // Region alignment and the village grows along them, as linear and planned ones do, instead of being refused.
+      if(!/^Village access:/.test(error.message)||!P.site.F.roads.length)throw error;
+      P.occ.set(occ);P.owner.set(owner);Object.assign(P,{seq,routes:[],fronts:[],places:undefined,router:null,hub:null,joined:false,networkPrepared:false});
+      P.notes.push('The approaches keep their Region alignment through the village: no separate street network could join them all on this ground.');
+      return false;
+    }
+  };
+  function surveyNetwork(P) {
     const {site,core}=P,F=site.F,centre=[core.x,core.y],distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),radius=Math.max(65,Math.min(Math.min(F.W,F.H)*.36,P.demand.coreRadius*.72)),dense=P.composition.core==='dense';
     // A sole already winding approach is an existing useful survey, with no
     // inherited junction star to undo. Let the established terrain-led growth
@@ -85,7 +98,7 @@
     // Additional neighbourhoods attach to different portions of the spine. Their
     // ground, demand and available separation decide which connections are useful.
     const ordinary=P.composition.form==='dispersed'?0:Math.min(6,P.demand.households>=140?2+Math.floor(P.demand.households/300):P.demand.households>=45?1:0);
-    const extensions=dense?Math.min(8,Math.max(2,Math.ceil(P.demand.households/32))):site.reliefStrength>.35&&P.demand.households>=45?Math.max(ordinary,Math.min(6,2+Math.floor(P.demand.households/100))):ordinary,heads=[];
+    const extensions=dense?Math.min(8,Math.max(2,Math.ceil(P.demand.households*(P.composition.form==='dispersed'?.4:1)/32))):site.reliefStrength>.35&&P.demand.households>=45?Math.max(ordinary,Math.min(6,2+Math.floor(P.demand.households/100))):ordinary,heads=[];
     for(let n=0;n<extensions;n++){
       const ranked=candidates.map(c=>({...c,near:P.routes.filter(r=>r.class==='street').map(r=>({r,q:V.line(r.points).nearest(...c.p)})).sort((a,b)=>a.q.d-b.q.d)[0]}))
         .filter(c=>c.near.q.d>(dense?35:55)&&c.near.q.d<radius*2&&!heads.some(p=>distance(p,c.p)<(dense?55:80))).sort((a,b)=>(b.near.q.d+b.score*12)-(a.near.q.d+a.score*12));
@@ -155,7 +168,7 @@
     }
     if(!connected)throw new Error('Village access: the bounded approach survey could not connect the network. No map was changed.');
     P.joined=true;return true;
-  };
+  }
 
   // A linear village fills its axis first: the two arms leaving the hub most nearly opposite each other. Other arms
   // (a side road at a junction) take lots only once the axis is far from the core.
@@ -168,26 +181,39 @@
     for (const f of arms) if (!pair.includes(f)) f.weight = 2.5;
   };
 
-  // A planned village's axis: an inherited road through the hub where it runs straight there, otherwise one straight
-  // street laid out through the core, chosen among twelve bearings by the length of passable ground it holds and how
-  // nearly it follows the contour. It joins the network by a short street; rows on both sides are filled evenly.
+  // A planned village is laid out before it is settled: one straight main street, a parallel back lane on each side, cross
+  // lanes at their ends and between, and even plots that run from the street to the lane. An inherited road that passes
+  // straight through the hub is the main street; otherwise the street is the best of twelve bearings through the core, by
+  // the passable ground it holds and how nearly it follows the contour, and it joins the network by a short street.
   V.planPlannedAxis = function (P) {
-    const { site, core } = P, F = site.F, G = site.G, half = Math.max(120, Math.min(520, P.demand.households * 5));
+    const { site, core } = P, F = site.F, G = site.G, half = Math.max(95, Math.min(480, P.demand.households * (P.composition.core === 'dense' ? 2 : 2.9)));
     const road = P.fronts.filter(f => f.route.class === 'road' && Math.hypot(f.line.points[0][0] - P.hub[0], f.line.points[0][1] - P.hub[1]) < 45);
-    const straight = (f) => { const L = f.line, end = L.at(Math.min(L.length, half)), a = L.points[0]; for (let s = 0; s <= Math.min(L.length, half); s += 10) { const p = L.at(s); if (GM.ptSeg(p.x, p.y, a[0], a[1], end.x, end.y).d > 9) return false; } return L.length >= half * .6; };
-    if (road.length >= 2 && road.filter(straight).length >= 2) { P.joined = true; for (const f of P.fronts) if (!road.includes(f)) f.weight = 2.5; return; }
-    const fall = site.fall(site.at(core.x, core.y)), ok = (x, y) => { const i = site.at(x, y); return i >= 0 && site.open(i) && !G.wet[i] && !site.river[i] && (P.occ[i] === 0 || P.occ[i] === V.ROUTE) && x > 15 && y > 15 && x < F.W - 15 && y < F.H - 15; };
+    // A road is a straight main street only if it runs straight well beyond the first houses, however short the street need be.
+    const trial = Math.max(half, 170);
+    const straight = (f) => { const L = f.line, end = L.at(Math.min(L.length, trial)), a = L.points[0]; for (let s = 0; s <= Math.min(L.length, trial); s += 10) { const p = L.at(s); if (GM.ptSeg(p.x, p.y, a[0], a[1], end.x, end.y).d > 9) return false; } return L.length >= trial * .6; };
+    const heading = (f) => { const a = f.line.points[0], b = f.line.at(Math.min(f.line.length, trial)), l = Math.hypot(b.x - a[0], b.y - a[1]) || 1; return [(b.x - a[0]) / l, (b.y - a[1]) / l]; };
+    const ok = (x, y) => { const i = site.at(x, y); return i >= 0 && site.open(i) && !G.wet[i] && !site.river[i] && (P.occ[i] === 0 || P.occ[i] === V.ROUTE) && x > 15 && y > 15 && x < F.W - 15 && y < F.H - 15; };
+    // Two straight arms of a road, one each way out of the hub.
+    let pair = null; const arms = road.filter(straight);
+    for (let i = 0; i < arms.length; i++) for (let j = i + 1; j < arms.length; j++) { const p = heading(arms[i]), q = heading(arms[j]); if (p[0] * q[0] + p[1] * q[1] < -.95) pair = pair ?? [arms[i], arms[j]]; }
+    if (pair) {
+      P.joined = true; for (const f of P.fronts) if (!pair.includes(f)) f.weight = 2.5;
+      const p = heading(pair[0]), q = heading(pair[1]), l = Math.hypot(p[0] - q[0], p[1] - q[1]), t = [(p[0] - q[0]) / l, (p[1] - q[1]) / l];
+      planLadder(P, ok, P.hub, t, Math.min(half, pair[1].line.length), Math.min(half, pair[0].line.length)); return;
+    }
+    const fall = site.fall(site.at(core.x, core.y));
     let best = null;
     for (let k = 0; k < 12; k++) {
       // It may cross another way but never run along one: more than 15 m in a corridor ends it.
-      const a = k * Math.PI / 12, t = [Math.cos(a), Math.sin(a)], reach = (sign) => { let s = 0, run = 0; while (s < half) { const p = [core.x + t[0] * sign * (s + 5), core.y + t[1] * sign * (s + 5)], q = [core.x + t[0] * sign * s, core.y + t[1] * sign * s];
+      const a = k * Math.PI / 12, t = [Math.cos(a), Math.sin(a)], reach = (sign) => { let s = 0, run = 0; while (s < Math.max(half, 180)) { const p = [core.x + t[0] * sign * (s + 5), core.y + t[1] * sign * (s + 5)], q = [core.x + t[0] * sign * s, core.y + t[1] * sign * s];
         if (!ok(p[0], p[1]) || !V.waterClear(F, q, p, false, 1)) break; run = P.occ[site.at(p[0], p[1])] === V.ROUTE ? run + 5 : 0; if (run > 15) { s = Math.max(0, s - 15); break; } s += 5; } return s; };
       const a1 = reach(1), a0 = reach(-1), score = Math.min(a0, a1) * 2 + Math.max(a0, a1) - 140 * Math.abs(t[0] * fall[0] + t[1] * fall[1]);
       const line = [[core.x - t[0] * a0, core.y - t[1] * a0], [core.x + t[0] * a1, core.y + t[1] * a1]];
-      if (a0 + a1 >= 180 && (!best || score > best.score + 1e-9) && !V.runsAlong(line, 'street', P.routes)) best = { score, t, a0, a1 };
+      if (a0 + a1 >= 150 && (!best || score > best.score + 1e-9) && !V.runsAlong(line, 'street', P.routes)) best = { score, t, a0, a1 };
     }
     if (!best) return;
-    const { t, a0, a1 } = best, A = [core.x - t[0] * a0, core.y - t[1] * a0], B = [core.x + t[0] * a1, core.y + t[1] * a1], points = [A];
+    // Where roads leave only one way free, the street runs that way and may take the length the other side gave up.
+    const { t } = best, whole = Math.max(160, half * 2), a0 = Math.min(best.a0, Math.max(half, whole - best.a1)), a1 = Math.min(best.a1, Math.max(half, whole - best.a0)), A = [core.x - t[0] * a0, core.y - t[1] * a0], B = [core.x + t[0] * a1, core.y + t[1] * a1], points = [A];
     for (let s = 20 - a0; s < a1 - 10; s += 20) points.push([core.x + t[0] * s, core.y + t[1] * s]);
     points.push(B);
     const street = V.addRoute(P, { class: 'street', points, origin: 'local', planned: true }), at = V.line(points).nearest(core.x, core.y);
@@ -195,15 +221,42 @@
     const L = V.line(points);
     for (const half of [[[at.x, at.y], ...points.filter((_, k) => L.cum[k] > at.s + .5)], [[at.x, at.y], ...points.filter((_, k) => L.cum[k] < at.s - .5).reverse()]]) if (half.length >= 2) V.addFront(P, street, half, [-1, 1], 6);
     P.hub = [at.x, at.y]; P.joined = true;
-    // The planned street joins the inherited roads by a short street from its nearer end, unless it already meets one.
-    const roads = P.routes.filter(r => r.class === 'road');
-    if (roads.length && !roads.some(r => points.some((p, k) => k && GM.segInt(...points[k - 1], ...p, ...r.points[0], ...r.points[r.points.length - 1]) || V.line(r.points).nearest(p[0], p[1]).d < V.halfWidth(r) + 3))) {
-      for (const end of [A, B].sort((p, q) => Math.min(...roads.map(r => V.line(r.points).nearest(p[0], p[1]).d)) - Math.min(...roads.map(r => V.line(r.points).nearest(q[0], q[1]).d)))) {
-        const join = P.router.route(end, (j) => { const i = P.router.cellAt(j); return P.occ[i] === V.ROUTE && P.owner[i] !== street.seq; }, { most: 900 });
-        if (join && join.points.length >= 2 && !V.runsAlong(join.points, 'street', P.routes)) { const pts = V.snapEnd(V.snapEnd(join.points, [street], true), roads, false), r = V.addRoute(P, { class: 'street', points: pts, origin: 'local' }); V.addFront(P, r, pts, [-1, 1], 10).weight = 2.5; break; }
+    planLadder(P, ok, P.hub, t, a0, a1);
+    // The planned streets join the inherited roads by a short street from their nearer end, unless they already meet one.
+    const roads = P.routes.filter(r => r.class === 'road'), own = P.routes.filter(r => r.planned);
+    if (roads.length && !own.some(o => o.points.some((p, k) => roads.some(r => k && r.points.some((q, j) => j && GM.segInt(...o.points[k - 1], ...p, ...r.points[j - 1], ...q)) || V.line(r.points).nearest(p[0], p[1]).d < V.halfWidth(r) + 3)))) {
+      const away = p => Math.min(...roads.map(r => V.line(r.points).nearest(p[0], p[1]).d)), inner = [];
+      for (let s = 40; s < L.length - 30; s += 40) { const p = L.at(s); inner.push([p.x, p.y]); }
+      for (const end of [...[A, B].sort((p, q) => away(p) - away(q)), ...inner.sort((p, q) => away(p) - away(q))]) {
+        const join = P.router.route(end, (j) => { const i = P.router.cellAt(j); return P.occ[i] === V.ROUTE && !own.some(o => o.seq === P.owner[i]); }, { most: 1400 });
+        if (!join || join.points.length < 2) continue;
+        const pts = V.snapEnd(V.snapEnd(join.points, [street], true), roads, false); if (V.runsAlong(pts, 'street', P.routes) || V.doubledSpan(P, pts, 'street')) continue;
+        const r = V.addRoute(P, { class: 'street', points: pts, origin: 'local' }); V.addFront(P, r, pts, [-1, 1], 10).weight = 2.5; break;
       }
     }
   };
+  // The back lanes of a planned street through `at` along `t`, from `a0` metres behind to `a1` ahead: each runs parallel at
+  // one even plot's depth for as far as the ground allows and returns to the street at both ends. The street's plots end on
+  // it, and its far side takes the next row. Ground that will not hold a lane on one side leaves that side without one.
+  function planLadder(P, ok, at, t, a0, a1) {
+    const F = P.site.F, D = P.style.pitch, place = (s, b) => [at[0] + t[0] * s - t[1] * b, at[1] + t[1] * s + t[0] * b];
+    const clear = (p, q) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); for (let s = 0; s <= l; s += 4) if (!ok(p[0] + (q[0] - p[0]) * s / l, p[1] + (q[1] - p[1]) * s / l)) return false; return V.waterClear(F, p, q, true, 3); };
+    let made = 0;
+    for (const side of [1, -1]) {
+      const b = D * side, runs = []; let start = null;
+      for (let s = -a0; s <= a1 + .1; s += 10) { const good = clear(place(s, b), place(Math.min(a1, s + 10), b)) && s + 10 <= a1 + .1; if (good && start === null) start = s; if (!good && start !== null) { runs.push([start, s]); start = null; } }
+      runs.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
+      for (let [u, v] of runs.slice(0, 2)) {
+        while (v - u >= 80 && !clear(place(u, 0), place(u, b))) u += 10; while (v - u >= 80 && !clear(place(v, 0), place(v, b))) v -= 10; if (v - u < 80) continue;
+        const pts = [place(u, 0), place(u, b), place(v, b), place(v, 0)]; if (V.doubledSpan(P, pts, 'lane')) continue;
+        const lane = V.addRoute(P, { class: 'lane', points: pts, origin: 'local', planned: true }), front = V.addFront(P, lane, [place(u, b), place(v, b)], [side], 4); front.weight = 1.25; made++;
+        // Cross lanes keep the blocks of plots to a walkable length.
+        const blocks = Math.round((v - u) / 170); for (let k = 1; k < blocks; k++) { const s = u + (v - u) * k / blocks, cross = [place(s, 0), place(s, b)]; if (clear(...cross) && !V.doubledSpan(P, cross, 'lane')) V.addRoute(P, { class: 'lane', points: cross, origin: 'local', planned: true }); }
+        break;
+      }
+    }
+    return made;
+  }
 
   // A central place beside the main way at the hub: the green of a common-centred village, or a trading village's
   // market. Rounded, its long side along the way and set back from the verge; a lane runs round its other three sides
@@ -310,6 +363,54 @@
       const way=V.addRoute(P,{class:'lane',points:c.points,origin:'local',coreLane:true});
       V.addFront(P,way,c.points,[-1,1],5).weight=.78;used.add(c.from);used.add(c.to);made++;
     }
+  };
+
+  // Streets grow where the laid-out ones cannot house the village: one lane at a time from a gap or an end of an
+  // existing street into the nearest free, dry ground, filled before the next is considered. A village that is already
+  // housed never reaches this, so its layout is untouched. A linear village lengthens its own street first and a planned
+  // one adds straight streets square to those it has. Bounded; a lane that houses nobody is taken up again.
+  V.growStreets = function(P,missing,specials) {
+    const {site}=P,F=site.F,form=P.composition.form,straight=form==='planned',tried=[],most=Math.min(48,4+Math.ceil(missing/7));let housed=0,made=0;
+    const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),clusterOf=r=>P.fronts.find(f=>f.route===r&&f.cluster)?.cluster??'nucleus';
+    const centreOf=id=>P.hamlets?.find(h=>h.id===id)?.centre??[P.core.x,P.core.y];
+    // The run of free ground from a contact along a bearing, and how much of it could hold homes on either side.
+    const survey=(from,t,length,own)=>{let run=0,room=0,slope=0;
+      for(let s=6;s<=length;s+=6){const p=[from[0]+t[0]*s,from[1]+t[1]*s],i=site.at(...p);
+        if(i<0||p[0]<16||p[1]<16||p[0]>F.W-16||p[1]>F.H-16||!site.open(i)||site.G.wet[i]||site.river[i]||P.occ[i]>0||P.occ[i]===V.RESERVED||P.occ[i]===V.ROUTE&&(s>14||P.owner[i]!==own))break;
+        run=s;slope+=site.slope[i];
+        for(const o of [-26,-15,15,26]){const j=site.at(p[0]-t[1]*o,p[1]+t[0]*o);if(j>=0&&P.occ[j]===0&&site.open(j)&&!site.G.wet[j]&&!site.river[j])room++;}
+      }
+      return {run,room,slope:slope/Math.max(1,run/6)};};
+    while(housed<missing&&made<most){
+      const proposals=[];
+      for(const r of P.routes){
+        if(!['road','street','lane'].includes(r.class)||r.works||r.waterfront&&!r.growth&&form!=='linear')continue;
+        const L=V.line(r.points),cluster=clusterOf(r),centre=centreOf(cluster),n=Math.max(1,Math.round(L.length/24));
+        for(let k=0;k<=n;k++){const end=r.class!=='road'&&(k===0||k===n),p=L.at(L.length*k/n),from=[p.x,p.y];if(dist(from,centre)>P.demand.reach*1.15||tried.some(q=>dist(q.from,from)<14&&q.count>=3))continue;
+          const base=[p.tx,p.ty],out=k===0?-1:1,turn=(a)=>{const c=Math.cos(a),q=Math.sin(a);return [base[0]*c-base[1]*q,base[0]*q+base[1]*c];};
+          const options=end?[0,...(straight?[Math.PI/2,-Math.PI/2]:[.45,-.45,1,-1])].map(a=>({t:turn(a).map(x=>x*out),on:a===0})):(straight?[Math.PI/2,-Math.PI/2]:[Math.PI/2,-Math.PI/2,1.15,-1.15,2,-2]).map(a=>({t:turn(a),on:false}));
+          for(const {t,on} of options){
+            if(tried.some(q=>dist(q.from,from)<14&&q.t[0]*t[0]+q.t[1]*t[1]>.9))continue;
+            const length=form==='linear'&&on?230:165,at=survey(from,t,length,r.seq);if(at.run<54||at.room<at.run/6*1.6)continue;
+            const mid=[from[0]+t[0]*at.run*.5,from[1]+t[1]*at.run*.5];
+            proposals.push({from,t,cluster,centre,r,to:[from[0]+t[0]*(at.run-3),from[1]+t[1]*(at.run-3)],run:at.run,score:at.room*1.15-dist(mid,centre)*(form==='linear'&&on?.05:.32)-at.slope*9+(form==='linear'?(on?90:-70):0)});
+          }
+        }
+      }
+      proposals.sort((a,b)=>b.score-a.score);let done=false;
+      for(const c of proposals.slice(0,18)){
+        const known=tried.find(q=>dist(q.from,c.from)<14);if(known)known.count++;tried.push({from:c.from,t:c.t,count:1});
+        const route=P.router.route(c.from,c.to,{most:c.run*9,...(straight?{straight:true}:{})});if(!route||route.points.length<2||V.line(route.points).length>c.run*1.45)continue;
+        const points=V.snapEnd(route.points,[c.r],true);
+        if(V.runsAlong(points,'lane',P.routes)||!V.fordableLine(F,points)||points.some((p,k)=>k&&!V.waterClear(F,points[k-1],p,false,0))||V.doubledSpan(P,points,'lane'))continue;
+        const lane=V.addRoute(P,{class:'lane',points,origin:'local',growth:true}),front=V.addFront(P,lane,points,[-1,1],5);if(c.cluster!=='nucleus')front.cluster=c.cluster;
+        const got=V.fillFrontage(P,missing-housed,Infinity,specials,{only:front,cluster:c.cluster,centre:c.centre});
+        if(!got){V.dropRoute(P,lane);continue;}
+        housed+=got;made++;done=true;break;
+      }
+      if(!done)break;
+    }
+    return housed;
   };
 
   // Satellite hamlets: the several clusters of a dispersed settlement, or the one or two satellites of a large nucleated

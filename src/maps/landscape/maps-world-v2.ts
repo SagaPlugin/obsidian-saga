@@ -12,7 +12,7 @@ import { climateBand, elevationBand, riverClass } from './maps-v2-taxonomy';
 import { meshHolds, placementIssues } from './maps-v2-patches';
 import { applyDrawnWater, drawnHeights, drawnRelief, drawnWater, areas, aspectOf, bands, cooperative, drainage, elevation, resetPlacements, reviewWater, riverNetwork, riverPoints, runoff, simulation, spacingOf, terrainFields, waterLabels,
 	paintOutweighs, type Climate, type Domain, type Elevation, type FixedRelief, type V2Simulation } from './maps-region-v2';
-import { countryConstraintIssues, keepRelief, keptAreas, keptGround, keptRelief, keptWater, missedExits, openSeas, type Kept } from './maps-country-v2';
+import { countryConstraintIssues, heldGround, keepRelief, keptAreas, keptGround, steadyAreas, keptRelief, keptWater, missedExits, openSeas, type Kept } from './maps-country-v2';
 import { continentClimate, continentLocations, inFragment, orogeny, tectonicBelts, tectonicSkeleton, type Fragment } from './maps-continent-v2';
 import { WORLD_CLIMATE_LATITUDE, WORLD_POLAR_LAND, WORLD_POLAR_LIMIT, parallelScale, worldLatitude, worldLongitude } from './maps-world-projection';
 
@@ -128,7 +128,7 @@ export async function worldDomain(recipe: WorldRecipe, key: string, checkpoint: 
 	const fixed = (group: readonly number[]) => !!kept && group.some(i => kept.state.has(i)), pocket = Math.max(6, Math.round(n * .004));
 	for (const group of components(near, mask.map(v => v <= 0 ? 'water' : ''))) if (!group.some(i => mesh.boundary[i]) && group.length < pocket && !fixed(group)) for (const i of group) mask[i] = .02;
 	for (const group of components(near, mask.map(v => v > 0 ? 'land' : ''))) if (group.length < 2 && !fixed(group) && !(kept && group.some(i => kept.other.includes(i)))) for (const i of group) mask[i] = -.02;
-	const made: Domain = { kind: 'domain', mesh, mask, landform: 'island' }, enclosed = kept ? !openSeas(made, kept, aspect) : false;
+	const made: Domain = { kind: 'domain', mesh, mask, landform: 'island' }, enclosed = kept ? !openSeas(made, kept, aspect, key) : false;
 	await checkpoint(); return { domain: made, ...(kept ? { enclosed } : {}) };
 }
 /** Share of a landmass that is mountain ground (from the mountain front up) where it has a range, for a Mountain coverage of 0 and of 1.
@@ -228,13 +228,13 @@ export async function generateWorldV2(input: MapDocument, plan: RegenerationPlan
 	if (unfit.length) throw new Error(`${unfit.join(' ')} No output was committed.`);
 	const { cancel, checkpoint } = cooperative(options); cancel(); let lastIssues: string[] = [], waived: MapDocument | undefined;
 	// Generated named features belong to the locations stage and to one mesh: they go when either is replaced.
-	const replace = plan.regenerated.includes('boundary') || plan.regenerated.includes('settlements'), source = replace ? structuredClone(input) : input; if (replace) dropGeneratedFeatures(source);
+	const replace = plan.regenerated.includes('boundary') || plan.regenerated.includes('settlements'), source = replace ? structuredClone(input) : input; if (replace) dropGeneratedFeatures(source, false, !plan.regenerated.includes('boundary'));
 	candidates: for (let attempt = 0; attempt < 4; attempt++) {
 		let out = structuredClone(source); out.generator.seed = plan.seed; out.generator.v2 = structuredClone(plan.v2);
 		const recipe = out.generator.v2.recipe as WorldRecipe, reset = plan.placements === 'reset', aspect = aspectOf(recipe), drawing = influenceGuide(plan.v2.influence, aspect); let kept: Kept | undefined, enclosed = false, missed: string[] = [];
 		/** The kept Continents on the mesh this World has; a mesh made before they were placed does not hold their cells. */
 		const keptOn = (d: Domain): Kept | undefined => {
-			if (!given.length) return undefined; kept ??= keptGround(recipe, given);
+			if (!given.length) return undefined; kept ??= heldGround(recipe, given, d);
 			if (!meshHolds(d.mesh, aspect, kept.fixed)) throw new Error('This World’s mesh was made before its existing Continent maps were placed. Regenerate the World as a whole. No output was committed.');
 			return kept;
 		};
@@ -247,13 +247,13 @@ export async function generateWorldV2(input: MapDocument, plan: RegenerationPlan
 			// A drawing is identified in `key` but never seeds a stream: an edit keeps this seed's mesh, coast and noise.
 			const key = v2LayerKey(plan.seed, plan.v2, kind), rngKey = `${v2SeedKey(plan.seed, plan.v2, kind)}:attempt:${attempt}`; let data: V2Simulation | undefined, features: MapFeature[] = [], topology: MapAreas | undefined;
 			if (kind === 'boundary') {
-				if (given.length) kept = keptGround(recipe, given);
+				if (given.length) kept = keptGround(recipe, given, steadyAreas(input));
 				const { domain: d, enclosed: shut } = await worldDomain(recipe, rngKey, checkpoint, kept, drawing ?? undefined); data = d; enclosed = !!shut; features = await areas(d, d.mask.map(v => v > 0 ? 'land' : ''), kind, checkpoint);
 			} else {
 				const d = simulation(out, 'boundary', 'domain'), around = keptOn(d);
 				if (kind === 'elevation') {
 					// The ranges are tectonic belts read from each landmass, given to the shared relief stage as its crests: it makes no range of its own.
-					const spines = around ? keptRelief(around) : undefined, range = recipe.constraints.mountainRanges, draw = random(rngKey + ':ranges'), asked = range.min + Math.floor(draw() * (range.max - range.min + 1));
+					const spines = around ? keptRelief(around, d, aspect, true, rngKey) : undefined, range = recipe.constraints.mountainRanges, draw = random(rngKey + ':ranges'), asked = range.min + Math.floor(draw() * (range.max - range.min + 1));
 					// Painted ranges stand for the recipe's belts, Strong ones for all above its minimum, and the belts keep off them. Water waits for the finished relief, because `orogeny` still moves ground.
 					const painted: FixedRelief | undefined = drawing ? { ...drawnRelief(drawing, d, recipe, rngKey, plan.seed), water: undefined } : undefined, drawnSpines = painted?.spines ?? [];
 					const own = await worldBelts(d, recipe, rngKey, painted ? Math.max(asked - (painted.claims ?? 0), range.min - drawnSpines.length) : asked, drawing ? p => drawing.massif([p[0] / aspect, p[1]]) > .1 : spines?.relief.avoid, checkpoint);
@@ -265,7 +265,7 @@ export async function generateWorldV2(input: MapDocument, plan: RegenerationPlan
 					const e = await elevation(d, { ...recipe, constraints: { ...recipe.constraints, mountainRanges: { min: 0, max: 0 } } }, rngKey, checkpoint, undefined, relief); data = e;
 					worldRelief(d, e, recipe, belts, painted); await orogeny(d, e, recipe, rngKey, belts.lines, worldLatitude, { strength: belts.strength }, checkpoint);
 					if (drawing) await applyDrawnWater(d, e.heights, d.mask.map(v => v > 0), drawnWater(drawing, d, recipe, plan.seed), checkpoint);
-					if (around && spines) { keepRelief(d, e, around, aspect); e.lineage = e.ridges.map((_, k) => spines.ids[k] ?? ''); }
+					if (around && spines) { await keepRelief(d, e, around, aspect, true, rngKey, checkpoint); e.lineage = e.ridges.map((_, k) => spines.ids[k] ?? ''); }
 					features = await areas(d, bands(d, e.heights.map((h, i) => d.mask[i]! > 0 ? elevationBand(h) : '')), kind, checkpoint);
 					features.push(...e.ridges.map((points, i): MapFeature => ({ id: `v2-ridge-${i}`, kind: 'ridge', geometry: { type: 'polyline', points } })));
 				} else if (kind === 'water') { const heights = simulation(out, 'elevation', 'elevation').heights, w = await drainage(d.mesh, d.mask, heights, recipe, rngKey, checkpoint, undefined, undefined, around ? keptWater(d, around, heights, aspect) : undefined, undefined, drawing ? drawnWater(drawing, d, recipe, plan.seed) : undefined); data = w;
@@ -285,7 +285,7 @@ export async function generateWorldV2(input: MapDocument, plan: RegenerationPlan
 					out.childMaps = out.childMaps.filter(binding => out.objects.some(object => object.id === binding.objectId));
 					if (result === 'skip' || result === 'retain') continue;
 					topology = result;
-				} else { continentLocations(out, key, reset, options.locationInputs); out.childMaps = out.childMaps.filter(binding => out.objects.some(object => object.id === binding.objectId)); }
+				} else { continentLocations(out, key, reset, options.locationInputs, !plan.regenerated.includes('boundary')); out.childMaps = out.childMaps.filter(binding => out.objects.some(object => object.id === binding.objectId)); }
 			}
 			const previous = source.layers.find(l => l.kind === kind), layer: MapLayer = { id: previous?.id ?? `layer-${kind}`, kind, revision: (previous?.revision ?? 0) + 1, features,
 				generatedWith: { seed: plan.seed, settings: { ...input.generator.settings }, key }, dependsOn: v2Dependencies(recipe)[kind].map(upstream => { const l = out.layers.find(l => l.kind === upstream)!; return { layerId: l.id, revision: l.revision }; }), ...(data ? { simulation: data } : {}), ...(topology ? { areas: topology } : {}) };

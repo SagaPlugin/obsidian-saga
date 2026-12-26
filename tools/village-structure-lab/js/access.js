@@ -54,6 +54,40 @@
     return out;
   };
 
+  // A Village without a parent map inherits no road. Its own approaches are surveyed first, as a Region's would arrive: from
+  // the frame to the village point over the easiest ground, squarely through streams and never across a river or standing
+  // water. The village is then laid out along them, so its streets, plots and gates meet its roads instead of stopping
+  // short of the frame. One road for a hamlet, two or three for a larger place, well apart. An island has none.
+  V.ownApproaches = function(F,G,seed,people) {
+    if(!F.source.independent||F.roads.length)return [];
+    const site=V.site(F,G),R=C.rng(C.hash(seed>>>0,V.nameKey('own-approaches'))),dry=(x,y)=>{const i=site.at(x,y);return i>=0&&site.open(i)&&!G.wet[i]&&!site.river[i]&&!G.water[i];};
+    let hub=null;for(let r=0;r<=250&&!hub;r+=10)for(let k=0;k<(r?24:1);k++){const p=[F.point[0]+Math.cos(k*Math.PI/12)*r,F.point[1]+Math.sin(k*Math.PI/12)*r];if(dry(...p)){hub=p;break;}}
+    if(!hub)return [];
+    const reach=V.reachable(site,{x:hub[0],y:hub[1]}),exits=[],step=Math.max(40,(F.W+F.H)/45),gap=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
+    const edge=[];for(let x=60;x<F.W-60;x+=step)edge.push([x,0],[x,F.H]);for(let y=60;y<F.H-60;y+=step)edge.push([0,y],[F.W,y]);
+    for(const p of edge){
+      const inside=[Math.max(6,Math.min(F.W-6,p[0])),Math.max(6,Math.min(F.H-6,p[1]))],i=site.at(...inside);if(!dry(...inside)||!reach[i])continue;
+      const d=Math.hypot(p[0]-hub[0],p[1]-hub[1]);if(d<120)continue;let going=0,n=0;for(let s=10;s<d;s+=15,n++){const j=site.at(hub[0]+(p[0]-hub[0])*s/d,hub[1]+(p[1]-hub[1])*s/d);going+=j<0||!site.open(j)||site.river[j]||G.standing[j]?8:1+site.slope[j]*1.6+(G.water[j]?3:0)+(G.wet[j]?3:0);}
+      exits.push({p,a:Math.atan2(p[1]-hub[1],p[0]-hub[0]),going:going/Math.max(1,n)});
+    }
+    const wanted=people<90?1:people<700?2:3,base=R.range(0,Math.PI*2),router=V.router(site,new Int32Array(site.n)),roads=[];
+    for(let k=0;k<wanted;k++){
+      const aim=!k?base:roads[0].a+(wanted===2?Math.PI*R.range(.8,1.2):k*Math.PI*2/3+R.range(-.3,.3)),roadClass=!k&&people>=250?'secondary':'trail';
+      const list=exits.filter(e=>roads.every(r=>gap(r.a,e.a)>1.15)).map(e=>({...e,score:e.going+gap(e.a,aim)*(k?1.1:.5)})).sort((x,y)=>x.score-y.score);
+      const tried=[];
+      for(const e of list){
+        if(tried.length>=8)break;if(tried.some(t=>gap(t,e.a)<.14))continue;tried.push(e.a);
+        const d=Math.hypot(e.p[0]-hub[0],e.p[1]-hub[1]),made=router.route(hub,e.p,{most:d*12});if(!made||made.points.length<2||V.line(made.points).length>d*1.6)continue;
+        const points=made.points.map(p=>p.slice());points[points.length-1]=e.p.slice();
+        if(!V.fordableLine(F,points)||points.some((p,j)=>j&&!V.waterClear(F,points[j-1],p,false,0))||V.runsAlong(points,{class:'road',roadClass},roads.map(r=>({class:'road',roadClass:r.roadClass,points:r.points}))))continue;
+        const L=V.line(points),q=L.at(Math.min(70,L.length));if(roads.some(r=>gap(r.leaves,Math.atan2(q.y-hub[1],q.x-hub[0]))<.75))continue;
+        roads.push({a:e.a,leaves:Math.atan2(q.y-hub[1],q.x-hub[0]),roadClass,points});break;
+      }
+      if(!roads.length&&k===0)return [];
+    }
+    return roads.map((r,k)=>{const points=r.points.slice().reverse(),d=Math.hypot(points[1][0]-points[0][0],points[1][1]-points[0][1])||1;return {id:'own-approach-'+(k+1),class:r.roadClass,points,entrances:[{point:points[0].slice(),direction:[(points[1][0]-points[0][0])/d,(points[1][1]-points[0][1])/d],entering:true}]};});
+  };
+
   // Refine a coarse alignment BEFORE it acquires frontage. Broad, easier benches
   // can bend a rural way between its fixed destinations. Targets come from actual
   // slope/cover, then relax together; no per-vertex wobble or renderer-only curve.
@@ -285,6 +319,18 @@
       if (options.start!==false&&Math.hypot(p.x - a[0], p.y - a[1]) < 10 || options.end!==false&&Math.hypot(p.x - b[0], p.y - b[1]) < 10) { run = 0; continue; }
       run = lines.some(o => o.L.nearest(p.x, p.y).d < hw + o.hw + 1.5) || self(p, s) ? run + 2 : 0; if (run > 12) return true; }
     return false;
+  };
+  // Where a proposed way would run beside the network, by the structural check's own exact measure on the real graph
+  // (junctions and their end allowances included): the doubled stretch in metres along the way, or null.
+  V.doubledSpan = function (P, points, cls) {
+    const probe = { class: cls, points, seq: P.seq + 1 }, g = V.routeGraph([...P.routes, probe], P.site.F), byId = new Map(g.sections.map(s => [s.id, s])), L = V.line(points);
+    let from = Infinity, to = -Infinity;
+    for (const d of V.doubledWays({ nodes: g.nodes, routes: g.sections })) {
+      const pair = [byId.get(d.a), byId.get(d.b)], own = pair.find(s => s.plans.has(probe.seq)), other = pair.find(s => s !== own); if (!own || !other) continue;
+      const O = V.line(other.points), S = V.line(own.points), reach = V.halfWidth(own) + V.halfWidth(other) + 1.5;
+      for (let s = 0; s <= S.length; s += 2) { const p = S.at(s); if (O.nearest(p.x, p.y).d < reach) { const q = L.nearest(p.x, p.y).s; from = Math.min(from, q); to = Math.max(to, q); } }
+    }
+    return to > from ? [from, to] : null;
   };
   // Join the end of a routed line exactly onto the nearest existing route, so the graph meets it
   // at a real junction rather than leaving a floating end. The routed end lies in that route's

@@ -1,11 +1,12 @@
 import { validateMap, validateMapSettings, areaKind, subdivisionCount, type MapDocument, type MapLayerKind, type MapSettings } from '../maps-model';
 import { MAP_SCALE_CONTRACTS, mapLayerKinds, mapDependencies } from '../maps-contracts';
-import { IMPORTED_REFUSAL, normalizeRecipe, routeDensity, v2LayerKey, type GenerationV2, type V2Layer, type V2Recipe } from '../landscape/maps-v2-recipe';
+import { frameExtent, IMPORTED_REFUSAL, normalizeRecipe, PROTECTED_SHARE, recipeSize, routeDensity, v2CurrentKey, v2LayerKey, type GenerationV2, type V2Layer, type V2Recipe } from '../landscape/maps-v2-recipe';
+import { regionSize } from '../landscape/maps-v2-domain';
 import { areasLayer, generatedFeature } from '../landscape/maps-v2-areas';
 import { placementIssues } from '../landscape/maps-v2-patches';
 import { routeConnectionIssueReader, routeIssueReader, routesLayer } from '../routes/maps-routes';
 import { purgeRoutes } from '../routes/maps-route-updates';
-import { connectedLocationIds } from '../landscape/maps-continuity';
+import { connectedLocationIds, contractOf, isRouteAnchor } from '../landscape/maps-continuity';
 
 /** Actual Region v1 consumers: boundary is a fixed square, physical layers use height samples;
  * settlements exclude water and seed their shuffle with water/rivers/terrain feature bytes. */
@@ -33,7 +34,7 @@ export function staleLayers(doc: MapDocument): MapLayerKind[] {
 	for (const layer of doc.layers) if (layer.kind === 'routes' && doc.generator.v2 ? layer.routes?.edges.some(edge => routeReview(edge).length) || layer.routes?.connections.some(c => connectionReview(c).length) || !!layer.generatedWith?.key && (layer.generatedWith.key !== v2LayerKey(doc.generator.seed, doc.generator.v2, 'routes')
 		|| layer.dependsOn.some(reference => doc.layers.find(item => item.id === reference.layerId)?.revision !== reference.revision)) : layer.dependsOn.some(reference => doc.layers.find(item => item.id === reference.layerId)?.revision !== reference.revision)
 		|| (DEPENDENCIES[layer.kind as MapLayerKind] ?? []).some(kind => !layer.dependsOn.some(reference => doc.layers.find(item => item.id === reference.layerId)?.kind === kind))
-		|| (doc.generator.v2 ? layer.generatedWith?.key !== v2LayerKey(doc.generator.seed, doc.generator.v2, layer.kind as MapLayerKind)
+		|| (doc.generator.v2 ? layer.generatedWith?.key !== v2CurrentKey(doc.generator.seed, doc.generator.v2, layer)
 			: layer.generatedWith && (layer.generatedWith.seed !== doc.generator.seed || JSON.stringify(layer.generatedWith.settings) !== JSON.stringify(doc.generator.settings)))) stale.add(layer.kind as MapLayerKind);
 	// An imported map's places are authored: nothing generated them from its areas, so editing an area leaves them current and offers no regeneration.
 	if (doc.generator.v2?.imported) stale.delete('settlements');
@@ -42,11 +43,17 @@ export function staleLayers(doc: MapDocument): MapLayerKind[] {
 		&& layer.dependsOn.some(reference => stale.has(doc.layers.find(item => item.id === reference.layerId)?.kind as MapLayerKind))) { stale.add(layer.kind as MapLayerKind); changed = true; } }
 	return [...new Set([...mapLayerKinds(doc), ...(doc.generator.v2 && routesLayer(doc) ? ['routes' as const] : [])])].filter(kind => stale.has(kind));
 }
+const WATER_CONFLICT = 'preserved placement needs review against regenerated water.';
+/** The stale layers that making them again brings up to date. Routes that only wait for the author's review are not among them. */
+export function updatableLayers(doc: MapDocument): MapLayerKind[] {
+	const v2 = doc.generator.v2; if (!v2 || v2.imported) return [];
+	return staleLayers(doc).filter(kind => { if (kind !== 'routes') return true; const layer = routesLayer(doc); return !!layer?.generatedWith?.key && (layer.generatedWith.key !== v2LayerKey(doc.generator.seed, v2, 'routes') || layer.dependsOn.some(reference => doc.layers.find(item => item.id === reference.layerId)?.revision !== reference.revision)); });
+}
 /** A plan's conflicts as a person reads them: one line per kind, with how many objects share it. Object IDs mean nothing in a dialog. */
 export function conflictSummary(conflicts: readonly string[]): string[] {
 	const counts = new Map<string, number>(), lines: string[] = [];
 	for (const conflict of conflicts) { const held = /^[a-zA-Z0-9_-]+: (.+)$/u.exec(conflict); if (held) counts.set(held[1]!, (counts.get(held[1]!) ?? 0) + 1); else lines.push(conflict); }
-	for (const [message, count] of counts) lines.push(`${count} placement${count === 1 ? '' : 's'}: ${message.charAt(0).toLowerCase()}${message.slice(1)}`);
+	for (const [message, count] of counts) lines.push(message === WATER_CONFLICT ? `${count} pinned place${count === 1 ? '' : 's'} may end up in water. Check ${count === 1 ? 'it' : 'them'} afterwards.` : `${count} placement${count === 1 ? '' : 's'}: ${message.charAt(0).toLowerCase()}${message.slice(1)}`);
 	return lines;
 }
 export function planRegeneration(doc: MapDocument, request: RegenerationRequest): RegenerationPlan {
@@ -57,15 +64,24 @@ export function planRegeneration(doc: MapDocument, request: RegenerationRequest)
 	if (!v2 && (request.recipe || request.reroll || request.lockSeed !== undefined)) throw new Error('V2 controls require explicit Region V2 upgrade.');
 	if (v2) {
 		v2.recipe = normalizeRecipe(request.recipe ?? v2.recipe); if (v2.recipe.scale !== doc.scale) throw new Error('This recipe belongs to another map scale.'); v2.lockSeed = request.lockSeed ?? v2.lockSeed;
+		// A Region's Width and Height are its own land's. Its frame follows from them before anything is generated, and is the same on every seed, so what is kept on the map stays where it is
+		// in kilometres. A map made before that is regenerated at the size its land has. Pinned and Authored roads keep the frame they were drawn in, and the Region its size inside it;
+		// so does a drawing on such an earlier map, whose frame has other proportions than its land and would stretch it.
+		const own = regionSize(doc), asked = own && v2.recipe.scale === 'region' && (request.requested.includes('boundary') || v2LayerKey(doc.generator.seed, v2, 'boundary') !== v2LayerKey(doc.generator.seed, doc.generator.v2!, 'boundary')) ? v2.recipe.size ?? own : null;
+		if (own && asked) {
+			const frame = doc.generator.v2!.recipe.extent, stays = asked.widthKm === own.widthKm && asked.heightKm === own.heightKm && (request.placements !== 'reset' && !!routesLayer(doc)?.routes?.edges.some(edge => edge.placementState === 'pinned' || edge.origin === 'authored')
+				|| doc.generator.v2!.influence?.state === 'active' && !!doc.layers.length && Math.abs(frame.widthKm / frame.heightKm * asked.heightKm / asked.widthKm - 1) > 1e-6);
+			v2.recipe = normalizeRecipe({ ...v2.recipe, size: { ...asked }, extent: stays ? frame : frameExtent(asked, PROTECTED_SHARE) });
+		}
 		if (request.reroll) { if (!request.requested.includes(request.reroll)) throw new Error('Reroll must name a requested layer.'); v2.salts[request.reroll] = (v2.salts[request.reroll] ?? 0) + 1; }
 	}
 	// The automatic network is a layer of this plan only where the map has one or its recipe asks for one: a map without
 	// routes plans exactly as it did before they existed.
 	const network = routesLayer(doc), routed = !!v2 && (routeDensity(v2.recipe) !== 'none' || !!network?.generatedWith?.key || network?.routes?.connections.some(c => c.policy === 'required')
-		|| v2.inherited?.anchors.some(a => a.ref.type === 'route-crossing' || a.attributes?.handed) || v2.protected?.some(p => p.anchors.some(a => a.ref.type === 'route-crossing'))), KINDS = v2 && !routed ? SUPPORTED.filter(kind => kind !== 'routes') : SUPPORTED;
+		|| v2.inherited?.anchors.some(a => a.ref.type === 'route-crossing' || a.attributes?.handed || contractOf(v2.inherited) >= 2 && isRouteAnchor(a.ref.type)) || v2.protected?.some(p => p.anchors.some(a => a.ref.type === 'route-crossing'))), KINDS = v2 && !routed ? SUPPORTED.filter(kind => kind !== 'routes') : SUPPORTED;
 	if (!request.requested.some(kind => KINDS.includes(kind))) throw new Error('This map generates no routes: choose a route density under Configure → Counts & routes first.');
 	const placements = request.placements ?? 'preserve';
-	const fixed = v2?.inherited?.transform.childKm ?? v2?.authoredBoundary?.extent, resized = !!v2 && JSON.stringify(v2.recipe.extent) !== JSON.stringify(doc.generator.v2!.recipe.extent);
+	const fixed = v2?.inherited?.transform.childKm ?? v2?.authoredBoundary?.extent, resized = !!v2 && (JSON.stringify(v2.recipe.extent) !== JSON.stringify(doc.generator.v2!.recipe.extent) || v2.recipe.scale !== 'region' && JSON.stringify(recipeSize(v2.recipe)) !== JSON.stringify(recipeSize(doc.generator.v2!.recipe)));
 	// Generated routes are made again on the new frame; Pinned and Authored ones would have to be transported.
 	// Keep the refusal in the plan so the view can offer the reset choice before enforcing preservation.
 	const fixedRoutes = resized && placements !== 'reset' && network?.routes?.edges.some(edge => edge.placementState === 'pinned' || edge.origin === 'authored');
@@ -121,7 +137,7 @@ export function planRegeneration(doc: MapDocument, request: RegenerationRequest)
 	const connected = connectedLocationIds(doc), keepConnected = request.crossScaleLocations !== 'randomize';
 	const keptAreas = doc.objects.filter(object => areaIds.has(object.id) && (object.placementState === 'pinned' || object.origin === 'authored' || linked.has(object.id) || held!.semantic.some(area => area.objectId === object.id) && !loose(object)));
 	const meshConflicts = placements === 'preserve' && regenerated.has('boundary') && keptAreas.length
-		? [`${keptAreas.length} pinned or linked area${keptAreas.length === 1 ? ' keeps its' : 's keep their'} exact footprint. If the new geography has another mesh, they need Re-fit areas before they can be edited again.`] : [];
+		? [`${keptAreas.length} pinned or linked area${keptAreas.length === 1 ? '' : 's'} may need Re-fit areas.`] : [];
 	// Planning reads geometry but never clones or mutates it; only small revision/reference records are projected.
 	const source = placements === 'reset' ? purgeRoutes(doc) : doc;
 	const preview: MapDocument = { ...source, generator: { ...doc.generator, seed, settings, ...(v2 ? { v2 } : {}) }, layers: source.layers.map(layer => ({ ...layer, dependsOn: [...layer.dependsOn] })) };
@@ -136,7 +152,7 @@ export function planRegeneration(doc: MapDocument, request: RegenerationRequest)
 		resetPlacements: placements === 'reset' ? doc.objects.filter(object => object.geometry && !connected.has(object.id)).map(object => object.id) : [],
 		conflicts: [...topologyConflicts, ...meshConflicts, ...doc.objects.flatMap(object => object.needsAttention ? [`${object.id}: ${object.needsAttention}`]
 			: placements === 'preserve' && regenerated.has('water') && (object.placementState === 'pinned' || object.origin === 'authored') && object.geometry && !areaIds.has(object.id) && (doc.scale === 'region' || object.geometry.type === 'point')
-				? [`${object.id}: preserved placement needs review against regenerated water.`] : [])] };
+				? [`${object.id}: ${WATER_CONFLICT}`] : [])] };
 }
 /** Country/Continent routes consume point objects, so intentional authoring invalidates their producer revision too.
  * Lore-only binding/protection changes are not route inputs. Generation already advances its layer revision. */

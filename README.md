@@ -218,7 +218,7 @@ release files, and opening an existing project does not rewrite your files. The 
 
 ## Compatibility and known limitations
 
-- **Platforms.** Saga has been tested on Windows with Obsidian 1.15.1. It may work
+- **Platforms.** Saga has been tested on Windows with Obsidian 1.15.1 and 1.16.2. It may work
   on macOS and Linux, but I have not tested it there and cannot support them yet.
   It is desktop-only and does not load on mobile.
 - **Canvas planning.** Synchronizing the planning Canvas with your manuscript uses
@@ -227,7 +227,7 @@ release files, and opening an existing project does not rewrite your files. The 
   planning features until Saga is updated. Your Canvas files and notes remain
   ordinary files either way.
 - **Splitting and merging** moves files with the help of a part of Obsidian's Canvas
-  that is not in its public API, checked for Obsidian 1.15.1. On another Obsidian
+  that is not in its public API, checked for Obsidian 1.15.1 and 1.16.2. On another Obsidian
   version these actions refuse with an explanation until Saga is updated.
 - **Harper.** Saga checks whether the installed Harper plugin can annotate the
   active manuscript scene. Compatible updates work automatically. Harper 2.13.0
@@ -240,8 +240,9 @@ release files, and opening an existing project does not rewrite your files. The 
   Maps you have stored locally and routes you have already saved keep working.
 - **Generated maps** are shaped through their settings, influence drawing, and
   regeneration. Detailed manual editing of generated terrain and buildings is not
-  available yet. City generation occasionally refuses with a message about the
-  physical mesh; this is a known issue I am investigating.
+  available yet. Saga can still refuse to generate a City when a road from its Region
+  bends or enters in the sea or a lake, and a City or Village on permanent ice. The
+  message says why.
 - **Custom calendars.** After you change a calendar's arithmetic, existing events
   must be converted one at a time; there is no batch conversion yet. Events with
   custom dates appear undated to tools that read Obsidian's native **Date** property.

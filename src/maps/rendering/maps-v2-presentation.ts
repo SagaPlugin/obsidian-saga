@@ -1,19 +1,27 @@
+import { RIVER_WIDTHS, riverWidthAt } from '../landscape/maps-v2-river-widths';
+export { RIVER_WIDTHS, riverWidth, riverWidthAt } from '../landscape/maps-v2-river-widths';
 import { worldAtlas } from '../landscape/maps-v2-recipe';
 import { cityStructureArt, cityStructureArtSteps } from '../city/rendering/maps-city-structure-art';
 import { cityFabricPathSteps, FABRIC_FAR_PX, prepareCityFabric, type CityFabricProgress, type FabricSummary } from '../city/rendering/maps-city-fabric';
 import { AREA_VISIBILITY_OVERLAYS, sameMapData, type MapDocument, type MapFeature, type MapGeometry, type MapPoint } from '../maps-model';
 import { seaOf, terrainFields, type V2Simulation } from '../landscape/maps-region-v2';
 import type { PhysicalPath } from './maps-render-model';
-import { inside, meshCorners, type MeshCorners, type SimulationMesh } from '../landscape/maps-v2-mesh';
+import { keptDrawing, presentationStamp, type DrawingParts, type KeptDrawing } from './maps-drawing-cache';
+import { areasCurrent } from '../landscape/maps-v2-areas';
+import { bendOf, type EdgeBend } from '../landscape/maps-v2-edge-field';
+import { acceptedOutline, drawnAreas, frameBox } from '../landscape/maps-v2-outlines';
+import { inside, meshCorners, type MeshCorners, type PolygonArea, type SimulationMesh } from '../landscape/maps-v2-mesh';
 import { cornerValues, fbm, gradient, hops, relax, smoothstep } from '../landscape/maps-v2-fields';
 import { ELEVATION_BANDS, REGION_V2_TERRAIN, TERRAIN_SLOPE, regionV2Label } from '../landscape/maps-v2-taxonomy';
 import { expandedBiomes } from '../landscape/maps-v2-climate';
-import { linkExtent } from '../landscape/maps-continuity';
+import { linkExtent, type ContinuityTransform } from '../landscape/maps-continuity';
 import { districtBinding, urbanBlocks, urbanPoint } from '../city/maps-city';
 import { countrysidePaths, countrysidePathSteps } from '../city/generation/maps-city-countryside';
 import { villagePaths, villagePathSteps, VILLAGE_LAND } from '../village/maps-village-presentation';
 import { forestCartographyPaths } from './maps-forest-cartography';
 import { MOUNTAIN_TONES, mountainCartographyPaths } from './maps-mountain-cartography';
+import { snowDepth, snowField, snowShare } from './maps-climate-cover';
+import { contourPath } from './maps-contour-path';
 
 /** Region V2 presentation: every outline here is derived from the accepted document on demand and
  * is never written back. Persisted features and simulation remain the only spatial authority. */
@@ -72,6 +80,7 @@ export const smoothRing = (points: MapPoint[]): string => ring(points, (a, b) =>
  * edge one (which averages the mesh zigzag and still wanders). Whatever lies on either side of an
  * edge, land and sea, a lake and its shore, two kinds of cover, therefore meets on the same curve. */
 export function outlineOf(doc: MapDocument, pinAt?: (vertex: MapPoint) => MapPoint | undefined): (points: MapPoint[]) => string {
+	const handed = handedOn.get(doc); if (handed) return points => rawRing(handed.bend.ring(points, HANDED_STEPS, handed.box));
 	const aspect = aspectOf(doc), coast = new Set<string>();
     const physicalShores=new Set<MapPoint[]>();
     if(doc.scale==='city'&&doc.generator.v2?.inherited?.anchors.some(a=>a.ref.type==='coast'||a.ref.type==='lake-body')) {
@@ -110,6 +119,25 @@ function areaJunctions(doc: MapDocument): ((vertex: MapPoint) => MapPoint | unde
 	});
 	return vertex => pins.get(`${vertex[0]},${vertex[1]}`);
 }
+/** A parent as its child is shown it beside its own ground: a private copy of the document, drawn through the edge field its lines are handed down with, inside the child's frame. */
+const handedOn = new WeakMap<MapDocument, { bend: EdgeBend; box: readonly [number, number, number, number] }>();
+/** Pieces a cell edge and a curve are drawn in there, and the marks that are taken from the parent's own drawing and bent, not derived again. */
+const HANDED_STEPS = 4, HANDED_INK = /^(?:relief|rivers|water-ink|lake-ink|continent-ink|terrain-ink)$/u;
+/** A drawn path as the points it runs through; null when it holds a command this module does not write. */
+function pathPoints(d: string, longest = Infinity, aspect = 1): { points: MapPoint[]; closed: boolean }[] | null {
+	const out: { points: MapPoint[]; closed: boolean }[] = []; let run: MapPoint[] = [];
+	for (const [, command, rest] of d.matchAll(/([A-Za-z])([^A-Za-z]*)/gu)) {
+		if (command === 'Z') { if (out.length) out[out.length - 1]!.closed = true; continue; }
+		const n = (rest!.match(/-?\d*\.?\d+(?:e-?\d+)?/gu) ?? []).map(Number), p = (k: number): MapPoint => [n[k * 2]!, n[k * 2 + 1]!], size = command === 'M' || command === 'L' ? 1 : command === 'Q' ? 2 : command === 'C' ? 3 : 0; if (!size || !n.length || n.length % (size * 2)) return null;
+		if (command === 'M') { run = [p(0)]; out.push({ points: run, closed: false }); }
+		for (let k = command === 'M' ? 1 : 0; k * 2 < n.length; k += size) {
+			const a = run[run.length - 1]!, b = p(k + size - 1), length = Math.hypot((b[0] - a[0]) * aspect, b[1] - a[1]), steps = Math.max(size === 1 ? 1 : HANDED_STEPS, Math.min(64, Math.ceil(length / longest)));
+			for (let s = 1; s <= steps; s++) { const t = s / steps, u = 1 - t, c = p(k), e = p(k + 1); run.push(size === 1 ? [a[0] * u + b[0] * t, a[1] * u + b[1] * t] : size === 2 ? [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]
+				: [u ** 3 * a[0] + 3 * u * u * t * c[0] + 3 * u * t * t * e[0] + t ** 3 * b[0], u ** 3 * a[1] + 3 * u * u * t * c[1] + 3 * u * t * t * e[1] + t ** 3 * b[1]]); }
+		}
+	}
+	return out;
+}
 const rawRing = (points: MapPoint[]) => `M${points.map(at).join('L')}Z`;
 function areaPath(f: MapFeature, shape: (points: MapPoint[]) => string): string {
 	return f.geometry.type === 'multipolygon' ? f.geometry.polygons.map(p => shape(p.outer) + p.holes.map(shape).join('')).join('') : '';
@@ -119,7 +147,8 @@ function areaPath(f: MapFeature, shape: (points: MapPoint[]) => string): string 
  * the centre, shared corner values on the ring), so it is continuous across every cell edge and the
  * contour ignores the cell boundaries. Fill with the even-odd rule. */
 export function isoRings(mesh: SimulationMesh, corners: MeshCorners, centre: readonly number[], corner: readonly number[], level: number): MapPoint[][] {
-	const outgoing = new Map<string, { to: string; point: MapPoint }[]>(), key = (p: MapPoint) => `${Math.round(p[0] * 1e7)},${Math.round(p[1] * 1e7)}`;
+	// Both rounded coordinates in one number: they lie between 0 and 1e7, and the room below keeps a hair outside the map apart.
+	const outgoing = new Map<number, { to: number; point: MapPoint }[]>(), key = (p: MapPoint) => (Math.round(p[0] * 1e7) + 2e7) * 6e7 + Math.round(p[1] * 1e7) + 2e7;
 	const edge = (a: MapPoint, b: MapPoint) => { const from = key(a), to = key(b); if (from === to) return; const list = outgoing.get(from) ?? []; list.push({ to, point: a }); outgoing.set(from, list); };
 	// The crossing is computed from the lexically smaller endpoint, so both triangles sharing an edge get the identical point.
 	const cross = (p: MapPoint, fp: number, q: MapPoint, fq: number): MapPoint => {
@@ -131,6 +160,8 @@ export function isoRings(mesh: SimulationMesh, corners: MeshCorners, centre: rea
 		const around = corners.rings[i]!;
 		for (let k = 0; k < around.length; k++) {
 			const ka = around[k]!, kb = around[(k + 1) % around.length]!;
+			// Most ground lies wholly above or wholly below the level: nothing of it is an outline, but where it ends at the map's frame.
+			if (centre[i]! < level ? corner[ka]! < level && corner[kb]! < level : corner[ka]! >= level && corner[kb]! >= level) { if (centre[i]! >= level && onFrame(corners.points[ka]!, corners.points[kb]!)) edge(corners.points[ka]!, corners.points[kb]!); continue; }
 			const vertices: MapPoint[] = [mesh.sites[i]!, corners.points[ka]!, corners.points[kb]!], values = [centre[i]!, corner[ka]!, corner[kb]!], inside = values.map(v => v >= level);
 			if (!inside.includes(true)) continue;
 			// Clip the triangle to the region; keep only iso segments and pieces of the map frame, since interior edges cancel between triangles.
@@ -191,25 +222,8 @@ function* reliefPathSteps(doc: MapDocument, broad = false): Generator<void,Physi
     return out;
 }
 
-export const RIVER_WIDTHS = [.0011, .0017, .0025, .0035, .0047, .0062] as const;
 /** Pixels per metre from which a City's municipal boundary is drawn as its close reading (`area-near`). */
 const MUNICIPAL_NEAR_PX = .35;
-/** Width class of a reach from its share of all runoff. */
-export function riverWidth(share: number): number { const s = Math.sqrt(Math.max(0, share)); return [.1, .17, .26, .37, .5].filter(limit => s >= limit).length; }
-/** The drawn width of a reach on cell `i`, in map heights. A map's own rivers take their class from their share of the
- * map's runoff. On a linked child, a reach that is a river on the parent's scale is drawn at least as wide as the parent
- * draws the same flow, in kilometres: its runoff is converted through the two extents to the parent's units, classed
- * against the parent's total, and the parent's width is scaled by how much larger the child shows the ground. Without
- * that a parent's great river becomes a thin stream on a child of a small area. Width is capped at 4% of the map. */
-export function riverWidthAt(doc: Pick<MapDocument,'layers'|'generator'>): ((cell: number) => number) | null {
-	const d = stage(doc, 'boundary', 'domain'), w = stage(doc, 'water', 'drainage'); if (!d || !w || w.accumulation.length !== d.mask.length) return null;
-	const total = w.accumulation.reduce((sum, a, i) => sum + (d.mask[i]! > 0 && (w.receiver[i]! < 0 || d.mask[w.receiver[i]!]! <= 0) ? a : 0), 0) || 1;
-	const held = doc.generator.v2?.inherited, t = held?.transform, parentRunoff = held?.anchors.map(anchor => anchor.ref.type === 'river' ? anchor.attributes?.runoff : undefined).find((v): v is number => typeof v === 'number' && v > 0);
-	const own = (i: number) => RIVER_WIDTHS[riverWidth(w.accumulation[i]! / total)]!;
-	if (!t || !parentRunoff) return own;
-	const toParent = t.childKm[0] * t.childKm[1] / (t.parentKm[0] * t.parentKm[1]), enlarged = t.parentKm[1] / t.childKm[1];
-	return i => { const onParent = riverWidth(w.accumulation[i]! * toParent / parentRunoff); return onParent ? Math.max(own(i), Math.min(.04, RIVER_WIDTHS[onParent]! * enlarged)) : own(i); };
-}
 /** Rivers as tapering curves: a meander knot between every pair of drainage points, Catmull–Rom
  * through all of them (so a tributary still ends exactly on its trunk) and a width that follows
  * the flow accumulated at each reach. */
@@ -240,6 +254,14 @@ function riverPaths(doc: MapDocument, features: readonly MapFeature[]): Physical
 	return [...groups.values()].sort((a, b) => a.width! - b.width! || a.kind.localeCompare(b.kind));
 }
 
+/** The rivers of a map as they are drawn: each reach's curve as points and its half width with its banks, normalised (the width in map
+ * heights). A settlement's ground cartography keeps to these banks, not to the straighter stored course. */
+export function drawnRivers(doc: MapDocument): { points: MapPoint[]; half: number }[] {
+	const layer = doc.layers.find(l => l.kind === 'rivers'); if (!layer) return [];
+	return cached(doc, 'rivers', () => riverPaths(doc, layer.features)).flatMap(p => p.path.split(/(?=M)/u).flatMap(part => { const v = (part.match(/-?\d*\.?\d+(?:e-?\d+)?/gu) ?? []).map(Number); if (v.length < 8) return [];
+		const points: MapPoint[] = [[v[0]!, v[1]!]]; for (let i = 2; i + 5 < v.length; i += 6) { const [a, b] = points[points.length - 1]!; for (const t of [.25, .5, .75, 1]) { const u = 1 - t, at = (o: number, from: number) => u ** 3 * from + 3 * u * u * t * v[i + o]! + 3 * u * t * t * v[i + 2 + o]! + t ** 3 * v[i + 4 + o]!; points.push([at(0, a), at(1, b)]); } }
+		return [{ points, half: (p.width! + .0014) / 2 }]; }));
+}
 /** Decorative styles are shared by the live SVG and preview harness. Theme variables can tune
  * the inks; inline styles override the ordinary interactive feature rules, never vice versa. */
 const INK = 'var(--saga-map-ink, #423d30)', PAPER = 'var(--saga-map-paper, #fff5d8)', WATER_INK = 'var(--saga-map-water-ink, #305c6a)';
@@ -279,6 +301,10 @@ const inkStyles: Record<string, { fill?: string; stroke?: string; opacity: numbe
 	// A Continent: the crest lines of its ranges, the snow on their highest ground, and a sparse hill texture.
 	'crest': { stroke: INK, opacity: .5, width: .0009 },
 	'snow': { fill: '#ffffff', opacity: .72 },
+	// A Region or Country in the cold: snow lying on open ground and between the trees, and on their crowns.
+	'snow-thin': { fill: '#e3eaea', opacity: .4 },
+	'snow-lie': { fill: '#f1f5f2', opacity: .64 },
+	'canopy-snow': { stroke: '#f3f7f5', opacity: .7, width: .0007 },
 	'hill': { stroke: INK, opacity: .34, width: .0008 },
 };
 // Cover ink stays darker than cover in both themes. UI text/accent colours inverted
@@ -295,20 +321,37 @@ const landscapeInk: typeof inkStyles = {
 	'tone-light': { fill: '#c8c5a5', opacity: .075 },
 	'tone-dark': { fill: '#394d3b', opacity: .075 },
 };
+/** The forest canopy: shadow and trunk, then seven greens for each kind of ground, each close to that ground's own cover colour: the shaded, middle and
+ * light leaves of two stands that drift through the forest, and the fine flecks. The floor beneath and the snow above are the same on all ground. */
+const CANOPY_SHADE = ['#172e25', '#524b32'], CANOPY_GREENS: Readonly<Record<string, readonly string[]>> = {
+	'': ['#2d4632', '#41603d', '#597a47', '#384b2e', '#50663a', '#6a7f46', '#7f945f'],
+	cold: ['#28423e', '#3a5c50', '#4e7563', '#2d463f', '#436255', '#587a6a', '#73907e'],
+	wet: ['#244631', '#356741', '#487e4e', '#2a4b35', '#3f6943', '#558052', '#6d9961'],
+	dry: ['#4a4f31', '#646a3e', '#7f844d', '#4f5136', '#6c6e45', '#878753', '#a0a169'],
+};
+const CANOPY_OPACITY = [.2, .55, .86, .8, .62, .86, .8, .62, .5], CANOPY_WHOLE: Readonly<Record<string, readonly [string, number]>> = { snow: ['#eef3f1', .86], floor: ['#26402f', .28] };
+const STONE = ['#575350', '#635e59', '#726b64', '#847b71', '#978d80', '#aca08f', '#c1b5a1', '#d9cfba'];
+const MOUNTAIN_WASH: Readonly<Record<string, readonly [string, number]>> = {
+	'mountain-foot-0': ['#56673f', .34], 'mountain-foot-1': ['#56673f', .4], 'mountain-foot-2': ['#5d6844', .5], 'mountain-foot-3': ['#646748', .6],
+	'mountain-hill-shade': ['#2c3d27', .3], 'mountain-hill-light': ['#cdd49d', .2], 'mountain-bare-shade': ['#4a4237', .28], 'mountain-bare-light': ['#efe6cc', .22],
+	'mountain-warm-0': ['#86694a', .15], 'mountain-warm-1': ['#8b6d4c', .15], 'mountain-cool-0': ['#4e5a63', .2], 'mountain-cool-1': ['#46545f', .2], 'mountain-scree-0': ['#b8ad9a', .16], 'mountain-scree-1': ['#c4b9a5', .2],
+	'mountain-crack-dark': ['#3f3a38', .3], 'mountain-crack-light': ['#e2d8c4', .26],
+	'mountain-green-0': ['#4f6240', .3], 'mountain-green-1': ['#48603d', .34], 'mountain-green-2': ['#41583a', .36], 'mountain-green-3': ['#3a5136', .4],
+	'mountain-dry-0': ['#b98d52', .13], 'mountain-dry-1': ['#b98d52', .13], 'mountain-dry-2': ['#b98d52', .13], 'mountain-cold': ['#66757e', .22],
+	'mountain-snow-0': ['#7f929d', 1], 'mountain-snow-1': ['#9aabb4', 1], 'mountain-snow-2': ['#b7c5ca', 1], 'mountain-snow-3': ['#d2dcdd', 1], 'mountain-snow-4': ['#e8eeec', 1], 'mountain-snow-5': ['#fbfcfa', 1],
+};
 export function cartographyStyle(p: PhysicalPath): string {
 	if (p.layer !== 'cartography') return '';
 	if (p.kind.startsWith('forest-canopy-')) {
-		const colors = ['#172e25', '#524b32', '#304a31', '#3c5332', '#465b35', '#536c3c', '#607440', '#4e6538', '#71834e'];
-		const slot = Number(p.kind.slice('forest-canopy-'.length));
-		const opacity = Math.round((slot === 0 ? .2 : slot === 1 ? .55 : slot < 5 ? .86 : .64) * 255) / 255;
-		if (Number.isInteger(slot) && colors[slot]) return `fill:color-mix(in srgb,${colors[slot]} 94%,var(--background-primary));fill-opacity:1;fill-rule:nonzero;stroke:none;opacity:${opacity};pointer-events:none`;
+		const [, ground = '', slot = ''] = /^forest-canopy-([a-z]*)-?(\d?)$/u.exec(p.kind) ?? [], n = Number(slot), whole = CANOPY_WHOLE[ground], fill = whole?.[0] ?? (n < 2 ? CANOPY_SHADE[n] : CANOPY_GREENS[ground]?.[n - 2]);
+		const opacity = Math.round((whole?.[1] ?? CANOPY_OPACITY[n] ?? 1) * 255) / 255;
+		if (fill) return `fill:color-mix(in srgb,${fill} 94%,var(--background-primary));fill-opacity:1;fill-rule:nonzero;stroke:none;opacity:${opacity};pointer-events:none`;
 	}
 	if (p.kind.startsWith('mountain-')) {
-		// Semi-flat relief tones: cool grey-brown shadow to warm pale lit faces, a soft foot wash and a little green
-		// on the lower slopes. Opaque tones stack; only the foot and green are translucent.
-		const tones = ['#5f5b55', '#6a665f', '#76716a', '#827d75', '#8f8a80', '#9d978c', '#aca598', '#bdb6a7'];
+		// Semi-flat relief tones: grey-brown shadow to warm pale lit faces. Opaque tones stack; the foot, the patches of warm and cool stone,
+		// rubble, cracks, the green that climbs the slopes and the dry washes lie over them, translucent.
 		const tone = p.kind.startsWith('mountain-tone-') ? Number(p.kind.slice('mountain-tone-'.length)) : -1;
-		const [fill, opacity] = tone >= 0 && tone < MOUNTAIN_TONES && tones[tone] ? [tones[tone], 1] : p.kind === 'mountain-foot-0' ? ['#5f5b55', .7] : p.kind === 'mountain-foot-1' ? ['#6f7056', .55] : p.kind.startsWith('mountain-foot-') ? ['#77755f', .3] : p.kind === 'mountain-hill-shade' ? ['#2c3d27', .3] : p.kind === 'mountain-hill-light' ? ['#cdd49d', .2] : p.kind.startsWith('mountain-green-') ? ['#55673e', .2] : ['', 0];
+		const [fill, opacity] = tone >= 0 && tone < MOUNTAIN_TONES && STONE[tone] ? [STONE[tone], 1] : MOUNTAIN_WASH[p.kind] ?? ['', 0];
 		if (fill) return `fill:color-mix(in srgb,${fill} 94%,var(--background-primary));fill-opacity:1;fill-rule:evenodd;stroke:none;opacity:${Math.round(opacity * 255) / 255};pointer-events:none`;
 	}
 	let ink = inkStyles[p.kind]; if (!ink) return '';
@@ -463,6 +506,27 @@ function terrainInkContext(doc: MapDocument) {
 	return { d, e, c, corners, outline, wetness, flow, expanded, aspect, sample, labels, clips,
 		vegetation, stands };
 }
+/** Snow on the cold ground of a Region or Country: ragged patches in one map-space field, thinner beneath trees and on steep
+ * ground, with a thin dusting about them. Ice lies under it too, so that only its steep sides are dark. Two compound paths, or none where it is mild. */
+function* snowSteps(doc: MapDocument, context: NonNullable<ReturnType<typeof terrainInkContext>>): Generator<void, PhysicalPath[]> {
+	const { d, c, aspect, sample, labels } = context, cold = d.mesh.cells.flatMap((_, i) => d.mask[i]! > 0 && snowShare(c.temperature[i]!) > .2 ? [i] : []); if (!cold.length) return [];
+	const rows = 250, cols = Math.max(25, Math.min(500, Math.round(rows * aspect))), depth = new Float32Array(cols * rows).fill(-1), lie = snowField(doc);
+	const place = (x: number, y: number): MapPoint => [(x - .5) / (cols - 2), (y - .5) / (rows - 2)];
+	// Only the ground cold enough to hold snow is read: a mild map with one cold summit pays for that summit alone.
+	const near = new Uint8Array(cols * rows), column = (x: number) => x * (cols - 2) + .5, row = (y: number) => y * (rows - 2) + .5;
+	for (const i of cold) { const xs = d.mesh.cells[i]!.map(p => column(p[0])), ys = d.mesh.cells[i]!.map(p => row(p[1])), left = Math.max(0, Math.floor(Math.min(...xs))), right = Math.min(cols - 1, Math.ceil(Math.max(...xs)));
+		for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(rows - 1, Math.ceil(Math.max(...ys))); y++) near.fill(1, y * cols + left, y * cols + right + 1); }
+	for (let j = 0; j < rows; j++) { yield; for (let i = 0; i < cols; i++) {
+		if (!near[j * cols + i]) continue;
+		const p = place(i, j), s = sample([unit(p[0]), unit(p[1])]); if (!s) continue;
+		const label = labels[s.cell]!, family = REGION_V2_TERRAIN[label]?.family, share = snowShare(s.values[2]!) * (family === 'forest' ? .82 : family === 'wetland' ? .7 : 1);
+		if (share <= 0) continue;
+		depth[j * cols + i] = snowDepth(share, lie(p)) + (family === 'ice' ? .16 : 0) - Math.min(.5, Math.max(0, Math.hypot(s.values[4]!, s.values[5]!) - 1.6) * .07);
+	} }
+	const thin = contourPath(k => depth[k]! > -1 ? depth[k]! + .13 : -1, cols, rows, place, .25, 3); yield;
+	const snow = contourPath(k => depth[k]!, cols, rows, place, .25, 3);
+	return [['snow-thin', thin], ['snow-lie', snow]].flatMap(([kind, path]) => path ? [{ layer: 'cartography', kind: kind!, path, clip: true }] : []);
+}
 function* terrainInkSteps(doc: MapDocument, detail: boolean): Generator<void,PhysicalPath[]> {
 	// Both landscape tiers sample identical accepted fields and terrain polygons.
 	// Keep that setup in the existing revision-validated presentation entry.
@@ -522,16 +586,18 @@ function* terrainInkSteps(doc: MapDocument, detail: boolean): Generator<void,Phy
 					(base + noise * .4 + (moisture - .5) * .3 + flux * .1 - Math.min(.15, slope * .04)) * (glades(p[0] * aspect, p[1]) < -.2 ? .3 : 1);
 				if (pick < density) {
 					const share = cover === 'taiga' || cover === 'conifer-forest' ? .88 : cover.startsWith('tropical-') || cover === 'swamp' || cover === 'savanna' ? 0 : (1 - smoothstep(.3, .46, temperature)) * .9 + smoothstep(.3, .5, height) * .4;
-					const r = size * (.8 + moisture * .35) * (clustered ? 1.3 : 1), q = pen((hash(6) - .5) * .3, flip * (cover.startsWith('tropical-') ? 1.25 : 1)), lit = hash(17) < (profile ? .23 : .55);
+					const r = size * (.8 + moisture * .35) * (clustered ? 1.3 : 1), q = pen((hash(6) - .5) * .3, flip * (cover.startsWith('tropical-') ? 1.25 : 1)), frosted = !!profile && hash(17) < snowShare(temperature) * .8 - .15, lit = !frosted && hash(17) < (profile ? .23 : .55);
 					if (hash(15) < share) {
 						add('canopy', variant < .4 ? `M${q(0, -r * 1.7)}L${q(-r, r * .6)}Q${q(0, r)} ${q(r, r * .6)}Z` :
 							variant < .75 ? `M${q(0, -r * 1.9)}L${q(-r * .7, -r * .5)}L${q(-r * .3, -r * .5)}L${q(-r, r * .7)}Q${q(0, r)} ${q(r, r * .7)}L${q(r * .3, -r * .5)}L${q(r * .7, -r * .5)}Z` :
 							`M${q(0, -r * 2.1)}L${q(-r * .6, r * .6)}Q${q(0, r * .9)} ${q(r * .6, r * .6)}Z`, cover);
+						if (frosted) add('canopy-snow', `M${q(-r * .5, -r * .35)}L${q(0, -r * 1.75)}L${q(r * .3, -r * .8)}`, cover);
 						if (lit) add('canopy-light', `M${q(0, -r * 1.3)}L${q(-r * .55, r * .3)}`, cover);
 					} else {
 						const blob = (cx: number, cy: number, k: number) => `M${q(cx - k, cy)}Q${q(cx - k, cy - k * 1.25)} ${q(cx, cy - k * 1.25)}Q${q(cx + k, cy - k * 1.25)} ${q(cx + k, cy)}Q${q(cx + k, cy + k * .8)} ${q(cx, cy + k * .8)}Q${q(cx - k, cy + k * .8)} ${q(cx - k, cy)}Z`;
 						add('canopy', variant < .4 ? `M${q(-r, 0)}Q${q(-r * 1.25, -r)} ${q(-r * .35, -r)}Q${q(0, -r * 1.7)} ${q(r * .55, -r)}Q${q(r * 1.5, -r * .55)} ${q(r, r * .3)}Q${q(0, r)} ${q(-r, 0)}Z` :
 							variant < .7 ? blob(0, 0, r) : blob(-r * .5, r * .1, r * .75) + blob(r * .45, -r * .25, r * .85), cover);
+						if (frosted) add('canopy-snow', `M${q(-r * .75, -r * .5)}Q${q(-r * .4, -r * 1.15)} ${q(r * .3, -r * .95)}`, cover);
 						if (lit) add('canopy-light', `M${q(-r * .7, -r * .15)}Q${q(-r * .75, -r * .8)} ${q(-r * .2, -r * .8)}`, cover);
 					}
 				} else if ((cover === 'savanna' || cover === 'woodland') && slope < 2 && pick > .93 - noise * .06) tuft();
@@ -581,7 +647,8 @@ function* terrainInkSteps(doc: MapDocument, detail: boolean): Generator<void,Phy
 	// real slope shading remains in reliefPaths and rockShading.
 	const tones = cellTones(d.mesh, corners, labels, [c.moisture.map((m, i) => m * .6 + wetness[i]! * .25 + flow[i]! * .15), c.temperature,
 		e.heights.map((h, i) => landscape && vegetation ? -vegetation[i]! - wetness[i]! * .2 - flow[i]! * .15 : h - flow[i]! * .15 - wetness[i]! * .1)], outline, false, landscape);
-	return [...rockEdge(d.mesh, corners, labels, aspect, outline), ...tones, ...rockShading(d.mesh, corners, labels, e.heights, hillshade(d.mesh, d.mask, e.heights, aspect), outline), ...groups.values()];
+	const snow = stands ? yield* snowSteps(doc, context) : [];
+	return [...rockEdge(d.mesh, corners, labels, aspect, outline), ...tones, ...rockShading(d.mesh, corners, labels, e.heights, hillshade(d.mesh, d.mask, e.heights, aspect), outline), ...snow, ...groups.values()];
 }
 /** The ink of a Continent. The terrain is the generated terrain: a range is drawn from its own heights, never replaced by a
  * symbol. What a Continent adds to the shared cover tones is the structure a whole range has at this scale:
@@ -641,6 +708,8 @@ function continentInk(doc: MapDocument): PhysicalPath[] {
 	}
 	return [...out, ...['canopy', 'dune', 'grass', 'reed', 'hill'].flatMap(kind => { const group = groups.get(kind); return group ? [group] : []; })];
 }
+/** The terrain ink's plants and landforms: what a ground cartography draws itself. */
+const TERRAIN_GLYPHS: ReadonlySet<string> = new Set(['canopy', 'canopy-light', 'canopy-stand', 'dune', 'dune-light', 'grass', 'reed', 'hill', 'scrub', 'ice', 'rock']);
 const ROCK_LEVELS = [.35, .8, 1.3, 1.8, 2.4] as const;
 /** Bare rock is shaded with the cover itself, whether or not the relief layer is shown: a cell is
  * lighter the higher it stands within its range and the more it faces the light, darker low on the
@@ -734,20 +803,24 @@ export function regionV2Runs(paths: readonly PhysicalPath[]): PhysicalRun[] {
 	return runs;
 }
 
-interface PresentationEntry { stamp: string; entries: Map<string, PhysicalPath[]>; terrainInk?: ReturnType<typeof terrainInkContext>; }
+/** `kept` is the drawing every copy of the same file text shares; its parts are then this entry's own. The terrain sampler refers to the document and is never shared. */
+interface PresentationEntry extends DrawingParts { stamp: string; kept?: KeptDrawing; terrainInk?: ReturnType<typeof terrainInkContext>; }
+const drawingParts = (): DrawingParts => ({ entries: new Map(), areas: new Map(), lines: new Map() });
 const derived = new WeakMap<MapDocument, PresentationEntry>();
-const presentationStamp = (doc: MapDocument) => `${doc.revision}:${doc.layers.map(l => `${l.id}@${l.revision}`).join(',')}`;
 function presentationEntry(doc: MapDocument): PresentationEntry {
 	const stamp = presentationStamp(doc); let entry = derived.get(doc);
-	if (entry?.stamp !== stamp) { entry = { stamp, entries: new Map() }; derived.set(doc, entry); }
+	if (entry?.stamp !== stamp) { const kept = keptDrawing(doc, stamp); entry = kept ? { stamp, entries: kept.entries, areas: kept.areas, lines: kept.lines, kept } : { stamp, ...drawingParts() }; derived.set(doc, entry); }
 	return entry;
 }
+/** A composition stands on its fragments, and a child's context takes both from here: the oldest composition goes first. */
+const FRAGMENT = /^(?:land|relief|contours|rivers|context-areas|(?:water|lake|continent|terrain)-ink(?:-close)?|(?:mountain|forest)-cartography(?::\w+)?)$/u;
 function cached(doc: MapDocument, key: string, build: () => PhysicalPath[]): PhysicalPath[] {
 	const entry = presentationEntry(doc);
 	let paths = entry.entries.get(key); if (!paths) {
 		paths = build();
 		const landscape = landscapeScale(doc); if (landscape) for (const path of paths) path.landscape = landscape;
-		if (entry.entries.size >= 24) entry.entries.delete(entry.entries.keys().next().value!); entry.entries.set(key, paths);
+		if (entry.entries.size >= 24) entry.entries.delete([...entry.entries.keys()].find(name => !FRAGMENT.test(name)) ?? entry.entries.keys().next().value!);
+		entry.entries.set(key, paths); entry.kept?.grown();
 	}
 	return paths;
 }
@@ -762,7 +835,7 @@ function cityFragments(doc:MapDocument,visible:readonly string[],overlays:readon
     // The ground cartography is drawn with the countryside it stands among, unless the view hides it (`ground-cartography-hidden`).
     const art=!overlays.includes('ground-cartography-hidden');
     if(shown('urban'))fragments.push(['urban',cityStructureArtSteps],[art?'countryside:art':'countryside',d=>countrysidePathSteps(d,art)],['fabric',cityFabricPathSteps]);
-    if(shown('village'))fragments.push(['village',villagePathSteps]);
+    if(shown('village'))fragments.push([art?'village:art':'village',d=>villagePathSteps(d,art)]);
     if(shown('terrain'))fragments.push(['terrain-ink',d=>terrainInkSteps(d,false)],['terrain-ink-close',d=>terrainInkSteps(d,true)]);
     if(shown('water'))fragments.push(['water-ink',d=>waterInkSteps(d,false)],['lake-ink',d=>waterInkSteps(d,true)]);
     if(shown('elevation'))fragments.push(['relief',d=>reliefPathSteps(d)]);
@@ -784,7 +857,7 @@ export async function prepareCityPresentation(doc:MapDocument,checkpoint:()=>Pro
     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)stop.abort();
     const check=async()=>{if(stop.signal.aborted)throw new Error('City scene preparation cancelled');await checkpoint();if(stop.signal.aborted)throw new Error('City scene preparation cancelled');};
     const completed=new Set(fragments.filter(([key])=>held(key)).map(([key])=>key));
-    const labels:Readonly<Record<string,string>>={urban:'streets and landmarks',village:'village holdings and fields',countryside:'countryside','countryside:art':'countryside and ground','terrain-ink':'terrain','terrain-ink-close':'terrain detail','water-ink':'water','lake-ink':'lakes',relief:'relief',contours:'contours'};
+    const labels:Readonly<Record<string,string>>={urban:'streets and landmarks',village:'village holdings and fields','village:art':'village and its land',countryside:'countryside','countryside:art':'countryside and ground','terrain-ink':'terrain','terrain-ink-close':'terrain detail','water-ink':'water','lake-ink':'lakes',relief:'relief',contours:'contours'};
     let work:CityFabricProgress|undefined;
     const report=(text:string)=>{if(!stop.signal.aborted)progress?.(text,completed.size,fragments.length,work);};
     report(doc.generator.v2?.village ? 'Preparing village map' : 'Preparing city map');
@@ -812,7 +885,7 @@ export async function prepareCityPresentation(doc:MapDocument,checkpoint:()=>Pro
         await check();
     } finally { signal?.removeEventListener('abort',abort);stop.abort(); }
     const stamp=presentationStamp(doc);
-    if(derived.get(doc)?.stamp!==stamp)derived.set(doc,{stamp,entries:new Map()});
+    if(derived.get(doc)?.stamp!==stamp)derived.set(doc,{stamp,...drawingParts()});
 }
 /** The derived coastline, which confines land cover, relief and rivers. Empty before generation. */
 export function regionV2Land(doc: MapDocument): string {
@@ -820,9 +893,9 @@ export function regionV2Land(doc: MapDocument): string {
 	return cached(doc, 'land', () => { const outline = outlineOf(doc);
 		return doc.layers.filter(l => l.kind === 'boundary').flatMap(l => l.features).map(f => ({ layer: 'boundary', kind: f.kind, path: areaPath(f, outline) })); }).map(p => p.path).join('');
 }
-const areaOutlines = new WeakMap<MapDocument, { revision: number; shape: (points: MapPoint[]) => string }>();
+const areaOutlines = new WeakMap<MapDocument, { revision: number; shape: (points: MapPoint[]) => string; around?: { key: string; paths: Map<string, string> } }>();
 /** Carry derived paths between unchanged accepted review snapshots after a guarded write. Callers keep the
- * source snapshot unchanged while it is displayed. Reloads/external edits start with their own derivation.
+ * source snapshot unchanged while it is displayed. A reload reuses only the drawing of the same file text (`maps-drawing-cache.ts`).
  * Only document revision, hierarchy, named views and seed/Profile locks may differ; compare all other data exactly, not just
  * layer revisions. Visible layers, overlays and LOD retain their existing per-composition cache keys. */
 export function reuseRegionV2Presentation(before: MapDocument, after: MapDocument): boolean {
@@ -835,7 +908,8 @@ export function reuseRegionV2Presentation(before: MapDocument, after: MapDocumen
 		...(doc.generator.v2!.settlement ? { settlement: { ...doc.generator.v2!.settlement, locked: [] } } : {}),
 		...(doc.generator.v2!.village ? { village: { ...doc.generator.v2!.village, locked: [], roll: 0 } } : {}) } } });
 	if (!sameMapData(inputs(before), inputs(after))) return false;
-	derived.set(after, { stamp: presentationStamp(after), entries: new Map(entry.entries) });
+	// The accepted file is a new text with a drawing of its own; the lines that follow from links or names are not carried into it.
+	const next = presentationEntry(after); for (const [key, paths] of entry.entries) next.entries.set(key, paths); next.kept?.grown();
 	// Parent context reads the map's inherited transform, which the comparison above proved equal, and the parent document,
 	// which the entry names and every lookup compares again: carried here, it is reused only against that same parent.
 	const context = contexts.get(before); if (context) contexts.set(after, context);
@@ -851,6 +925,36 @@ export interface ParentContext { matrix: string; land: string; paths: PhysicalPa
 /** Marks a parent draws at its own reading distance (texture, contour and shore ink). Under a child's magnification they
  * would be coarse noise; the context keeps the parent's ground, water, relief shading, rivers and borders. */
 const CONTEXT_FINE: ReadonlySet<string> = new Set(['contour', 'contour-index', 'ripple', 'shore', 'shore-inner', 'shore-outer', 'canopy', 'canopy-stand', 'dune', 'reed', 'hill', 'crest', 'ridge', 'footprint']);
+/** The parent's own drawing where its child has a refined border: the same paths, bent as that border was, so a coast or a river runs on across it. Cover, coast and
+ * shores are drawn again along the bent cell edges; relief, rivers and tones are the parent's finished marks, moved. */
+function handedContext(parent: MapDocument, t: ContinuityTransform, visible: readonly string[]): Pick<ParentContext, 'paths' | 'land' | 'areas'> {
+	// The ground is kept with the parent's own drawing, and like it carried over a save that changed only bindings or views. The lines of its areas follow from its links, so they are kept for this very file text alone.
+	const name = `handed:${JSON.stringify(t)}`, [land, ...paths] = cached(parent, `${name}:${visible.join('|')}`, () => { const made = handedGround(parent, t, visible); return [{ layer: 'boundary', kind: 'handed-land', path: made.land }, ...made.paths]; });
+	const { lines, kept } = presentationEntry(parent);
+	let areas = lines.get(name); if (areas === undefined) { areas = handedAreas(parent, t); if (lines.size >= 24) lines.delete(lines.keys().next().value!); lines.set(name, areas); kept?.grown(); }
+	return { paths, land: land!.path, areas };
+}
+const handedBox = (parent: MapDocument, t: ContinuityTransform) => { const cell = Math.sqrt(1 / (stage(parent, 'boundary', 'domain')?.mask.length ?? 1)), frame = frameBox(t); return { cell, box: [frame[0] - cell, frame[1] - cell, frame[2] + cell, frame[3] + cell] as const }; };
+function handedGround(parent: MapDocument, t: ContinuityTransform, visible: readonly string[]): Pick<ParentContext, 'paths' | 'land'> {
+	const bend = bendOf(parent), aspect = aspectOf(parent), { cell, box } = handedBox(parent, t);
+	const entry = presentationEntry(parent), own: PresentationEntry = { stamp: entry.stamp, ...drawingParts() }, copy = { ...parent }; regionV2Paths(parent, visible, 1);
+	const known = new Map<string, string>(), moved = (d: string): string => {
+		if (!/[QC]/u.test(d)) return d; let made = known.get(d); if (made !== undefined) return made;
+		const runs = pathPoints(d, cell * Math.sqrt(aspect) / 2, aspect); made = runs ? runs.filter(({ points }) => points.some(p => p[0] >= box[0] && p[0] <= box[2] && p[1] >= box[1] && p[1] <= box[3])).map(({ points, closed }) => `M${points.map(p => at(bend.sketch(p))).join('L')}${closed ? 'Z' : ''}`).join('') : d;
+		known.set(d, made); return made;
+	};
+	const ink = (path: PhysicalPath): PhysicalPath => ({ ...path, path: moved(path.path), ...(path.shaped ? { shaped: moved(path.shaped) } : {}), ...(path.clipShape ? { clipShape: moved(path.clipShape) } : {}) });
+	for (const [key, paths] of entry.entries) if (HANDED_INK.test(key)) own.entries.set(key, paths.filter(path => !CONTEXT_FINE.has(path.kind)).map(ink));
+	handedOn.set(copy, { bend, box }); derived.set(copy, own);
+	// The parent's own border is one of the area lines below, at a width made for this map; its stroke would be magnified with the ground.
+	const paths = regionV2Paths(copy, visible, 1).filter(path => !CONTEXT_FINE.has(path.kind) && path.kind !== 'border');
+	return { paths, land: regionV2Land(copy) };
+}
+function handedAreas(parent: MapDocument, t: ContinuityTransform): string {
+	const bend = bendOf(parent), { box } = handedBox(parent, t), topology = parent.layers.find(layer => layer.kind === 'subdivisions')?.areas;
+	const rings = (polygons: readonly PolygonArea[]) => polygons.map(area => rawRing(area.outer) + area.holes.map(rawRing).join('')).join('');
+	return (topology?.administrative ?? []).map(id => { const line = acceptedOutline(parent, id), g = parent.objects.find(object => object.id === id)?.geometry; return line ? rings(line.polygons) : g?.type === 'multipolygon' ? g.polygons.map(area => rawRing(bend.ring(area.outer, HANDED_STEPS, box)) + area.holes.map(hole => rawRing(bend.ring(hole, HANDED_STEPS, box))).join('')).join('') : ''; }).join('');
+}
 const contexts = new WeakMap<MapDocument, { parent: MapDocument; stamp: string; key: string; value: ParentContext | null }>();
 /** The context for `child` beneath `parent`, or null when there is none to show truthfully: the child inherits nothing from
  * this map, has no ground beyond its footprint, is not this area's linked child, or the two maps no longer stand in the
@@ -873,20 +977,33 @@ export function regionV2Context(child: MapDocument, parent: MapDocument | null, 
 	const measured = linkExtent(parent, t); if (!measured || measured[0] !== t.parentKm[0] || measured[1] !== t.parentKm[1]) return keep(null);
 	// Areas and places are not physical ground: neighbouring areas are drawn as outlines below, and no parent place is shown as if it were the child's.
 	const visible = parent.layers.filter(layer => kinds.includes(layer.kind) && layer.kind !== 'subdivisions' && layer.kind !== 'settlements').map(layer => layer.id);
+	const sx = t.parentKm[0] / t.childKm[0], sy = t.parentKm[1] / t.childKm[1], matrix = `matrix(${sx} 0 0 ${sy} ${-t.originKm[0] / t.childKm[0]} ${-t.originKm[1] / t.childKm[1]})`;
+	if (held.outline) return keep({ matrix, stroke: 1 / sy, ...handedContext(parent, t, visible) });
 	const paths = cached(parent, `context:${visible.join('|')}`, () => regionV2Paths(parent, visible, 1).filter(path => !CONTEXT_FINE.has(path.kind)));
 	const areas = cached(parent, 'context-areas', () => { const topology = parent.layers.find(layer => layer.kind === 'subdivisions')?.areas;
 		return [{ layer: 'subdivisions', kind: 'context-area', path: (topology?.administrative ?? []).map(id => { const g = parent.objects.find(object => object.id === id)?.geometry; return g ? regionV2AreaPath(parent, g) : ''; }).join('') }]; })[0]!.path;
-	const sx = t.parentKm[0] / t.childKm[0], sy = t.parentKm[1] / t.childKm[1];
-	return keep({ matrix: `matrix(${sx} 0 0 ${sy} ${-t.originKm[0] / t.childKm[0]} ${-t.originKm[1] / t.childKm[1]})`, land: regionV2Land(parent), paths, areas, stroke: 1 / sy });
+	return keep({ matrix, land: regionV2Land(parent), paths, areas, stroke: 1 / sy });
 }
 /** An area object as it is drawn: its authoritative rings shaped by the map's one edge-keyed outline, so the border
  * between two areas, and an area's stretch of coast, is the same curve the cover beside it is drawn with. Derived on
  * demand; the stored MultiPolygon stays the geometry everything else reads. */
-export function regionV2AreaPath(doc: MapDocument, geometry: MapGeometry): string {
+export function regionV2AreaPath(doc: MapDocument, geometry: MapGeometry, /** The area, where a map generated around existing child maps draws it with their own borders. */ objectId?: string): string {
 	if (geometry.type !== 'multipolygon') return '';
+	// Kept only for a stored map's own areas: a proposed border is another geometry and is shaped each time.
+	const entry = objectId ? presentationEntry(doc) : undefined, kept = entry?.kept && doc.objects.find(object => object.id === objectId)?.geometry === geometry ? entry.kept : undefined;
+	let path = kept?.areas.get(objectId!); if (path === undefined) { path = shapedArea(doc, geometry, objectId); if (kept) { kept.areas.set(objectId!, path); kept.grown(); } }
+	return path;
+}
+function shapedArea(doc: MapDocument, geometry: Extract<MapGeometry, { type: 'multipolygon' }>, objectId?: string): string {
 	const revision = doc.layers.find(l => l.kind === 'boundary')?.revision ?? 0; let entry = areaOutlines.get(doc);
 	if (entry?.revision !== revision) { entry = { revision, shape: outlineOf(doc, doc.generator.v2?.imported ? areaJunctions(doc) : undefined) }; areaOutlines.set(doc, entry); }
-	const shape = entry.shape; return geometry.polygons.map(p => shape(p.outer) + p.holes.map(shape).join('')).join('');
+	const shape = entry.shape;
+	if (objectId && doc.generator.v2?.protected?.length && areasCurrent(doc)) {
+		const key = `${doc.layers.find(l => l.kind === 'subdivisions')?.revision ?? 0}:${doc.generator.v2.protected.map(block => block.projectionHash).join()}`;
+		// A border the clipper cannot join is drawn along the cells, as every other area is.
+		if (entry.around?.key !== key) { let areas = new Map<string, PolygonArea[]>(); try { areas = drawnAreas(doc, points => pathPoints(shape(points))?.[0]?.points.slice(0, -1) ?? points); } catch { /* Drawn as before. */ } entry.around = { key, paths: new Map([...areas].map(([id, polygons]) => [id, polygons.map(area => rawRing(area.outer) + area.holes.map(rawRing).join('')).join('')])) }; }
+		const own = entry.around.paths.get(objectId); if (own) return own;
+	} return geometry.polygons.map(p => shape(p.outer) + p.holes.map(shape).join('')).join('');
 }
 /** A map's inland water among its derived paths: the shaped shores of its lakes (their exact cells lie beneath the cover and are
  * not drawn again), rivers and their banks, in the order they lie. A Region draws them again
@@ -904,7 +1021,7 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 	if (overlays.some(overlay => (AREA_VISIBILITY_OVERLAYS as readonly string[]).includes(overlay))) overlays = overlays.filter(overlay => !(AREA_VISIBILITY_OVERLAYS as readonly string[]).includes(overlay));
 	return cached(doc, `${visible.join('|')}:${overlays.join('|')}:${zoom >= 2}`, () => {
 		// A World is drawn as a Continent is: from its generated terrain, with the structure a range has at that scale and no closer population of marks.
-		const outline = outlineOf(doc), out: PhysicalPath[][] = Array.from({ length: 12 }, () => []), continental = doc.generator.v2?.recipe.scale === 'continent' || doc.generator.v2?.recipe.scale === 'world';
+		const outline = outlineOf(doc), exact = handedOn.has(doc) ? outline : rawRing, out: PhysicalPath[][] = Array.from({ length: 12 }, () => []), continental = doc.generator.v2?.recipe.scale === 'continent' || doc.generator.v2?.recipe.scale === 'world';
 		// Cover generated on this land outline hides it completely; land painted beneath would only bleed its colour along the coast.
 		const boundary = doc.layers.find(l => l.kind === 'boundary'), terrain = doc.layers.find(l => l.kind === 'terrain');
 		const covered = !!boundary && !!terrain && visible.includes(terrain.id) && terrain.dependsOn.some(ref => ref.layerId === boundary.id && ref.revision === boundary.revision);
@@ -914,29 +1031,35 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 			const areas = layer.features.filter(f => f.geometry.type === 'multipolygon');
 			if (layer.kind === 'boundary') {
 				// A linked child: the parent's other land is not this map's ground. It is plain paper above the sea and its ink, meeting
-				// this map's land on the same shaped edge; the exact inherited footprint is drawn over everything as a fine line.
+				// this map's land on the same shaped edge. A border that still runs along the parent's cells (contract 1) is drawn over everything as a
+				// fine line, because this map's own edge cannot follow it; a refined one is this map's edge, and is drawn as a border is.
 				const d = layer.simulation?.kind === 'domain' ? layer.simulation : undefined, held = doc.generator.v2?.inherited;
 				if (d?.outside?.length) { const beyond = new Set(d.outside); out[2]!.push({ layer: 'boundary', kind: 'outside', label: 'Outside this map’s area', path: cellUnion(meshCorners(d.mesh), i => beyond.has(i), outline) }); }
 				if (doc.generator.v2?.authoredBoundary) out[11]!.push({ layer: 'boundary', kind: 'footprint', path: regionV2Land(doc) });
-				if (held) out[11]!.push({ layer: 'boundary', kind: 'footprint', path: held.footprint.map(area => rawRing(area.outer) + area.holes.map(rawRing).join('')).join('') });
+				if (held && !held.outline) out[11]!.push({ layer: 'boundary', kind: 'footprint', path: held.footprint.map(area => rawRing(area.outer) + area.holes.map(rawRing).join('')).join('') });
 				if (!covered) out[2]!.push(...areas.map(f => named('boundary', f.kind, { path: areaPath(f, outline) })));
 				// A Country is drawn with its border: the outline of its land, on the curve its coast and its neighbours' ground share.
-				if (doc.generator.v2?.recipe.scale === 'country' || doc.scale === 'region' && !held && d?.outside?.length) out[11]!.push(...areas.map(f => ({ layer: 'boundary', kind: 'border', path: areaPath(f, outline) })));
+				if (doc.generator.v2?.recipe.scale === 'country' || doc.scale === 'region' && (!held || held.outline) && d?.outside?.length) out[11]!.push(...areas.map(f => ({ layer: 'boundary', kind: 'border', path: areaPath(f, outline) })));
+				// A Continent is its coast; only where it ends on another's land is that a border.
+				else if (held?.outline && d?.outside?.length && doc.scale === 'continent') { const beyond = new Set(d.outside), clipShape = cellUnion(meshCorners(d.mesh), i => beyond.has(i), outline); out[11]!.push(...areas.map(f => ({ layer: 'boundary', kind: 'border', path: areaPath(f, outline), clipShape }))); }
 			}
 			else if (layer.kind === 'water') {
 				const ocean = areas.filter(f => f.kind.startsWith('ocean'));
 				if (ocean.length) out[0]!.push(named('water', 'sea', { path: 'M0,0L1,0L1,1L0,1Z' }));
-				out[1]!.push(...ocean.map(f => named('water', f.kind, { path: areaPath(f, rawRing), shaped: areaPath(f, outline) })));
+				out[1]!.push(...ocean.map(f => named('water', f.kind, { path: areaPath(f, exact), shaped: areaPath(f, outline) })));
 				// A lake fills its exact cells beneath the cover and its shaped shore above it, so neither a gap nor a straight cell edge shows.
 				const lakes = areas.filter(f => !f.kind.startsWith('ocean'));
-				out[1]!.push(...lakes.map(f => named('water', f.kind, { path: areaPath(f, rawRing) }))); out[7]!.push(...lakes.map(f => named('water', f.kind, { path: '', shaped: areaPath(f, outline) })));
+				out[1]!.push(...lakes.map(f => named('water', f.kind, { path: areaPath(f, exact) }))); out[7]!.push(...lakes.map(f => named('water', f.kind, { path: '', shaped: areaPath(f, outline) })));
 				out[1]!.push(...cached(doc, 'water-ink', () => waterInk(doc, false))); out[8]!.push(...cached(doc, 'lake-ink', () => waterInk(doc, true)));
 			} else if (layer.kind === 'terrain') {
-				out[3]!.push(...areas.map(f => named('terrain', f.kind, { path: areaPath(f, rawRing), shaped: areaPath(f, outline), clip: true })));
+				out[3]!.push(...areas.map(f => named('terrain', f.kind, { path: areaPath(f, exact), shaped: areaPath(f, outline), clip: true })));
 				// A Continent has its own generalised symbols and no closer population of local marks.
 				if (continental) out[5]!.push(...cached(doc, 'continent-ink', () => continentInk(doc)));
 				// On a City whose view draws its ground cartography, marsh is drawn there as pools and reed beds: the terrain's reed glyphs are left out.
-				else { const glyphs = (paths: PhysicalPath[]) => doc.scale === 'city' && !overlays.includes('ground-cartography-hidden') ? paths.filter(p => p.kind !== 'reed') : paths;
+				// A Village's covers its whole frame, so all of the terrain's glyphs are, where it is drawn. Hidden, its map is what it was before
+				// Villages had one: the other glyphs, without the reeds.
+				else { const village = !!doc.generator.v2?.village, drawn = doc.scale === 'city' && !overlays.includes('ground-cartography-hidden') && (!village || doc.layers.some(l => l.kind === 'village' && visible.includes(l.id)) && cached(doc, 'village:art', () => villagePaths(doc, true)).some(p => p.ground));
+					const glyphs = (paths: PhysicalPath[]) => !drawn && !village ? paths : paths.filter(p => drawn && village ? !TERRAIN_GLYPHS.has(p.kind) : p.kind !== 'reed');
 					out[5]!.push(...glyphs(cached(doc, 'terrain-ink', () => terrainInk(doc, false))));
 					if (zoom >= 2) out[5]!.push(...glyphs(cached(doc, 'terrain-ink-close', () => terrainInk(doc, true)))); }
 			}
@@ -964,8 +1087,8 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 				out[9]!.push(...(overlays.includes('ground-cartography-hidden') ? cached(doc, 'countryside', () => countrysidePaths(doc)) : cached(doc, 'countryside:art', () => countrysidePaths(doc, true))), ...tint, ...ground, ...cached(doc, 'fabric', () => drainScene(cityFabricPathSteps(doc))), ...walls, ...principal); }
 			// A Village: its fields and commons above the ground's cover and ink and beneath its rivers and lakes; its holdings, ways
 			// and buildings above the water, where a way crosses a stream by its ford or the Region's bridge.
-			else if (layer.kind === 'village') { const all = cached(doc, 'village', () => villagePaths(doc));
-				out[5]!.push(...cached(doc, 'village-land', () => all.filter(p => VILLAGE_LAND.has(p.kind)))); out[9]!.push(...cached(doc, 'village-built', () => all.filter(p => !VILLAGE_LAND.has(p.kind)))); }
+			else if (layer.kind === 'village') { const art = !overlays.includes('ground-cartography-hidden'), key = art ? ':art' : '', all = cached(doc, `village${key}`, () => villagePaths(doc, art));
+				out[5]!.push(...cached(doc, `village-land${key}`, () => all.filter(p => VILLAGE_LAND.has(p.kind)))); out[9]!.push(...cached(doc, `village-built${key}`, () => all.filter(p => !VILLAGE_LAND.has(p.kind)))); }
 			else if (layer.kind === 'municipal' && layer.municipal?.boundary.length) { const path = layer.municipal.boundary.map(area => smoothRing(area.outer) + area.holes.map(smoothRing).join('')).join(''), high = doc.scale === 'city' ? doc.generator.v2?.recipe.extent.heightKm : undefined;
 				// On a City the boundary's close reading is a kind of its own on the same path data, which a cartographic style may leave to
 				// the worn ground at the edge of the town (`styles.css`).
@@ -977,7 +1100,7 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 			const entry = presentationEntry(doc); entry.terrainInk ??= terrainInkContext(doc); const context = entry.terrainInk;
 			if (!context) return null;
 			return p => { const value = context.sample(p); if (!value) return null; const label = context.labels[value.cell]!;
-				return { height: value.values[0]!, rock: REGION_V2_TERRAIN[label]?.family === 'mountain' || label === 'glacier' }; };
+				return { height: value.values[0]!, moisture: value.values[1]!, temperature: value.values[2]!, rock: REGION_V2_TERRAIN[label]?.family === 'mountain' || label === 'glacier' }; };
 		})));
 		if (overlays.includes('forest-cartography')) out[5]!.push(...cached(doc, `forest-cartography:${zoom >= 2}`, () => forestCartographyPaths(doc, zoom >= 2, () => {
 			const entry = presentationEntry(doc); entry.terrainInk ??= terrainInkContext(doc); const context = entry.terrainInk;

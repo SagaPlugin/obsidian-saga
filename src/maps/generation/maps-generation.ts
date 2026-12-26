@@ -5,16 +5,30 @@ import { generateCountry } from '../landscape/maps-country-generator';
 import { generateContinent } from '../landscape/maps-continent-generator';
 import { generateWorld } from '../landscape/maps-world-generator';
 import { generateRegionV2, influenceShortfallNotes, randomizeConnectedLocations, regionConstraintIssues } from '../landscape/maps-region-v2';
+import { newEdgeField } from '../landscape/maps-v2-edge-field';
 import { generateRouteLayer } from '../routes/maps-route-generation';
 import { purgeRoutes } from '../routes/maps-route-updates';
 import { countryConstraintIssues, generateCountryV2 } from '../landscape/maps-country-v2';
 import { continentConstraintIssues, generateContinentV2 } from '../landscape/maps-continent-v2';
 import { generateWorldV2, worldConstraintIssues } from '../landscape/maps-world-v2';
 import { generateCityV2 } from '../city/generation/maps-city-v2';
-import { DEFAULT_CONTINENT_RECIPE, DEFAULT_COUNTRY_RECIPE, DEFAULT_REGION_RECIPE, DEFAULT_WORLD_RECIPE, generationV2, IMPORTED_REFUSAL, type V2Recipe } from '../landscape/maps-v2-recipe';
+import { DEFAULT_CONTINENT_RECIPE, DEFAULT_COUNTRY_RECIPE, DEFAULT_REGION_RECIPE, DEFAULT_WORLD_RECIPE, generationV2, IMPORTED_REFUSAL, recipeSize, type V2Recipe } from '../landscape/maps-v2-recipe';
+import { regionSize } from '../landscape/maps-v2-domain';
 
 /** Dispatch only: each scale owns its orchestration rather than sharing a universal algorithm. */
 export async function generateMap(input: MapDocument, plan: RegenerationPlan, options: GenerationOptions): Promise<MapDocument> {
+	const out = await generated(input, plan, options), v2 = out.generator.v2;
+	// The edge field belongs to one boundary: regenerated to the same ground (a locked seed), the map keeps it, wherever its places are now. A new
+	// boundary gets its own with its next link, or now when it still has child maps that hold a refined border: read again later, from other places, it could tell them another one.
+	if (v2?.edgeField && plan.regenerated.includes('boundary') && !sameGround(input, out)) { delete v2.edgeField; if (out.childMaps.some(binding => binding.continuity?.mode === 'linked' && binding.continuity.outlineHash)) v2.edgeField = newEdgeField(out); }
+	return out;
+}
+function sameGround(before: MapDocument, after: MapDocument): boolean {
+	const [a, b] = [before, after].map(doc => doc.layers.find(layer => layer.kind === 'boundary')?.simulation);
+	return a?.kind === 'domain' && b?.kind === 'domain' && a.mask.length === b.mask.length && a.mask.every((v, i) => v === b.mask[i] && a.mesh.sites[i]![0] === b.mesh.sites[i]![0] && a.mesh.sites[i]![1] === b.mesh.sites[i]![1])
+		&& JSON.stringify(before.generator.v2?.recipe.extent) === JSON.stringify(after.generator.v2?.recipe.extent);
+}
+async function generated(input: MapDocument, plan: RegenerationPlan, options: GenerationOptions): Promise<MapDocument> {
 	if (input.generator.v2?.imported) throw new Error(IMPORTED_REFUSAL);
 	const locations = async (out: MapDocument): Promise<MapDocument> => {
 		if (plan.crossScaleLocations !== 'randomize' || !plan.regenerated.includes('settlements') || plan.placements === 'reset') return out;
@@ -33,7 +47,10 @@ export async function generateMap(input: MapDocument, plan: RegenerationPlan, op
 		const out = await locations(await generateCountryV2(input, plan, options));
 		return plan.placements === 'reset' ? out : generateRouteLayer(input, out, plan, options);
 	}
-	if (input.generator.id === 'continent-v2') return locations(await generateContinentV2(input, plan, options));
+	if (input.generator.id === 'continent-v2') {
+		const out = await locations(await generateContinentV2(input, plan, options));
+		return plan.regenerated.includes('routes') && plan.placements !== 'reset' ? generateRouteLayer(input, out, plan, options) : out;
+	}
 	if (input.generator.id === 'world-v2') return locations(await generateWorldV2(input, plan, options));
 	// A City map places no Locations and holds no route graph of its own.
 	if (input.generator.id === 'city-v2') return generateCityV2(input, plan, options);
@@ -92,8 +109,8 @@ export function worldV2Proposal(input: MapDocument, recipe?: V2Recipe): MapDocum
 export function proceduralProposal(input: MapDocument, seed: string): MapDocument {
 	const held = input.generator.v2, defaults = input.scale === 'continent' ? DEFAULT_CONTINENT_RECIPE : input.scale === 'country' ? DEFAULT_COUNTRY_RECIPE : input.scale === 'region' ? DEFAULT_REGION_RECIPE : input.scale === 'world' ? DEFAULT_WORLD_RECIPE : null;
 	if (!held?.imported || !defaults) throw new Error('Only an imported map can be converted to procedural.');
-	const out = structuredClone(input), size = 'size' in held.recipe ? held.recipe.size : undefined;
-	out.generator = { ...out.generator, seed, v2: generationV2(input.scale === 'world' ? defaults : { ...defaults, extent: held.recipe.extent, ...(size ? { size } : {}) }) };
+	const out = structuredClone(input), size = recipeSize(held.recipe) ?? (input.scale === 'region' ? regionSize({ generator: { ...input.generator, v2: { ...held, imported: undefined } }, layers: input.layers }) : undefined);
+	out.generator = { ...out.generator, seed, v2: generationV2(input.scale === 'world' ? defaults : { ...defaults, extent: held.recipe.extent, size }) };
 	out.layers = []; for (const view of out.views) view.visibleLayers = [];
 	for (const object of out.objects) if (object.geometry && object.geometry.type !== 'point') { object.geometry = null; object.placementState = 'unplaced'; delete object.needsAttention; }
 	return out;

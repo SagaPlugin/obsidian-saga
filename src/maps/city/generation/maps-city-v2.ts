@@ -3,7 +3,7 @@ import type { GenerationOptions } from '../../landscape/maps-generator';
 import type { RegenerationPlan } from '../../generation/maps-regeneration';
 import type { InheritedGeography } from '../../landscape/maps-continuity';
 import { cityCapabilities, cityCapabilityInput } from '../engine/maps-city-lab-profile';
-import { applyDrawnWater, areas, aspectOf, bands, climate, cooperative, courseBuilder, courseCells, domain, drainage, elevation, lowerCourse, resetPlacements, reviewWater, riverNetwork, riverPoints, simulation, terrainFields, waterLabels, type Domain, type KeptWater, type V2Simulation } from '../../landscape/maps-region-v2';
+import { lineDistance, applyDrawnWater, areas, aspectOf, bands, climate, cooperative, courseBuilder, courseCells, domain, drainage, elevation, lowerCourse, resetPlacements, reviewWater, riverNetwork, riverPoints, simulation, terrainFields, waterLabels, type Domain, type KeptWater, type V2Simulation } from '../../landscape/maps-region-v2';
 import { components, fbm, hops } from '../../landscape/maps-v2-fields';
 import { CITY_V2_DEPENDENCIES, CITY_V2_LAYERS, DETAIL_SITES, REGION_V2_DEPENDENCIES, urbanised, v2LayerKey, type CityRecipe, type StandaloneTerrain, type V2Recipe } from '../../landscape/maps-v2-recipe';
 import type { DrawnWater } from '../../influence/maps-influence-field';
@@ -11,7 +11,7 @@ import { random } from '../../maps-primitives';
 import { MUNICIPAL_AREA_ID } from '../maps-city';
 import { generateUrban } from './maps-city-urban';
 import { sampler } from '../../landscape/maps-v2-fields';
-import { irregularMesh, type Checkpoint } from '../../landscape/maps-v2-mesh';
+import { irregularMesh, meshRadius, type Checkpoint, type FixedSites } from '../../landscape/maps-v2-mesh';
 import { climateBand, elevationBand } from '../../landscape/maps-v2-taxonomy';
 import { refineCityShores, cityLandAreas, onCityLand, cityShoreHit, clipCityAreas } from './maps-city-shores';
 import { generateVillageLayer } from '../../village/maps-village-lab';
@@ -27,8 +27,17 @@ const fieldOf = (held: InheritedGeography, type: string, aspect: number): Return
 	const g = held.anchors.find(anchor => anchor.ref.type === type)?.geometry; return g?.shape === 'field' && g.samples.length ? sampler(g.samples, aspect) : null;
 };
 /** The Region's land is this map's land and its sea this map's sea, read at the Region's own cells. */
-async function cityDomain(recipe: V2Recipe, held: InheritedGeography, key: string, checkpoint: Checkpoint): Promise<Domain> {
-	const aspect = aspectOf(recipe), mesh = await irregularMesh(key, DETAIL_SITES[recipe.detail], aspect, checkpoint), ground = fieldOf(held, 'land', aspect);
+/** A row of sites along the frame, 10 to 20 m inside it and at most 84 m apart. Sampling alone leaves the edge of a frame open where chance does,
+ * and with sites some 50 m apart or more a strip there can lie farther from every site than the City engine's strict import accepts (50 m). */
+function frameRow(recipe: V2Recipe, key: string): FixedSites {
+	const { widthKm, heightKm } = recipe.extent, aspect = aspectOf(recipe), m = .001 / heightKm, radius = meshRadius(DETAIL_SITES[recipe.detail], aspect), rng = random(`${key}:frame-row`), sites: MapPoint[] = [], inset = () => (10 + rng() * 10) * m;
+	const step = Math.min(84 * m, radius * 1.25), across = Math.ceil((aspect - 30 * m) / step), down = Math.ceil((1 - 30 * m) / step), at = (k: number, count: number, length: number) => 15 * m + (length - 30 * m) * k / count;
+	for (let k = 0; k <= across; k++) for (const far of [false, true]) { const y = inset(); sites.push([at(k, across, widthKm / heightKm), far ? 1 - y : y]); }
+	for (let k = 1; k < down; k++) for (const far of [false, true]) { const x = inset(); sites.push([far ? aspect - x : x, at(k, down, 1)]); }
+	const deep = 20 * m + radius * .5; return { sites, keepOut: [[-1, -1, aspect + 1, deep], [-1, 1 - deep, aspect + 1, 2], [-1, -1, deep, 2], [aspect - deep, -1, aspect + 1, 2]] };
+}
+async function cityDomain(recipe: V2Recipe, held: InheritedGeography, key: string, checkpoint: Checkpoint, row = false): Promise<Domain> {
+	const aspect = aspectOf(recipe), mesh = await irregularMesh(key, DETAIL_SITES[recipe.detail], aspect, checkpoint, row ? frameRow(recipe, key) : undefined), ground = fieldOf(held, 'land', aspect);
     const shore=held.anchors.find(a=>a.ref.type==='coast')?.geometry;
 	const mask = mesh.sites.map(p => (shore?.shape==='area'?onCityLand(p,shore.polygons):!ground || ground.nearest(p)>0) ? 1 : -.3);
 	if (!mask.some(v => v > 0)) throw new Error('This City’s frame holds no land of its Region. Move the City onto land there before generating its map.');
@@ -124,9 +133,9 @@ function standaloneWater(course: readonly number[], sites: number): DrawnWater {
  * its principal river; otherwise on the dry ground nearest the middle of its frame, kept a fifth of the frame clear of its edges
  * wherever the ground allows. A fishing Village needs a sea, lake or principal river: a stream is no landing. Any other City with a principal
  * river is founded on one bank, `clear` (its built-up radius, in frame heights) from the river where the ground allows: the
- * City engine bridges a river only at a waterfront founding, and grows a market town on the bank it is founded on. Derived,
- * deterministic and saved. */
-export function standaloneFounding(doc: MapDocument, waterfront: boolean, clear = 0, streams = true): MapPoint {
+ * City engine bridges a river only at a waterfront founding, and grows a market town on the bank it is founded on. `off` keeps
+ * the point that far (in frame heights) from the line of every watercourse, streams included. Derived, deterministic and saved. */
+export function standaloneFounding(doc: MapDocument, waterfront: boolean, clear = 0, streams = true, off = 0): MapPoint {
 	const d = simulation(doc, 'boundary', 'domain'), w = simulation(doc, 'water', 'drainage'), r = simulation(doc, 'rivers', 'rivers'), features = doc.layers.find(l => l.kind === 'rivers')!.features;
 	const aspect = aspectOf(doc.generator.v2!.recipe), lakes = new Set(w.lakes.flat()), sites = d.mesh.sites, near = d.mesh.neighbours;
 	const dry = (i: number) => d.mask[i]! > 0 && !lakes.has(i), principal = new Set(r.paths.flatMap((path, j) => features[j]?.kind === 'river' ? path : [])), courses = new Set(r.paths.flat());
@@ -136,8 +145,9 @@ export function standaloneFounding(doc: MapDocument, waterfront: boolean, clear 
 	const fromShore = waterfront ? hops(near, sites.map((_, i) => d.mask[i]! <= 0 || lakes.has(i))) : [], back = sites.flatMap((_, i) => dry(i) && !courses.has(i) && fromShore[i] === 2 ? [i] : []);
 	const pools = [clear && principal.size ? sites.flatMap((_, i) => dry(i) && apart(i) ? [i] : []) : [], back, waterfront ? beside(j => d.mask[j]! <= 0 || lakes.has(j)) : [], principal.size ? beside(j => principal.has(j)) : [],
 		waterfront && streams ? beside(j => courses.has(j)) : [], sites.flatMap((_, i) => dry(i) ? [i] : [])];
+	const lines = off ? features.flatMap(f => f.geometry.type === 'polyline' ? [f.geometry.points.map((p): MapPoint => [p[0] * aspect, p[1]])] : []) : [], away = (i: number) => lines.every(line => lineDistance([sites[i]![0] * aspect, sites[i]![1]], line) >= off);
 	const inner = (i: number) => Math.min(sites[i]![0], 1 - sites[i]![0], sites[i]![1], 1 - sites[i]![1]) >= .2, distance = (i: number) => Math.hypot((sites[i]![0] - .5) * aspect, sites[i]![1] - .5);
-	for (const pool of pools) for (const candidates of [pool.filter(inner), pool]) if (candidates.length) {
+	for (const pool of off ? pools.map(pool => pool.filter(away)) : pools) for (const candidates of [pool.filter(inner), pool]) if (candidates.length) {
 		const best = candidates.reduce((a, b) => distance(b) < distance(a) || distance(b) === distance(a) && b < a ? b : a);
 		return [sites[best]![0], sites[best]![1]];
 	}
@@ -145,11 +155,21 @@ export function standaloneFounding(doc: MapDocument, waterfront: boolean, clear 
 }
 /** No Vault/UI access. Accepted upstream simulation is consumed verbatim for selective rerolls. A City whose geography was
  * detached from its Region regenerates as plain local ground from its own recipe. */
-export async function generateCityV2(input: MapDocument, plan: RegenerationPlan, options: GenerationOptions,
+export async function generateCityV2(input: MapDocument, plan: RegenerationPlan, options: GenerationOptions, reframe?: Reframe, settle?: Settle): Promise<MapDocument> {
+	// A new linked City mesh that does not reach the edge of its frame is made once more with a row of sites along it. A mesh that is accepted is never made again.
+	try { return await cityOnMesh(input, plan, options, reframe, settle); }
+	catch (error) {
+		if (!plan.v2?.inherited || !plan.regenerated.includes('boundary') || !(error instanceof Error) || !error.message.includes('Accepted physical mesh does not cover the frame')) throw error;
+		return cityOnMesh(input, plan, options, reframe, settle, true);
+	}
+}
+type Reframe = (physical: MapDocument, checkpoint: Checkpoint) => Promise<MapDocument | null>;
+type Settle = (physical: MapDocument) => void;
+async function cityOnMesh(input: MapDocument, plan: RegenerationPlan, options: GenerationOptions,
 	/** Whole linked generation only: measure founding on provisional physical ground, then replace the real frame once. */
-	reframe?: (physical: MapDocument, checkpoint: Checkpoint) => Promise<MapDocument | null>,
+	reframe?: Reframe,
 	/** Standalone City creation only: accept the reviewed profile on the ground just generated, before its streets (`refitSettlement`). */
-	settle?: (physical: MapDocument) => void): Promise<MapDocument> {
+	settle?: Settle, /** The mesh has a row of sites along its frame. */ row = false): Promise<MapDocument> {
 	validateMap(input); if (input.generator.id !== 'city-v2' || !plan.v2) throw new Error('City V2 requires its own generator and recipe.');
 	if (plan.blocked.length) throw new Error(plan.blocked.join(' '));
 	const { cancel, checkpoint } = cooperative(options); cancel();
@@ -165,7 +185,7 @@ export async function generateCityV2(input: MapDocument, plan: RegenerationPlan,
 		if (!plan.regenerated.includes(kind)) continue;
 		options.progress?.(kind); await checkpoint();
 		const key = v2LayerKey(plan.seed, plan.v2, kind); let data: V2Simulation | undefined, features: MapFeature[] = [];
-		if (kind === 'boundary') { const d = held ? await cityDomain(recipe, held, key, checkpoint) : await domain(recipe, key, checkpoint); data = d; features = await areas(d, d.mask.map(v => v > 0 ? 'land' : ''), kind, checkpoint);
+		if (kind === 'boundary') { const d = held ? await cityDomain(recipe, held, key, checkpoint, row) : await domain(recipe, key, checkpoint); data = d; features = await areas(d, d.mask.map(v => v > 0 ? 'land' : ''), kind, checkpoint);
             const sourceShore=held?.anchors.find(a=>a.ref.type==='coast')?.geometry;
             if(sourceShore?.shape==='area')features=[{id:'v2-boundary-land',kind:'land',geometry:{type:'multipolygon',polygons:sourceShore.polygons}}];
             if (held && d.mask.some(v => v <= 0)) {
@@ -219,6 +239,12 @@ export async function generateCityV2(input: MapDocument, plan: RegenerationPlan,
 				// An inherited river keeps the class its Region gives it: a great river is not a stream here because this map is small.
 				// A watercourse this map adds is a stream at most: the Region shows no river there, and a City never invents one.
 				const parentClass = (i: number) => { const id = rivers.lineage?.[i], value = id ? held?.anchors.find(anchor => anchor.ref.id === id)?.attributes?.class : undefined; return typeof value === 'string' ? value : undefined; };
+				// The settlement is laid out from the first watercourse, which has to be a river where the Region shows one. A stream can carry as much water through so small a frame and come before it.
+				const lead = rivers.paths.findIndex((_, i) => ['river', 'river-major'].includes(parentClass(i) ?? ''));
+				if (lead > 0) {
+					for (const list of [rivers.paths, rivers.flow, rivers.order, rivers.mouths, rivers.lineage] as (unknown[] | undefined)[]) list?.unshift(...list.splice(lead, 1));
+					const sources = [...lakeSources]; lakeSources.clear(); for (const [i, cell] of sources) lakeSources.set(i === lead ? 0 : i < lead ? i + 1 : i, cell);
+				}
 				const large = (plan.v2.settlement?.statistics.builtUpKm2 ?? 0) > 2 || Math.ceil(recipe.extent.widthKm * 100) * Math.ceil(recipe.extent.heightKm * 100) > 500000;
 				features = rivers.paths.map((path, i): MapFeature => {
 					const anchor = (large || lakeCells.size || d.mask.some(v=>v<=0)) && rivers.lineage?.[i] ? held?.anchors.find(a => a.ref.type === 'river' && a.ref.id === rivers.lineage![i])?.geometry : undefined;
@@ -250,12 +276,13 @@ export async function generateCityV2(input: MapDocument, plan: RegenerationPlan,
 		const index = out.layers.findIndex(l => l.kind === kind); if (index < 0) out.layers.push(layer); else out.layers[index] = layer;
 	}
 	// A standalone settlement is founded on its ground whenever that ground is made, and its profile is accepted there before streets.
-	if (standalone && plan.regenerated.some(kind => kind === 'boundary' || kind === 'elevation' || kind === 'water' || kind === 'rivers')) {
-		const v2 = out.generator.v2, profile = v2.settlement?.profile, waterfront = v2.village ? v2.village.profile.livelihood === 'fishing' : profile?.pattern === 'waterfront';
-		const point = standaloneFounding(out, waterfront, profile && !waterfront ? Math.sqrt(v2.settlement!.statistics.builtUpKm2 / Math.PI) / recipe.extent.heightKm : 0, !v2.village);
+	const found = (off = 0) => {
+		const v2 = out.generator.v2!, profile = v2.settlement?.profile, waterfront = v2.village ? v2.village.profile.livelihood === 'fishing' : profile?.pattern === 'waterfront';
+		const point = standaloneFounding(out, waterfront, profile && !waterfront ? Math.sqrt(v2.settlement!.statistics.builtUpKm2 / Math.PI) / recipe.extent.heightKm : 0, !v2.village, off);
 		if (v2.village) v2.village = { ...v2.village, localPoint: point }; else if (v2.settlement) v2.localPoint = point;
 		settle?.(out); cancel();
-	}
+	}, founded = !!standalone && plan.regenerated.some(kind => kind === 'boundary' || kind === 'elevation' || kind === 'water' || kind === 'rivers');
+	if (founded) found();
 	// Streets and districts are laid out on the ground as it is accepted now, for the settlement as it is accepted now. A City
 	// without a settlement that has districts generates none, and keeps whatever it holds.
 	if (reframe) {
@@ -264,10 +291,16 @@ export async function generateCityV2(input: MapDocument, plan: RegenerationPlan,
 	}
 	if (plan.regenerated.includes('urban') && urbanised(plan.v2)) {
 		options.progress?.('urban'); await checkpoint();
-		const key = v2LayerKey(plan.seed, out.generator.v2, 'urban');
+		let key = v2LayerKey(plan.seed, out.generator.v2, 'urban');
 		// Unsupported geography or failed structure refuses the entire proposal
 		// before storage. Old geometry is never retained on regenerated ground.
-		const made = await generateUrban(out, key, checkpoint, phase => options.progress?.(`urban ${phase}`), undefined, options.signal);
+		const streets = () => generateUrban(out, key, checkpoint, phase => options.progress?.(`urban ${phase}`), undefined, options.signal);
+		// Ground clear of the principal river can still hold a stream, and which of its banks the layout can use is known only to the City engine. Where
+		// it finds the centre itself on water, the City is founded once more, clear of every watercourse. Every other City keeps its founding point.
+		const made = await streets().catch((error: unknown) => {
+			if (!founded || !(error instanceof Error) || !error.message.includes('The accepted city-centre is on water.')) throw error;
+			found(.0031 + .05 / recipe.extent.heightKm); key = v2LayerKey(plan.seed, out.generator.v2!, 'urban'); return streets();
+		});
 		const place = (layer: MapLayer) => {
 			const index = out.layers.findIndex(l => l.kind === layer.kind); if (index >= 0) { out.layers[index] = layer; return; }
 			// A layer an accepted map gains is shown in its views, as a first generation shows every layer.

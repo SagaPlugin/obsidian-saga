@@ -3,7 +3,7 @@ import { mapId } from '../maps-model';
 import { ROUTE_CLASSES, routeSourceCurrent, routeInputs, routeLength, routePoint, routesLayer, routesSupported, samePoint, validateRoutes, type RouteClass, type RouteEdge, type RouteGraph, type RouteNode } from './maps-routes';
 import { assembleRoutes, RouteNet, ROUTE_REUSE, routeGeometryOnGround, routeGround, type RouteGround } from './maps-route-terrain';
 import { changedRouteUsage, pruneUnusedRoutes, refreshRouteLoads } from './maps-route-updates';
-import { routeTerritory } from './maps-route-continuity';
+import { linkedTerritory, routeTerritory } from './maps-route-continuity';
 
 export type RouteAnchor = { type: 'node'; nodeId: string; point: MapPoint } | { type: 'location'; objectId: string; point: MapPoint }
 	| { type: 'edge'; edgeId: string; point: MapPoint } | { type: 'free' | 'border'; point: MapPoint };
@@ -50,7 +50,7 @@ export function snapRouteAnchor(doc: MapDocument, point: MapPoint, tolerance = .
 	const edgeChoice = nearest(); if (edgeChoice) return edgeChoice.anchor;
 	const ring = (points: MapPoint[]) => { for (let i = 0; i < points.length; i++) { const p = projection(point, points[i]!, points[(i + 1) % points.length]!, aspect); take({ type: 'border', point: p.point }, p.distance); } };
 	ring([[0, 0], [1, 0], [1, 1], [0, 1]]);
-	if (doc.scale === 'region' && doc.generator.v2?.inherited) {
+	if (linkedTerritory(doc)) {
 		// The linked territorial outline is exact; Boundary features are its mesh rendering.
 		for (const p of routeTerritory(doc)) { ring(p.outer); for (const h of p.holes) ring(h); }
 	} else for (const f of doc.layers.find(l => l.kind === 'boundary')?.features ?? []) { if (f.geometry.type === 'polygon') ring(f.geometry.points); else if (f.geometry.type === 'multipolygon') for (const p of f.geometry.polygons) { ring(p.outer); for (const h of p.holes) ring(h); } }

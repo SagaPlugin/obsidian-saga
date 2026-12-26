@@ -1,7 +1,7 @@
 import { apiVersion, TFile, TFolder, type App, type TAbstractFile } from 'obsidian';
 
 /**
- * Obsidian 1.15.1 core Canvas appends [oldPath, file.path] and immediately
+ * The core Canvas of each version below appends [oldPath, file.path] and immediately
  * invokes requestProcessRename. Its debounced disk writer otherwise operates
  * on whichever cards occupy those paths later, including after an inverse.
  * The caller owns explicit, journaled Canvas reference changes for these moves.
@@ -15,9 +15,15 @@ interface CoreCanvas {
 interface CorePlugin { instance: unknown; enabled: boolean }
 interface CorePlugins { getPluginById(id: string): CorePlugin | null }
 
+/**
+ * The Obsidian versions whose own rename writer was read and exercised against this guard
+ * (`tests/manuscript-restructuring-native-probe.mjs`). Add a version only after doing both for it.
+ */
+const VERIFIED_VERSIONS: readonly string[] = ['1.15.1', '1.16.2'];
+
 function runtime(app: App) {
 	const registry = (app as App & { internalPlugins?: CorePlugins }).internalPlugins;
-	if (apiVersion !== '1.15.1' || typeof registry?.getPluginById !== 'function')
+	if (!VERIFIED_VERSIONS.includes(apiVersion) || typeof registry?.getPluginById !== 'function')
 		throw new Error('Manuscript moves require a verified Obsidian Canvas rename adapter for this version.');
 	const plugin = registry.getPluginById('canvas');
 	const instance = plugin?.instance as Partial<CoreCanvas> | undefined;

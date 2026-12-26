@@ -4,6 +4,110 @@ Notable changes to Saga are listed here, newest first. Until version 1.0, a rele
 both add features and fix problems. Any release that changes how your files or settings
 are stored will say so here, with what to back up first.
 
+## 0.9.3 — 2026-12-27
+
+A large update for the map generator: maps that open much faster, natural shapes and
+coasts, inland seas, forests and settlements in the cold, redrawn mountains and Villages,
+and linked maps that stay current by themselves. It also fixes splitting, merging, and
+templates on Obsidian 1.16.2.
+
+### Before you update
+
+Installing this version doesn't change your maps. But some maps that you make, regenerate,
+or sync in it **can't be opened in Saga 0.9.2 or earlier**:
+
+- a Region or a Village that you generate or regenerate;
+- a child map that you make, regenerate as a whole, or sync, and its parent map;
+- a parent map that you generate as a whole around maps you already had;
+- a peninsula or an archipelago, and any map with an inland sea or a large lake of its own
+  or around it.
+
+Other maps whose terrain you regenerate do open there, but show different ground cover and
+read as out of date. Back up your vault before you update, and back up a map and its
+parent map before you regenerate or sync them.
+
+### Added
+
+- **Countries and coasts of every shape.** New Countries are no longer nearly round, and
+  coasts vary: straight, with coves and lagoons, headlands, a gulf, or sea on two sides.
+  **Landform** has two new choices, **Peninsula** and **Archipelago**, for Regions and
+  Countries. A Country made around existing Regions lies where they leave room for it, and
+  every bit of their islands and shores stays theirs.
+- **Inland seas and large lakes.** **Inland water** in Configure gives a Region, Country,
+  or Continent an inland sea, where rivers end, or a large lake with a river that leaves
+  it. Maps on its shore show the same water at the same place and level, also after
+  syncing and changing borders.
+- **Regions on an inland sea or a large lake.** When you place a map with a coast in a
+  Country or Continent, you choose whether its sea is open, an inland sea with land all
+  around, or a large lake. A landlocked Country can now hold such a Region.
+- **Named waters.** Every inland sea and large lake is a place you can link or rename, on
+  Worlds too, and cities on a large lake can be ports.
+- **Forests and settlements in the cold.** Cold maps can have large conifer forests, and
+  Villages and Cities can stand on snow-covered ground. Only permanent ice stays empty.
+- **Illustrated land around Villages.** Woods, marsh, grass, rock, sand, and snow are drawn
+  all the way to the edge of the map, following its terrain and climate. This also applies
+  to Villages you already have. Turn it off with **Ground cartography** under **Layers**.
+- **Update both maps.** After you regenerate one of two linked maps, this button does the
+  rest in the right order.
+- **Resize a City or Village without a Region.** When its population outgrows the map,
+  regenerating offers to resize the map with it.
+
+### Changed
+
+- **Maps open faster.** A landscape map you open again appears almost at once, maps with
+  linked maps open much faster, and after a restart Saga only checks the map files that
+  changed.
+- **Linked maps show the same land.** A new child map has natural borders and coasts that
+  fit those of its neighbours, and carries on the mountains, climate, rivers, lakes,
+  places, forests, roads, and sea depths of its parent map. A parent map made around
+  existing maps continues what they show at their border. An existing map gets this when
+  you regenerate it as a whole.
+- **Linked maps stay current by themselves.** Places, forests, and roads you change on a
+  parent map reach its child maps in the background. When you change the area of a map, one
+  confirmation updates both maps, with new places on the new ground.
+- **One place, one note, one name.** Linking, unlinking, or renaming a place on one map does
+  it on every linked map that shows it. Saga asks when two maps have different notes, and
+  the details show which other maps have the place.
+- **Every Village setting shows on the map.** Form, livelihood, history, building character,
+  surroundings, and palisade each change something you can see, and a Village without a
+  Region has roads to the edge of its map. An existing Village keeps its layout until you
+  regenerate it.
+- **New mountains and forests on Region and Country maps.** Mountains are connected ranges
+  with worn summits, rough slopes, and the green of the land climbing their valleys, and
+  forests are made of uneven trees that stand out from each other. This also applies to
+  maps you already have, without regenerating them.
+- **Region and Country maps show their climate.** In the cold, snow lies on open ground,
+  trees, and mountains, and in dry country the mountains take the warm colour of the land.
+  This applies to existing maps too.
+- **New Regions have natural shapes and the size you ask for.** They are long, broad, or
+  bent like the Regions of a Country. **Width** and **Height** are now the size of the
+  Region itself, not of the map around it.
+- **A new parent map suits the maps you already have.** When you make a Country, Continent,
+  or World for existing maps, Configure starts with a biome, temperature, and moisture that
+  match them. A World takes only the moisture.
+- **Impossible map settings are greyed out.** Configure no longer offers what your existing
+  child maps rule out, and says which map is the reason.
+- **Clearer map dialogs.** Regenerating and syncing say in a few words what changes, what
+  stays, and what to watch for. The message triangle turns orange only when there is
+  something to do, with the button beside it, and every sync shows its progress.
+
+### Fixed
+
+- **Obsidian 1.16.2.** Splitting and merging scenes and chapters works again, and so does
+  **Insert template** in the continuous manuscript.
+- Text at the start of a scene is no longer hidden when the line that closes its properties
+  ends in spaces.
+- Obsidian no longer crashes when you change the border of a linked map, or update, detach,
+  delete, convert, or import a map, in a folder with very many large maps.
+- Fewer maps are refused. A child map can be generated where you already opened an empty map,
+  a coastal Country around an inland Region always finds a coast, and Cities no longer fail
+  because of their mesh, a stream at their centre, or a street that crosses the water. A City
+  whose place lies on a river is built on the nearest bank.
+- An inland area beside a land border no longer gets a sea on its own map. Regenerate an
+  existing map as a whole to correct it.
+- Forests and mountain ranges no longer go missing when a child map gets a new border, and
+  ground added on two opposite sides of a map is no longer missed.
+
 ## 0.9.2 — 2026-12-20
 
 ### Fixed

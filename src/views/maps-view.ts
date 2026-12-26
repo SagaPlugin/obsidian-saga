@@ -8,7 +8,7 @@ import { authoredImageRoute, imageRouteCurrent, mountImageRoutes, snapImageRoute
 import { mountImageAreaPaint, type AreaPaintSurface } from '../maps/image/maps-image-area-paint';
 import { ItemView, Menu, Notice, requestUrl, setIcon, TFile, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import type SagaPlugin from '../main';
-import { areaKind, cartographyAreasShown, CITY_CARTOGRAPHY, emptyMap, isEmptySettlementMap, sameMapData, forestCartographySupported, type MapGeometry, type MapPoint, type MapLayerKind, type MapSettings } from '../maps/maps-model';
+import { areaKind, cartographyAreasShown, CITY_CARTOGRAPHY, emptyMap, isEmptyLandscapeMap, isEmptySettlementMap, sameMapData, forestCartographySupported, type MapGeometry, type MapPoint, type MapLayerKind, type MapSettings } from '../maps/maps-model';
 import { isCartographyArea, setIllustratedFeature } from '../maps/landscape/maps-forest';
 import { CITY_CARTOGRAPHY_STYLES, DEFAULT_CITY_CARTOGRAPHY, viewCartography } from '../maps/city/rendering/maps-city-cartography';
 import { MAP_SCALE_CONTRACTS, mapLayerKinds } from '../maps/maps-contracts';
@@ -22,12 +22,13 @@ import { reviewAzgaarImport } from '../maps/azgaar/maps-azgaar-modal';
 import { cooperative } from '../maps/landscape/maps-region-v2';
 import { openComputerImagePicker } from '../shared/image-source-picker';
 import type { GenerationOptions } from '../maps/landscape/maps-generator';
-import { generateFramedCity } from '../maps/city/generation/maps-city-frame';
+import { generateFramedCity, generateResizedSettlement, standaloneFrameOwn, standaloneFrameRecipe } from '../maps/city/generation/maps-city-frame';
 import { DETAIL_SITES, DEFAULT_REGION_RECIPE, divisionCount, IMPORTED_REFUSAL, normalizeRecipe, recipeSize, worldAtlas, routeDensity, urbanised, type V2Layer, type V2Recipe } from '../maps/landscape/maps-v2-recipe';
+import { landSize, regionSize } from '../maps/landscape/maps-v2-domain';
 import { continentLatitude } from '../maps/landscape/maps-continent-v2';
 import { geographySummaryReader, summaryBiomes } from '../maps/landscape/maps-v2-geography-summary';
 import { worldAreaKm2, worldFrameKm } from '../maps/landscape/maps-world-projection';
-import { administrativeKinds, areaCells, areaPolygons, areaRole, areaStack, areasCurrent, areasLayer, completeDivision, pickArea, refitAreas, setAreaCells, setAreaPolygon, setAreaKind, undividedLand, SEMANTIC_AREA_KINDS, type AreaRole, HANDED_AREA } from '../maps/landscape/maps-v2-areas';
+import { administrativeKinds, areaCells, areaPolygons, areaRole, areaStack, areasCurrent, areasLayer, completeDivision, pickArea, refitAreas, editAreas, setAreaCells, setAreaPolygon, setAreaKind, undividedLand, SEMANTIC_AREA_KINDS, type AreaRole, HANDED_AREA } from '../maps/landscape/maps-v2-areas';
 import { mountAreaPolygons, areaBrushRadius, brushCells, cellLocator, cellSpacing, lassoCells, patchCells, riverNameAt } from '../maps/rendering/maps-v2-area-tools';
 import { signedArea } from '../maps/landscape/maps-v2-mesh';
 import { regionRecipeControls } from '../maps/rendering/maps-v2-controls';
@@ -50,19 +51,22 @@ import { regionV2Diagnostics, REGION_V2_DIAGNOSTICS, REGION_V2_DIAGNOSTIC_LABELS
 import { transferBoundaryCell } from '../maps/maps-topology';
 import { largePhysicalPaths, type PhysicalPath } from '../maps/rendering/maps-render-model';
 import { importedLayoutLevel, importedMapLayout, laidOutByFit, mapDetailLevel, mapLabels, mapVisibleRows } from '../maps/rendering/maps-lod';
-import { conflictSummary, planRegeneration } from '../maps/generation/maps-regeneration';
-import { chooseMapLinkAction, chooseMapLocation, chooseMapsAction, confirmMapsAction, MAP_LOCATION_CREATE, placeRegionMaps, requestMapLocation, requestMapName } from '../maps/rendering/maps-modals';
+import { conflictSummary, planRegeneration, updatableLayers } from '../maps/generation/maps-regeneration';
+import { makesWhole, nextStep, stepKey, takesRoads, updateSteps, worthUpdating, type UpdateStep } from '../maps/generation/maps-linked-update';
+import { clearable, clearLabel, frameKm, layerReview, lightReview, linkLine, listed, lostLine, lostPlaces, pairDialog, replacedBy, resizeReview, wholeReview, willNeedSync, type MapsReview, type ReviewCheck } from '../maps/generation/maps-regeneration-review';
+import { chooseMapLinkAction, chooseMapLocation, chooseMapsAction, confirmMapsAction, MAP_LOCATION_CREATE, placeRegionMaps, requestMapLocation, requestMapName, reviewMapsAction } from '../maps/rendering/maps-modals';
 import { filterMapLocations, formatKm, mapCoordinates, mapKindLabel, mapLabel, mapLocationRows, measurementText, scaleBar, type MapLocationRow } from '../maps/rendering/maps-presentation';
 import { mapObjectRemovalReason, mapObjectUnplaceReason, moveUnlinkedPoint, removeMapObject, removeMapObjects, unplaceMapObject } from '../maps/locations/maps-placement';
-import { hierarchyMaps, inspectHierarchy, mapLocationKind, mapNavigationStatuses, parentBindings, supportedChildGeneration, type ChildMapStatus } from '../maps/maps-hierarchy';
+import { fillsEmptyMap, hierarchyMaps, inspectHierarchy, mapLocationKind, mapNavigationStatuses, parentBindings, placeTitleReader, sharedPlaceReader, supportedChildGeneration, type ChildMapStatus, type SharedPlace } from '../maps/maps-hierarchy';
 import { geographyType, readGeographyField } from '../maps/locations/geography';
 import { resolveLoreType } from '../lore/types/lore-type-identity';
-import { connectedLocationIds, continuityOf, type ContinuityStatus } from '../maps/landscape/maps-continuity';
-import { linkActions, planPropagation, type LinkReview } from '../maps/landscape/maps-v2-sync';
-import { cityFrameCurrent, cityFramePositionCurrent, cityFrameRequest, continuityStatus, continuitySummary, finishChildSync, planChildLink, imageAreaChildBoundary, planCityLink, planChildSync, planCityResize, type ChildSync } from '../maps/landscape/maps-v2-inheritance';
-import { planBorderCuts, planProtectedLinks, planProtection, projectCities, refreshProtection, upwardProjection, type BorderCut, type Placement } from '../maps/landscape/maps-v2-protection';
+import { groundAgrees, connectedLocationIds, continuityOf, contractOf, takesPlaces, type ContinuityStatus } from '../maps/landscape/maps-continuity';
+import { linkActions, placeKey, planPropagation, type LinkReview } from '../maps/landscape/maps-v2-sync';
+import { borderBoundPlaces, cityFrameCurrent, cityFramePositionCurrent, cityFrameRequest, continuityStatus, continuitySummary, finishChildSync, planChildLink, imageAreaChildBoundary, planCityLink, planChildSync, planCityResize, type ChildSync } from '../maps/landscape/maps-v2-inheritance';
+import { planBorderCuts, awaitsBorder, planProtectedLinks, planProtection, preferencesAround, projectCities, refreshProtection, upwardProjection, type BorderCut, type Placement } from '../maps/landscape/maps-v2-protection';
 import { protectedAreas } from '../maps/landscape/maps-country-v2';
-import { ownGround, placementIssues, proposeOffsets, type Placed } from '../maps/landscape/maps-v2-patches';
+import { namesWater } from '../maps/landscape/maps-v2-water-names';
+import { carriedOffset, ownGround, placementIssues, placementLimits, patchHasSea, patchOnLake, proposeOffsets, seaChoices, unplaceable, type Placed } from '../maps/landscape/maps-v2-patches';
 import { ROUTE_CLASSES, routeConnectionIssueReader, routeConnectionIssues, routeIssues, routesLayer, routesSupported, type RouteClass, type RouteConnection } from '../maps/routes/maps-routes';
 import { mapsTravelContext, type TravelContext } from '../maps/routes/maps-travel-context';
 import { renderRouteTravel, type RouteTravel, type RouteTravelHost } from '../maps/routes/maps-route-travel';
@@ -74,8 +78,10 @@ import type { RouteDiagnostics } from '../maps/routes/maps-route-generation';
 import { routeGround } from '../maps/routes/maps-route-terrain';
 import { authorRoute, editRouteGeometry, mergeRouteGeometry, ManualRouteFailure, snapRouteAnchor, type RouteAnchor, type RouteEdit } from '../maps/routes/maps-route-authoring';
 import { acceptRouteReview, purgeRoutes, removeGeneratedConnection, removeRouteEdges, rerouteConnection, setRouteClasses, setRouteConnectionPolicy } from '../maps/routes/maps-route-updates';
-import { handsItsRoads, regionRouteCandidates } from '../maps/routes/maps-route-continuity';
+import { givesRoads, regionRouteCandidates, takesAllRoads } from '../maps/routes/maps-route-continuity';
 
+/** A City or Village map on ground of its own, linked to no Region. */
+const standaloneSettlement = (doc: Pick<MapSnapshot['document'], 'generator'>): boolean => { const config = doc.generator.v2; return !!config && !config.inherited && config.recipe.scale === 'city' && !!config.recipe.local; };
 /** What a V2 map that holds child maps is, what its areas are, and how they are generated, for the leaf's own sentences. */
 const DIVIDED: Readonly<Record<string, { self: string; part: string; parts: string; generate: string }>> = {
 	world: { self: 'World', part: 'Continent', parts: 'Continents', generate: 'Generate continents' },
@@ -104,7 +110,7 @@ import { INFLUENCE_SCALES } from '../maps/influence/maps-influence';
 import { clearInfluence, influenceDraft, INFLUENCE_BRUSHES, mountInfluenceCanvas, undoInfluence, type InfluenceDraft, type InfluenceSurface } from '../maps/influence/maps-influence-canvas';
 import { influenceAspectNotes, influenceNotes } from '../maps/influence/maps-influence-field';
 import { importLocationMapImage, reviewIndependentSettlementImage } from '../maps/image/maps-image-location-actions';
-import { configureMap, reviewImageMapGeneration, type ConfigurationProposal, type MapConfigurationOutcome } from '../maps/configuration/maps-configuration-dialogs';
+import { configureMap, reviewImageMapGeneration, type ConfigurationProposal, type MapConfigurationOutcome, type ChildPlacements } from '../maps/configuration/maps-configuration-dialogs';
 import { mountGeometryEditor, type GeometryEditor, type EditablePath } from '../maps/rendering/maps-geometry-editor';
 import { imagePathLength, imageMeasurementText, requestImageCalibration } from '../maps/image/maps-image-calibration';
 import { openPrimaryLocationMap } from '../maps/locations/maps-location-actions';
@@ -165,6 +171,9 @@ export class MapsView extends ItemView {
 	/** What the running job is making, when that is not this map: a child map of another scale. */
 	private jobLabel = '';
 	private jobProgress: MapGenerationProgress | null = null;
+	/** The step of a guided update the job is in; its progress is a part of the whole. */
+	private jobStep: { index: number; total: number; title: string } | null = null;
+	private pairUpdate: { parent: MapSnapshot['document']; child: MapSnapshot['document']; objectId: string; read: unknown; steps: UpdateStep[] } | null = null;
 	private pendingPlacement: { path?: string; objectId?: string; expected: MapRecordSnapshot } | null = null;
 	/** The measuring line's points while Measure is on; transient per leaf and never written to the map. */
 	private measure: MapPoint[] | null = null;
@@ -198,6 +207,7 @@ export class MapsView extends ItemView {
 	private routeError = '';
 	private areaStatus?: () => void;
 	private hierarchy: Awaited<ReturnType<SagaPlugin['maps']['hierarchyInfo']>> = { maps: [], issues: [] };
+	private placeReader: { document: MapSnapshot['document']; hierarchy: MapsView['hierarchy']; read: ReturnType<typeof sharedPlaceReader>; title: ReturnType<typeof placeTitleReader> } | null = null;
 	private hierarchyGeneration = 0;
 	private hierarchyError = '';
 	/** Derived continuity lines per binding, read from the store on demand and dropped whenever it changes. Never written. */
@@ -284,13 +294,13 @@ export class MapsView extends ItemView {
 		this.checkedLocations.clear();
 		this.timeline.bind('', '', '');
 		this.job?.abort(); this.job = null; this.jobLabel = ''; this.jobProgress = null;
-		this.hierarchyGeneration++; this.hierarchy = { maps: [], issues: [] }; this.hierarchyError = '';
+		this.hierarchyGeneration++; this.hierarchy = { maps: [], issues: [] }; this.placeReader = null; this.hierarchyError = '';
 		if (this.mapId) this.plugin.maps.release(this.mapId);
 		this.mapId = typeof state.mapId === 'string' ? state.mapId : ''; this.ownerId = typeof state.ownerId === 'string' ? state.ownerId : '';
 		this.ownerKind = typeof state.ownerKind === 'string' ? state.ownerKind : ''; if (this.mapId) this.plugin.maps.retain(this.mapId);
 		this.timeline.bind(this.ownerKind, this.ownerId, this.mapId);
 		this.cityTiles?.dispose(); this.cityTiles = null; this.cityTileScene = null;
-		this.snapshot = null; this.geographyReader = null; this.viewId = ''; this.selected = ''; this.pendingPlacement = null; this.measure = null;
+		this.snapshot = null; this.geographyReader = null; this.viewId = ''; this.selected = typeof state.select === 'string' ? state.select : ''; this.pendingPlacement = null; this.measure = null;
 		// Changing map ends Plan travel; the leaf's choice of Mode stays.
 		this.travelPlan = null; this.travelPlanReader = null; this.travelPlanDocument = null; this.contentEl.removeClass('is-travel-planning'); this.timeline.setPlanning(false);
 		this.recipeDraft = null; this.diagnostic = null; this.contextParent = null; this.contextToken++;
@@ -329,6 +339,9 @@ export class MapsView extends ItemView {
 		this.unsubscribe = this.plugin.maps.subscribe(change => {
 			if (this.atlasTarget) { const owner = this.atlasOwner(); if (owner && mapsChangeAffectsOwner(change, owner)) void this.refreshAtlas(owner); return; }
 			if (this.owner && !mapsChangeAffectsOwner(change, this.owner)) return;
+			// A background sync writes its pair within moments; its final notice says what happened.
+			if (change?.following) return;
+			if (change?.followed?.parentMapId === this.mapId && this.takeRelink(change.followed.before)) return;
 			if (change?.removed?.mapId === this.mapId) { void this.freshMapAfterRemoval(change.removed); return; }
 			const imageAssetsOnly = !!this.owner && mapsChangeOnlyImageAssets(change, this.owner);
 			if (imageAssetsOnly) {
@@ -375,7 +388,7 @@ export class MapsView extends ItemView {
 		}
 		if (this.mapId) await this.reload(); else this.render();
 	}
-	async onClose(): Promise<void> { this.influenceCanvas?.dispose(); this.influenceCanvas = null; this.pendingInfluence = null; this.atlasLeaf?.dispose(); this.atlasLeaf = null; this.atlasTarget = null; this.atlasReturn = null; this.atlasToken++; this.imageRouteDraft=null; this.imageStage?.dispose(); this.imageStage = null; this.imageSnapshot = null; this.loadingPaint?.abort(); this.loadingPaint = null; this.closed = true; this.pendingZoom?.cancel(); this.landscapeTiles?.dispose(); this.landscapeTiles = null; await this.locationGallery.dispose(); this.scenePreparation?.controller.abort();this.scenePreparation=null;this.sceneFailure=null;this.citySceneMeasure=null;this.refreshToken++; this.presentationDirty = false; this.presentedRows = []; this.contextParent = null; this.profileReview = null; this.frameAsk = null; this.contextToken++; this.continuityNotes.clear(); this.continuityStates.clear(); this.drawMeasure = undefined; this.pendingRoute = null; this.travelPlan = null; this.travelPlanReader = null; this.travelPlanDocument = null; this.drawTravelPlan = undefined; this.travelCache = null; this.timeline.dispose(); this.job?.abort(); this.job = null; this.jobLabel = ''; this.jobProgress = null; this.generation++; this.hierarchyGeneration++; this.hierarchy = { maps: [], issues: [] }; this.unsubscribe?.(); this.unsubscribeLore?.(); if (this.mapId) this.plugin.maps.release(this.mapId); this.cityTiles?.dispose(); this.cityTiles = null; this.snapshot = null; this.geographyReader = null; this.pendingBoundary = null; this.pendingPlacement = null; this.pendingArea = null; this.settingsDraft = null; this.clearListeners(); this.contentEl.empty(); }
+	async onClose(): Promise<void> { this.plugin.mapsFollow?.idle(); this.influenceCanvas?.dispose(); this.influenceCanvas = null; this.pendingInfluence = null; this.atlasLeaf?.dispose(); this.atlasLeaf = null; this.atlasTarget = null; this.atlasReturn = null; this.atlasToken++; this.imageRouteDraft=null; this.imageStage?.dispose(); this.imageStage = null; this.imageSnapshot = null; this.loadingPaint?.abort(); this.loadingPaint = null; this.closed = true; this.pendingZoom?.cancel(); this.landscapeTiles?.dispose(); this.landscapeTiles = null; await this.locationGallery.dispose(); this.scenePreparation?.controller.abort();this.scenePreparation=null;this.sceneFailure=null;this.citySceneMeasure=null;this.refreshToken++; this.presentationDirty = false; this.presentedRows = []; this.contextParent = null; this.profileReview = null; this.frameAsk = null; this.contextToken++; this.continuityNotes.clear(); this.continuityStates.clear(); this.drawMeasure = undefined; this.pendingRoute = null; this.travelPlan = null; this.travelPlanReader = null; this.travelPlanDocument = null; this.drawTravelPlan = undefined; this.travelCache = null; this.timeline.dispose(); this.job?.abort(); this.job = null; this.jobLabel = ''; this.jobProgress = null; this.generation++; this.hierarchyGeneration++; this.hierarchy = { maps: [], issues: [] }; this.unsubscribe?.(); this.unsubscribeLore?.(); if (this.mapId) this.plugin.maps.release(this.mapId); this.cityTiles?.dispose(); this.cityTiles = null; this.snapshot = null; this.geographyReader = null; this.pendingBoundary = null; this.pendingPlacement = null; this.pendingArea = null; this.settingsDraft = null; this.clearListeners(); this.contentEl.empty(); }
 	private visible(): boolean { return typeof this.contentEl.isShown !== 'function' || this.contentEl.isShown(); }
 	onResize(): void {
 		if (this.closed) return;
@@ -409,6 +422,8 @@ export class MapsView extends ItemView {
 		this.pendingZoom?.flush();
 		this.updateSurfaceDetail?.(true);
 		if (this.closed || !this.presentationDirty || !this.visible()) return;
+		// A map that was synced while it was hidden shows its new state at once, never the old one first.
+		if (this.synchronizedReload && this.snapshot && !this.busy) { this.requestStorageRefresh(); return; }
 		this.presentationDirty = false; this.render(); this.requestStorageRefresh();
 	}
 	private requestStorageRefresh(): void {
@@ -426,7 +441,7 @@ export class MapsView extends ItemView {
 					if (this.closed || token !== this.refreshToken || generation !== this.generation || this.snapshot !== before) return;
 					this.snapshot = accepted; this.geographyReader = null; this.pendingPlacement = null; this.pendingArea = null; this.pendingBoundary = null; this.pendingRoute = null;
 					this.requestStorageRefresh();
-				}).catch(() => { this.updateStaleWarning(); });
+				}).catch(() => { if (!this.closed && !this.busy && this.presentationDirty && this.visible()) { this.presentationDirty = false; this.render(); } this.updateStaleWarning(); });
 				return;
 			}
 			void Promise.all([this.refreshHierarchy(false), this.refreshContext(false)]).then(() => {
@@ -436,12 +451,24 @@ export class MapsView extends ItemView {
 			});
 		});
 	}
+	/** The map shown is the parent of a pair synced in the background: only its record of the link changed, so the drawing, the selection and the view stay. */
+	private takeRelink(before: string): boolean {
+		const next = this.snapshot && !this.busy ? this.plugin.maps.relinked(this.snapshot, before) : null; if (!this.snapshot || !next) return false;
+		reuseRegionV2Presentation(this.snapshot.document, next.document); this.snapshot = next; this.geographyReader = null; this.pairUpdate = null; this.continuityToken++; this.continuityNotes.clear(); this.continuityStates.clear();
+		if (continuityOf(next.document, this.selected)) { const panel = this.contentEl.querySelector<HTMLElement>('.saga-maps-details'); if (panel && this.visible()) this.renderDetails(panel, this.presentedRows.find(row => row.key === this.selected)); }
+		return true;
+	}
+	/** Whether this leaf is at work on a map, so that nothing may be written beneath it. */
+	occupies(mapId: string): boolean {
+		return !this.closed && mapId === this.mapId && (this.busy || !!this.pendingArea || !!this.pendingBoundary || !!this.pendingRoute || !!this.pendingPlacement || !!this.pendingInfluence || !!this.mapTool || !!this.travelPlan || this.timeline.isAssigning);
+	}
 	private updateStaleWarning(): void {
 		if (this.snapshot && !this.plugin.maps.isCurrent(this.snapshot)) this.timeline.invalidate();
 		const messages = this.contentEl.querySelector<HTMLElement>('.saga-maps-messages'); if (!messages || !this.snapshot) return;
 		const prior = messages.querySelector<HTMLElement>('[data-maps-stale]');
 		if (this.plugin.maps.isCurrent(this.snapshot)) prior?.remove();
-		else if (!prior) messages.createDiv({ text: 'This map may have changed. Reload and review before editing.', cls: 'saga-maps-warning', attr: { role: 'alert', 'data-maps-stale': '' } });
+		else if (!prior) this.message(messages, 'This map may have changed. Reload it before editing.', { label: 'Reload map', icon: 'refresh-cw', key: 'stale-reload', run: () => { void this.reload(); } }, { role: 'alert', 'data-maps-stale': '' });
+		this.updateMessageSeverity();
 	}
 	private requestRender(): void {
 		if (this.closed || this.renderQueued) return;
@@ -601,7 +628,9 @@ export class MapsView extends ItemView {
 	}
 	/** Runs one link action; `objectId` names the linked area, null this map's own link to its parent. */
 	private runLinkAction(action: string, objectId: string | null): void {
-		if (action === 'fit') void this.fitBorder();
+		if (action === 'update') { const held = this.snapshot!.document.generator.v2?.inherited; if (objectId !== null) void this.updateLinks(this.mapId, [objectId]); else if (held) void this.updateLinks(held.parentMapId, [held.parentObjectId]); }
+		else if (action === 'fit') void this.fitBorder();
+		else if (action === 'sync' && this.takesPlacesOnly()) void this.synchronizePlaces();
 		else if (action === 'sync') void this.regenerate('region', this.snapshot!.document.generator.seed, false, 'sync');
 		else if (action === 'take') void this.regenerate('region', this.snapshot!.document.generator.seed, false, 'take');
 		else if (action === 'propagate') void this.propagateToParent();
@@ -621,9 +650,21 @@ export class MapsView extends ItemView {
 			let asked: CityFrameSuggestion | null = null;
 			try { asked = parent ? cityFrameRequest(parent, doc, population) : null; } catch { asked = null; }
 			const need = settlementFrameNeed(doc, population), size = asked?.frameKm ?? (need ? cityFrameKm(need) : null);
-			if (size && (size[0] !== extent.widthKm || size[1] !== extent.heightKm)) text = `The accepted City profile does not match this map: it asks for a frame of ${asked ? '' : 'about '}${km(size)}, and this map is ${km([extent.widthKm, extent.heightKm])}. ${linked ? 'Regenerate the map to apply the profile; its frame follows it.' : doc.generator.v2.recipe.scale === 'city' && doc.generator.v2.recipe.local ? 'This map has its own ground: change Width and Height under Configure → General and regenerate it.' : 'This map is detached: change Width and Height under Configure → General and regenerate it.'}`;
+			if (size && (size[0] !== extent.widthKm || size[1] !== extent.heightKm)) text = `The accepted City profile does not match this map: it asks for a frame of ${asked ? '' : 'about '}${km(size)}, and this map is ${km([extent.widthKm, extent.heightKm])}. ${linked ? 'Regenerate the map to apply the profile; its frame follows it.' : doc.generator.v2.recipe.scale === 'city' && doc.generator.v2.recipe.local ? 'Regenerating its streets or the whole map offers to resize it.' : 'This map is detached: change Width and Height under Configure → General and regenerate it.'}`;
 		}
 		this.frameAsk = { document: doc, parent, population, text }; return text;
+	}
+	/** The frame a standalone City or Village map can be given while it is regenerated, when what was accepted for it no longer matches the map: its recipe, both sizes
+	 * and one line that says so. It is on
+	 * unless the author chose the frame (`own`): the size that waits for regeneration, or the one the map has. Null when the frame is right, or its streets or layout are neither missing nor stale, fit, and wait for no other size. */
+	private standaloneFrame(doc: MapSnapshot['document'], layers: readonly string[], draft: V2Recipe | null): { recipe: V2Recipe; from: number[]; to: number[]; gap: string; own: boolean } | null {
+		const config = doc.generator.v2, village = isVillageMap(doc), settled = village ? 'village' : 'urban';
+		if (!config || !standaloneSettlement(doc) || !layers.some(kind => kind === 'region' || kind === settled)) return null;
+		const set = draft && !sameMapData(draft.extent, config.recipe.extent) ? draft.extent : null, waits = !!set && layers.includes('region');
+		const population = village ? undefined : this.lorePopulation(doc); if (!waits && (village || cityFrameFit(doc, population).fits) && doc.layers.some(layer => layer.kind === settled) && !staleLayers(doc).includes(settled)) return null;
+		const recipe = standaloneFrameRecipe(doc, draft ?? config.recipe, population); if (!recipe) return null;
+		const size = (extent: V2Recipe['extent']) => [extent.widthKm, extent.heightKm], from = size(config.recipe.extent), to = size(recipe.extent);
+		return { recipe, from, to, own: !!set || standaloneFrameOwn(doc), gap: `The accepted ${village ? 'Village parameters ask' : 'City profile asks'} for a frame of about ${frameKm(to)}, and ${waits ? `you set ${frameKm(size(set))}` : `this map is ${frameKm(from)}`}.` };
 	}
 	/** Before streets are generated for a changed profile on a linked City map: the frame that profile asks for when it is another
 	 * than the map has and can be taken, after the author chose the whole map on it; `undefined` for the streets alone in the
@@ -640,7 +681,7 @@ export class MapsView extends ItemView {
 			plan = planCityResize(parent.document, doc, asked, this.lorePopulation(doc));
 		} catch { return undefined; }
 		const km = (size: readonly number[]) => `${size[0]!.toLocaleString()} × ${size[1]!.toLocaleString()} km`;
-		const choice = await chooseMapsAction(this.app, 'Generate streets', `The accepted City profile asks for a frame of ${km(plan.transform.childKm)}; this map is ${km(plan.previous.childKm)}. Streets laid out in the frame as it is would be ${plan.transform.childKm[0] * plan.transform.childKm[1] > plan.previous.childKm[0] * plan.previous.childKm[1] ? 'squeezed into it' : 'small in it'}. Resizing regenerates this map as a whole on the new frame around the City’s point: all of its ground, its streets, districts and municipal boundary are replaced, because a City map’s ground is made for its frame. The City’s identity, Lore, point on the Region, accepted profile and every placement are kept at the same physical place, a built-up area you have not fixed follows the frame, and only the Region map’s record of this link is saved with it. Streets only keeps the frame and all ground.`,
+		const choice = await chooseMapsAction(this.app, 'Generate streets', `The accepted City profile asks for ${km(plan.transform.childKm)}, and this map is ${km(plan.previous.childKm)}. In the frame as it is, the streets would be ${plan.transform.childKm[0] * plan.transform.childKm[1] > plan.previous.childKm[0] * plan.previous.childKm[1] ? 'squeezed' : 'lost in empty ground'}.\n\nResizing makes the ground, streets and districts again. The profile, notes and position stay, and every place stays where it is.\n\nStreets only keeps the frame and the ground.`,
 			[{ value: 'resize', label: 'Resize frame and regenerate', disabledReason: cityCapabilities(cityCapabilityInput(plan.input)).issues.join(' ') }, { value: 'streets', label: 'Streets only', disabledReason: cityCapabilities(cityCapabilityInput(doc)).issues.join(' ') }] as const);
 		if (!choice || generation !== this.generation || this.snapshot !== snapshot) return null;
 		return choice === 'resize' ? asked : undefined;
@@ -666,29 +707,148 @@ export class MapsView extends ItemView {
 		} catch (error) { if (generation === this.generation) { this.error = error instanceof Error ? error.message : 'Resize frame failed; nothing was changed.'; this.render(); } return; }
 		await this.regenerate('region', doc.generator.seed, false, 'resize', frame);
 	}
+	/** Whether Sync from parent takes places and natural areas alone: the ground of both maps agrees. */
+	private takesPlacesOnly(): boolean {
+		const held = this.snapshot?.document.generator.v2?.inherited, state = held && this.continuityStates.get(`${held.parentMapId}|${held.parentObjectId}`); return !!state && takesPlaces(state.status);
+	}
+	/** What **Update both maps** would do for one link, from the accepted documents; nothing for a link that agrees. Derived once per pair of documents and reading. */
+	private pairSteps(parent: MapSnapshot['document'] | null | undefined, child: MapSnapshot['document'] | null | undefined, objectId: string, read: { status: LinkReview['status']; around: boolean } | undefined): UpdateStep[] {
+		if (!parent || !child || !read) return [];
+		const known = this.pairUpdate; if (known?.parent === parent && known.child === child && known.objectId === objectId && known.read === read) return known.steps;
+		const steps = updateSteps(parent, child, objectId, read); this.pairUpdate = { parent, child, objectId, read, steps }; return steps;
+	}
+	/** **Update both maps**: what is out of date on one linked pair, brought up to date in the right order after one review.
+	 * Every step is an action the maps already have, with its own guards and its own paired save; the link is read again
+	 * before each one. Cancelling or a refusal keeps the finished steps and says which they are.
+	 * With `agreed` the author has just accepted it with the change of these areas: it begins without asking, brings this map's
+	 * own layers up to date first, and leaves a link that would need a whole map for its own review. */
+	private async updateLinks(parentMapId: string, objectIds: readonly string[], agreed = false): Promise<void> {
+		const owner = this.owner, here = this.mapId, generation = this.generation; if (!owner || !this.snapshot || this.busy) return;
+		if (this.pendingRoute || this.pendingInfluence || this.pendingArea || this.pendingBoundary || this.pendingPlacement) { new Notice('Finish or cancel the current edit first.'); return; }
+		const active = this.plugin.getMapsOwner();
+		if (active.status !== 'ready' || JSON.stringify(active.owner) !== JSON.stringify(owner)) { new Notice('Activate this map’s owner before updating its maps.'); return; }
+		const store = this.plugin.maps, job = this.job = new AbortController(), retained = [parentMapId]; this.busy = true; store.retain(parentMapId);
+		const current = () => !job.signal.aborted && generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active);
+		const pair = async (objectId: string) => {
+			const parent = await store.load(owner, parentMapId), childMapId = parent.document.childMaps.find(binding => binding.objectId === objectId)?.childMapId; if (!childMapId) throw new Error('This area has no child map any more.');
+			if (!retained.includes(childMapId)) { retained.push(childMapId); store.retain(childMapId); }
+			const child = await store.load(owner, childMapId), read = await store.continuityRead(owner, parentMapId, objectId); return { parent, child, read, steps: updateSteps(parent.document, child.document, objectId, read) };
+		};
+		const touched = new Set<string>(); let done = 0, total = objectIds.length, title = '', started = agreed, lost = 0; const finished: { objectId: string; parent: string; child: string }[] = [];
+		const begin = async (map: string, ahead: number) => { title = map; total = Math.max(total, done + ahead); this.jobStep = { index: done, total, title }; await this.showWork(job, 'Reading both maps…'); }, end = () => { done++; this.jobStep = null; };
+		try {
+			await this.showWork(job, 'Comparing both maps…');
+			if (agreed) {
+				const parent = await store.load(owner, parentMapId);
+				if (updatableLayers(parent.document).length) { await begin(mapLabel(parent.document.locationPath), 1 + objectIds.length); if (current()) { await this.regenerateMap(job, owner, parent, 'stale', '', false, undefined, undefined, false, undefined, { lost }); end(); } }
+			}
+			for (const objectId of objectIds) {
+				if (!current()) break;
+				let now = await pair(objectId); if (!current()) break;
+				const allowed = new Set<string>(), ran: string[] = [];
+				if (!agreed) {
+					if (!now.steps.length) { new Notice('These maps need no update, or their link has to be reviewed first.'); return; }
+					const review = await this.pairReview(owner, now); if (!current()) return;
+					if (!await reviewMapsAction(this.app, review.dialog) || !current()) return;
+					for (const step of now.steps) allowed.add(stepKey(step)); lost = review.lost; started = true; total = now.steps.length;
+				}
+				for (;;) {
+					// New ground under the child's own roads: they are laid again with the border, not left for another update.
+					const roads: UpdateStep = { kind: 'stale', side: 'child' }, left = !now.steps.length && ran.includes(stepKey({ kind: 'border', side: 'child' })) && !ran.includes(stepKey(roads)) && updatableLayers(now.child.document).length > 0;
+					const next = left ? { step: roads } : nextStep(now.steps, allowed, ran); if (!next) break;
+					if ('stop' in next) { if (agreed) break; throw new Error(next.stop); }
+					const step = next.step, snapshot = now[step.side]; await begin(mapLabel(snapshot.document.locationPath), now.steps.length); if (!current()) break;
+					if (step.kind === 'refit') await this.refitMap(owner, snapshot, current);
+					else if (step.kind === 'border') await this.plugin.mapsLore.fitBorder(owner, now.child, { signal: job.signal, progress: layer => this.reportGeneration(job, layer) }, current);
+					else if (step.kind === 'places') {
+						await this.showWork(job, 'Taking places and roads…', 1 / 3); const saving = () => this.showWork(job, 'Saving both maps…', 2 / 3);
+						if (takesRoads(now.parent.document, now.child.document, now.read.status)) await store.synchronizeRoutes(owner, now.parent, now.child, false, current, saving); else await store.synchronizePlaces(owner, now.parent, now.child, current, saving);
+					} else await this.regenerateMap(job, owner, snapshot, step.kind === 'stale' ? 'stale' : 'region', '', false, step.kind === 'stale' ? undefined : step.kind, undefined, false, undefined, { lost });
+					ran.push(stepKey(step)); end(); touched.add(now.parent.path); touched.add(now.child.path); if (!current()) break;
+					now = await pair(objectId);
+				}
+				finished.push({ objectId, parent: now.parent.document.locationPath, child: now.child.document.locationPath });
+			}
+			if (generation !== this.generation) return;
+			if (job.signal.aborted) throw new Error('cancelled');
+			this.error = ''; for (const link of finished) void this.noticeSynced(owner, parentMapId, link.objectId, link.parent, link.child);
+		} catch (error) {
+			if (generation !== this.generation) return;
+			const sentence = (text: string) => /[.!?]$/u.test(text) ? text : `${text}.`, saved = done ? done === 1 ? 'Step 1 is saved.' : `Steps 1 to ${done} are saved.` : agreed ? 'The new border is saved.' : 'Nothing was saved.', why = (error instanceof Error ? error.message : 'A step failed.').replace(/ ?Nothing was (?:saved|changed)\.?/gu, '').trim();
+			this.error = !started ? error instanceof Error ? error.message : 'The two maps could not be compared.' : job.signal.aborted ? `Update cancelled at step ${Math.min(done + 1, total)} of ${total}. ${saved}` : `Update stopped at step ${Math.min(done + 1, total)} of ${total}${title ? ` (${title})` : ''}. ${sentence(why)} ${saved}`;
+		} finally {
+			// This leaf goes on with its map as the update left it, whichever steps wrote it.
+			if (generation === this.generation && started) try { const accepted = await store.load(owner, here); if (generation === this.generation) { this.snapshot = accepted; this.geographyReader = null; void this.refreshContext(); } } catch { /* The stale warning stays and offers a reload. */ }
+			for (const id of retained) store.release(id);
+			if (generation === this.generation) { this.job = null; this.jobStep = null; this.jobProgress = null; this.busy = false; this.render(); }
+			// The other map may be open too: its leaf shows the result without being reloaded by hand.
+			store.announce([...touched].filter(path => path !== this.snapshot?.path));
+		}
+	}
+	/** The one review of a guided update: every step, and what the whole maps among them replace, leave behind and cannot keep. */
+	private async pairReview(owner: MapsOwnerScope, pair: { parent: MapSnapshot; child: MapSnapshot; steps: UpdateStep[] }): Promise<{ dialog: MapsReview; lost: number }> {
+		const { parent, child, steps } = pair, names = { parent: mapLabel(parent.document.locationPath), child: mapLabel(child.document.locationPath) }, whole = steps.find(makesWhole), warnings: string[] = [], blocked: string[] = []; let lost = 0;
+		const summaries = await this.plugin.maps.hierarchyInfo(owner), nameOf = (id: string) => mapLabel(summaries.maps.find(map => map.mapId === id)?.locationPath ?? 'another map');
+		for (const side of ['parent', 'child'] as const) {
+			const { document } = pair[side], step = steps.find(item => item.side === side && (makesWhole(item) || item.kind === 'stale' || item.kind === 'border')); if (!step) continue;
+			const again = step === whole, protectedIds = new Set(document.generator.v2?.protected?.map(block => block.childMapId)), other = pair[side === 'parent' ? 'child' : 'parent'].document.mapId, ground = again || step.kind === 'border' || updatableLayers(document).some(kind => kind !== 'settlements' && kind !== 'routes');
+			if (step.kind !== 'border') {
+				const plan = planRegeneration(document, { requested: again ? mapLayerKinds(document) : updatableLayers(document), includeAffected: true, seed: document.generator.seed });
+				warnings.push(...replacedBy(names[side], again ? names[side === 'parent' ? 'child' : 'parent'] : null, step.kind, plan)); blocked.push(...plan.blocked);
+				if (again) warnings.push(...conflictSummary(protectedIds.size ? plan.conflicts.filter(line => !line.includes('Re-fit areas')) : plan.conflicts));
+			}
+			if (step.kind === 'sync') { let sync: ChildSync | null = null; try { sync = planChildSync(parent.document, document, this.lorePopulation(document)); } catch { /* A step before it settles this, or refuses with its reason. */ } lost = lostPlaces(document, sync); if (lost) warnings.push(lostLine(lost)); }
+			const behind = document.childMaps.filter(binding => binding.childMapId && binding.childMapId !== other && binding.continuity?.mode === 'linked' && !protectedIds.has(binding.childMapId)).map(binding => nameOf(binding.childMapId!));
+			if (ground) warnings.push(...willNeedSync(behind, again));
+			// The parent of the parent is not part of this pair: a whole map would take that one's changes along, which nobody was shown.
+			const above = side === 'parent' ? await this.plugin.maps.contextParent(owner, document) : null;
+			if (above && ground && above.generator.v2?.protected?.some(block => block.childMapId === document.mapId)) warnings.push(`${mapLabel(above.locationPath)} will need Take child’s changes.`);
+			else if (above && step.kind === 'take' && !groundAgrees((await this.plugin.maps.continuityRead(owner, above.mapId, document.generator.v2!.inherited!.parentObjectId)).status)) blocked.push(`${names.parent} first needs Sync from parent, from ${mapLabel(above.locationPath)}.`);
+			if (step.kind === 'take') { const { fresh } = await this.existingChildren(owner, parent, document); if (fresh.length) warnings.push(`${listed(fresh.map(item => item.candidate.title), 3)} ${fresh.length === 1 ? 'is' : 'are'} not placed on ${names.parent} yet and ${fresh.length === 1 ? 'is' : 'are'} left out. Regenerate ${names.parent} to place ${fresh.length === 1 ? 'it' : 'them'}.`); }
+		}
+		if (whole && this.recipeDraft && pair[whole.side].document.mapId === this.mapId) warnings.push(`Your changed settings of ${names[whole.side]} are not applied. Regenerate applies them.`);
+		return { lost, dialog: pairDialog(names, steps, { stale: { parent: updatableLayers(parent.document).map(kind => this.layerLabel(parent.document, kind)), child: updatableLayers(child.document).map(kind => this.layerLabel(child.document, kind)) }, settlement: child.document.scale === 'city', warnings, blocked }) };
+	}
+	private async synchronizePlaces(): Promise<void> {
+		const expected = this.snapshot, owner = this.owner, generation = this.generation, held = expected?.document.generator.v2?.inherited;
+		if (!expected || !held || !owner || this.busy) return;
+		const active = this.plugin.getMapsOwner();
+		if (active.status !== 'ready' || JSON.stringify(active.owner) !== JSON.stringify(owner)) { new Notice('Activate this map’s owner before taking places from its parent map.'); return; }
+		const job = this.job = new AbortController(); this.busy = true;
+		try {
+			await this.showWork(job, 'Comparing both maps…');
+			const parent = (await this.plugin.maps.documents(owner, new Set([held.parentMapId]))).maps.find(map => map.document.mapId === held.parentMapId);
+			if (!parent) throw new Error('The parent map could not be read.');
+			if (!await reviewMapsAction(this.app, lightReview('Sync from parent', 'places', mapLabel(expected.document.locationPath), mapLabel(parent.document.locationPath)))) return;
+			const current = () => !job.signal.aborted && generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active); if (!current()) return;
+			await this.showWork(job, 'Taking places and natural areas…', 1 / 3);
+			const result = await this.plugin.maps.synchronizePlaces(owner, parent, expected, current, () => this.showWork(job, 'Saving both maps…', 2 / 3));
+			if (generation === this.generation) { this.snapshot = result.child; this.geographyReader = null; this.error = ''; void this.refreshContext(); void this.noticeSynced(owner, held.parentMapId, held.parentObjectId, parent.document.locationPath, expected.document.locationPath); }
+		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Places could not be updated.'; }
+		finally { if (generation === this.generation) { this.job = null; this.jobProgress = null; this.busy = false; this.render(); } }
+	}
 	private async synchronizeRoutes(adopt: boolean): Promise<void> {
 		const expected = this.snapshot, owner = this.owner, generation = this.generation;
 		if (!expected || !owner || this.busy) return;
 		const active = this.plugin.getMapsOwner();
 		if (active.status !== 'ready' || JSON.stringify(active.owner) !== JSON.stringify(owner)) { new Notice('Activate this map’s owner before synchronizing routes.'); return; }
-		this.busy = true;
+		const job = this.job = new AbortController(); this.busy = true;
 		try {
+			await this.showWork(job, 'Comparing both maps…');
 			const parent = await this.plugin.maps.contextParent(owner, expected.document);
-			if (!parent || parent.scale !== 'country' && !handsItsRoads(parent)) throw new Error('Route continuity needs a linked parent that hands down routes.');
+			if (!parent || !givesRoads(parent, expected.document)) throw new Error('Route continuity needs a linked parent that hands down routes.');
 			const snapshots = await this.plugin.maps.documents(owner, new Set([parent.mapId])), parentSnapshot = snapshots.maps.find(m => m.document.mapId === parent.mapId);
 			if (!parentSnapshot) throw new Error('The parent map could not be read.');
-			const allRoads = handsItsRoads(parent);
-			const title = adopt ? 'Adopt route crossings' : 'Sync route crossings';
-			if (!await confirmMapsAction(this.app, title, adopt
-				? 'Accept Primary courses, city endpoints and branches reaching this Region’s territorial border in the Country. Region geometry stays fixed and its accepted generated source roads are pinned. Both maps are saved together. Local Secondary roads and Trails are excluded.'
-				: allRoads ? 'Take the parent map’s roads as they are now: roads it removed go, and roads it changed or gained arrive. The rest of this map stays as it is, and both maps are saved together.'
-				: 'Accept current Country major courses, cities, junctions and crossings in this Region. Affected generated journeys are renewed; protected geometry stays fixed and may need review. Both maps are saved together.', 'Apply')) return;
-			const current = () => generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active);
+			const allRoads = takesAllRoads(parent, contractOf(expected.document.generator.v2?.inherited));
+			if (!(adopt ? await confirmMapsAction(this.app, 'Adopt route crossings', 'Accept Primary courses, city endpoints and branches reaching this Region’s territorial border in the Country. Region geometry stays fixed and its accepted generated source roads are pinned. Both maps are saved together. Local Secondary roads and Trails are excluded.'
+				, 'Apply') : await reviewMapsAction(this.app, lightReview(allRoads ? 'Sync from parent' : 'Sync route crossings', allRoads ? 'roads' : 'crossings', mapLabel(expected.document.locationPath), mapLabel(parent.locationPath))))) return;
+			const current = () => !job.signal.aborted && generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active);
 			if (!current()) return;
-			const result = await this.plugin.maps.synchronizeRoutes(owner, parentSnapshot, expected, adopt, current);
-			if (current()) { this.snapshot = result.child; this.geographyReader = null; this.error = ''; void this.refreshContext(); new Notice(allRoads ? 'Roads updated from the parent map.' : `${result.crossings} route crossing${result.crossings === 1 ? '' : 's'} accepted.`); }
+			await this.showWork(job, 'Taking roads…', 1 / 3);
+			const result = await this.plugin.maps.synchronizeRoutes(owner, parentSnapshot, expected, adopt, current, () => this.showWork(job, 'Saving both maps…', 2 / 3));
+			if (generation === this.generation) { this.snapshot = result.child; this.geographyReader = null; this.error = ''; void this.refreshContext(); if (adopt) new Notice(`${result.crossings} route crossing${result.crossings === 1 ? '' : 's'} accepted.`); else void this.noticeSynced(owner, parent.mapId, expected.document.generator.v2!.inherited!.parentObjectId, parent.locationPath, expected.document.locationPath); }
 		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Route continuity failed.'; }
-		finally { if (generation === this.generation) { this.busy = false; this.render(); } }
+		finally { if (generation === this.generation) { this.job = null; this.jobProgress = null; this.busy = false; this.render(); } }
 	}
 	/** **Detach geography**: ends the link of a linked area (`objectId`) or of this linked child map (null), after saying
 	 * plainly what that means. Both maps are written in one guarded transaction or neither is. */
@@ -714,13 +874,13 @@ export class MapsView extends ItemView {
 		if (active.status !== 'ready' || JSON.stringify(active.owner) !== JSON.stringify(owner)) { new Notice('Activate this map’s owner before regenerating its border.'); return; }
 		this.busy = true;
 		try {
-			if (!await confirmMapsAction(this.app, 'Regenerate border', 'This map takes the border its area has on the parent map now. Ground the area gave up stops being this map’s land; ground it gained is added, and where that lies beyond this map’s frame the frame grows to hold it. Every existing cell keeps its place, its land or sea, its height and its climate, and placements stay at the same physical place. Lakes, rivers and terrain cover are derived again from those kept fields and may shift near the new ground; areas are fitted to the map again. If the parent map was generated around this map, the parent keeps this area like any linked area from now on instead of holding this map as fixed ground. Both maps are saved together and stay linked.', 'Regenerate border')) return;
+			if (!await confirmMapsAction(this.app, 'Regenerate border', 'This map takes the border its area has on the parent map now. Ground the area gave up stops being this map’s land; ground it gained is added, and where that lies beyond this map’s frame the frame grows to hold it. Every existing cell keeps its place, its land or sea, its height and its climate, and placements stay at the same physical place. New places are added on the gained ground. Lakes, rivers and terrain cover are derived again from those kept fields and may shift near the new ground; areas are fitted to the map again. If the parent map was generated around this map, the parent keeps this area like any linked area from now on instead of holding this map as fixed ground. Both maps are saved together and stay linked.', 'Regenerate border')) return;
 			if (generation !== this.generation) return;
 			const job = new AbortController(); this.job?.abort(); this.job = job; this.jobLabel = 'border'; this.jobProgress = null; this.render();
 			const saved = await this.plugin.mapsLore.fitBorder(owner, expected, { signal: job.signal, progress: layer => this.reportGeneration(job, layer) },
 				() => !job.signal.aborted && generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active));
 			if (generation === this.generation) { this.snapshot = saved.snapshot; this.geographyReader = null; this.recipeDraft = null; this.error = ''; void this.refreshContext();
-				const fit = saved.fit; new Notice(fit.added || fit.cut ? `Border regenerated: ${fit.added.toLocaleString()} cell${fit.added === 1 ? '' : 's'} added, ${fit.cut.toLocaleString()} removed${fit.grown ? `; the map is now ${fit.grown[0].toLocaleString()} × ${fit.grown[1].toLocaleString()} km` : ''}${fit.flagged ? `; ${fit.flagged} placement${fit.flagged === 1 ? '' : 's'} beyond the border flagged` : ''}.` : 'The border was already this map’s area; the link was renewed.'); }
+				const fit = saved.fit; new Notice(fit.added || fit.cut ? `Border regenerated: ${fit.added.toLocaleString()} cell${fit.added === 1 ? '' : 's'} added, ${fit.cut.toLocaleString()} removed${fit.grown ? `; the map is now ${fit.grown[0].toLocaleString()} × ${fit.grown[1].toLocaleString()} km` : ''}${fit.placed ? `; ${fit.placed} new place${fit.placed === 1 ? '' : 's'}` : ''}${fit.flagged ? `; ${fit.flagged} placement${fit.flagged === 1 ? '' : 's'} beyond the border flagged` : ''}.` : 'The border was already this map’s area; the link was renewed.'); }
 		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Regenerate border failed; both maps are as they were.'; }
 		finally { if (generation === this.generation) { this.jobLabel = ''; this.jobProgress = null; this.job = null; this.busy = false; this.render(); } }
 	}
@@ -749,13 +909,18 @@ export class MapsView extends ItemView {
 		const owner = this.owner, snapshot = this.snapshot, generation = this.generation; if (!owner || !snapshot || this.busy) return;
 		let links: LinkReview[] = [];
 		try { links = await this.plugin.maps.continuityReview(owner, this.mapId); } catch (error) { if (generation === this.generation) { this.error = error instanceof Error ? error.message : 'Links could not be read.'; this.render(); } return; }
+		const waiting = new Set<string>();
+		try {
+			// Only a link that needs review is compared in full: both of its maps are read for it anyway.
+			for (const link of links) if (link.status.state === 'review') { const { maps } = await this.plugin.maps.documents(owner, new Set([link.parentMapId, link.childMapId])), of = (id: string) => maps.find(map => map.document.mapId === id)?.document; if (worthUpdating(this.pairSteps(of(link.parentMapId), of(link.childMapId), link.objectId, link), link.side)) waiting.add(`${link.side}|${link.objectId}`); }
+		} catch { /* The link's own actions remain. */ }
 		if (generation !== this.generation) return;
 		const rows = this.locationRows(snapshot.document), labels: Record<string, string> = { fit: 'Regenerate border', sync: 'Sync from parent', take: 'Take child’s changes', propagate: 'Propagate to parent', resize: 'Resize frame', detach: 'Detach geography' };
-		const review = links.filter(link => link.status.state === 'review').length;
-		const choice = await chooseMapLinkAction(this.app, `A linked map shows the same ground as its area on the parent map, so a change to one is reported on the other. ${review ? `${review} of ${links.length} link${links.length === 1 ? '' : 's'} need${review === 1 ? 's' : ''} review.` : links.length === 1 ? 'This link is up to date.' : 'Every link is up to date.'} Detach geography ends that for one pair: both maps stay as they are and are edited and regenerated independently from then on.`,
-			[...links].sort((a, b) => Number(b.status.state === 'review') - Number(a.status.state === 'review')).map(link => ({ key: link.side === 'parent' ? link.objectId : '', review: link.status.state === 'review', summary: link.summary,
+		const review = links.filter(link => link.status.state === 'review').length, titleOf = (id: string, objectId?: string) => mapLabel(this.hierarchy.maps.find(map => map.mapId === id)?.locationPath ?? (id === this.mapId ? snapshot.document.locationPath : rows.find(row => row.key === objectId)?.title ?? 'the other map'));
+		const choice = await chooseMapLinkAction(this.app, review ? `${review} of ${links.length} link${links.length === 1 ? '' : 's'} need${review === 1 ? 's' : ''} review.` : links.length === 1 ? 'This link is up to date.' : 'Every link is up to date.',
+			[...links].sort((a, b) => Number(b.status.state === 'review') - Number(a.status.state === 'review')).map(link => ({ key: link.side === 'parent' ? link.objectId : '', review: link.status.state === 'review', summary: linkLine(link, titleOf(link.parentMapId), titleOf(link.childMapId, link.objectId)),
 				title: link.side === 'child' ? 'This map, in its parent map' : rows.find(row => row.key === link.objectId)?.title ?? link.objectId,
-				actions: [...(link.side === 'parent' ? [{ value: 'select', label: 'Select area' }] : []), ...linkActions(link).map(action => ({ value: action, label: labels[action]! }))] })));
+				actions: [...(waiting.has(`${link.side}|${link.objectId}`) ? [{ value: 'update', label: 'Update both maps', primary: true }] : []), ...(link.side === 'parent' ? [{ value: 'select', label: 'Select area' }] : []), ...linkActions(link).map(action => ({ value: action, label: labels[action]! }))] })));
 		if (!choice || generation !== this.generation) return;
 		if (choice.value === 'select') this.selectLocation(choice.key, rows); else this.runLinkAction(choice.value, choice.key || null);
 	}
@@ -870,7 +1035,7 @@ export class MapsView extends ItemView {
 				const boundary=create?imageAreaChildBoundary(expected.document,row.object.id):null;
 				if(!await confirmMapsAction(this.app,create?`Generate ${row.kind} child map`:'Bind existing child map',boundary?`Use this area's exact boundary and calibrated size in a ${boundary.transform.childKm[0].toLocaleString()} × ${boundary.transform.childKm[1].toLocaleString()} km frame. Terrain and geography will be generated independently; none come from the parent image.`:'Bind the existing primary map. Its saved geography stays unchanged.',create?'Generate and bind':'Bind')||generation!==this.generation)return;
 				const job=new AbortController();this.job=job;this.jobLabel='area child map';this.render();
-				const accepted=await this.plugin.mapsLore.childMap(owner,expected,row.object.id,create,`${expected.document.mapId}:${row.object.id}`,{signal:job.signal,progress:layer=>this.reportGeneration(job,layer)},()=>!this.closed&&generation===this.generation);
+				const accepted=await this.plugin.mapsLore.childMap(owner,expected,row.object.id,create,`${expected.document.mapId}:${row.object.id}`,{signal:job.signal,progress:layer=>this.reportGeneration(job,layer)},()=>!this.closed&&generation===this.generation,create?await this.emptyPrimary(owner,row.path):{});
 				if(generation===this.generation){this.imageSnapshot=accepted;this.error='';await this.refreshHierarchy();}
 			} catch(error){if(generation===this.generation)this.error=error instanceof Error?error.message:'Child action failed.';}
 			finally{if(generation===this.generation){this.busy=false;this.job=null;this.jobLabel='';this.render();}}return;
@@ -898,11 +1063,10 @@ export class MapsView extends ItemView {
 				if (imported) await this.plugin.openMap(imported.document.mapId, owner, row.kind === 'Village' ? 'village' : 'city');
 				return !!imported;
 			};
-			const primary = create && (row.kind === 'City' || row.kind === 'Village') && row.path ? await this.plugin.maps.primaryRecord(owner, row.path) : null;
-			const empty = primary && !isImageMap(primary.document) && isEmptySettlementMap(primary.document) ? { replaceEmpty: primary as MapSnapshot } : {};
+			const empty = create ? await this.emptyPrimary(owner, row.path) : {};
 			const accepted = await this.plugin.mapsLore.childMap(owner, expected, row.object.id, create, `${expected.document.generator.seed}:${row.object.id}`,
 				{ signal: job.signal, progress: layer => this.reportGeneration(job, layer) }, () => generation === this.generation,
-				create && row.kind === 'City' ? { ...empty, reviewProfile: request => { parametersOpened = true; return this.reviewCityCreation(this.app, { ...request, importImage }); } } : create && row.kind === 'Village' ? { ...empty, reviewVillageProfile: request => { parametersOpened = true; return editVillageProfile(this.app, { ...request, importImage }); } } : {}).catch(async error => {
+				create && row.kind === 'City' ? { ...empty, reviewProfile: request => { parametersOpened = true; return this.reviewCityCreation(this.app, { ...request, importImage }); } } : create && row.kind === 'Village' ? { ...empty, reviewVillageProfile: request => { parametersOpened = true; return editVillageProfile(this.app, { ...request, importImage }); } } : empty).catch(async error => {
 				if (parametersOpened || !create || row.kind !== 'City' && row.kind !== 'Village' || generation !== this.generation || this.closed) throw error;
 				const file = row.path ? this.app.vault.getAbstractFileByPath(row.path) : null; if (!(file instanceof TFile)) throw error;
 				const imported = await reviewIndependentSettlementImage(this.plugin, owner, file, row.kind, error instanceof Error ? error.message : 'Procedural geography is unavailable.', () => !this.closed && generation === this.generation);
@@ -912,6 +1076,11 @@ export class MapsView extends ItemView {
 			if (generation === this.generation) { reuseRegionV2Presentation(expected.document, accepted.document); this.snapshot = accepted; this.geographyReader = null; this.error = ''; await this.refreshHierarchy(); }
 		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Child action failed.'; }
 		finally { if (generation === this.generation) { this.jobLabel = ''; this.jobProgress = null; this.job = null; this.busy = false; this.render(); } }
+	}
+	/** The empty map a Location already has, for its child map to fill; anything an author made there keeps its refusal. */
+	private async emptyPrimary(owner: MapsOwnerScope, path: string | undefined): Promise<{ replaceEmpty?: MapSnapshot }> {
+		const primary = path ? await this.plugin.maps.primaryRecord(owner, path) : null;
+		return primary && !isImageMap(primary.document) && (isEmptySettlementMap(primary.document) || isEmptyLandscapeMap(primary.document)) ? { replaceEmpty: primary as MapSnapshot } : {};
 	}
 	/** Explicit Lore Population of the Location this map belongs to, where its note has a valid one. Read, never written. */
 	private lorePopulation(doc: MapSnapshot['document']): number | undefined {
@@ -932,7 +1101,8 @@ export class MapsView extends ItemView {
 		const expected = this.snapshot, owner = this.owner, generation = this.generation;
 		if (!expected || this.busy || !expected.document.generator.v2 || expected.document.generator.v2.imported) return;
 		if (isEmptySettlementMap(expected.document)) return this.generateSettlement();
-		const doc = expected.document, config = doc.generator.v2!, village = isVillageMap(doc);
+		// A Region made before its Width and Height were its own is shown with the size its land has.
+		const held = expected.document, own = regionSize(held), doc = own && held.generator.v2!.recipe.scale === 'region' && !held.generator.v2!.recipe.size ? { ...held, generator: { ...held.generator, v2: { ...held.generator.v2!, recipe: normalizeRecipe({ ...held.generator.v2!.recipe, size: own }) } } } : held, config = doc.generator.v2!, village = isVillageMap(doc);
 		if (village && !owner) return;
 		const city = doc.scale === 'city' && !village, population = this.lorePopulation(doc), title = mapLabel(doc.locationPath);
 		try {
@@ -940,14 +1110,14 @@ export class MapsView extends ItemView {
 			if (generation !== this.generation || this.snapshot !== expected) return;
 			const standalone = config.recipe.scale === 'city' && !!config.recipe.local;
 			const outcome = await this.configureMap(this.app, { title, kind: `${standalone ? 'Standalone ' : ''}${village ? 'Village' : doc.scale.charAt(0).toUpperCase() + doc.scale.slice(1)}`, ...(section ? { section } : {}),
-				document: doc, recipe: this.recipeDraft ?? config.recipe, linked: !!config.inherited, boundaryOnly: !!config.authoredBoundary, village, ...(city ? { capabilityInput: cityCapabilityInput(doc) } : {}),
+				document: doc, recipe: this.recipeDraft ?? config.recipe, linked: !!config.inherited, boundaryOnly: !!config.authoredBoundary, village, ...(doc.scale !== 'city' && landSize(doc) ? { land: landSize(doc)! } : {}), ...(city ? { capabilityInput: cityCapabilityInput(doc) } : {}),
 				layers: mapLayerKinds(doc), layerLabel: kind => this.layerLabel(doc, kind),
 				...(city ? { city: { title, draft: profileDraft(doc, population), accepted: config.settlement ?? null, review: this.cityReview(doc), environment: cityEnvironment(doc),
 					capabilities: (draft: CityProfileDraft) => this.cityGenerationCapability({ ...doc, generator: { ...doc.generator, v2: { ...config, settlement: { ...config.settlement!, ...draft } } } }, true),
 					ground: districtBinding(doc), countryside: countrysideSummary(doc), fabric: preparedCityFabricSummary(doc), ...(doc.layers.find(layer => layer.kind === 'urban')?.urban?.development.adaptations ? { adaptations: doc.layers.find(layer => layer.kind === 'urban')!.urban!.development.adaptations! } : {}), ...(population === undefined ? {} : { lorePopulation: population }) } } : {}),
 				...(prepared ? { villageRequest: { title, seed: doc.generator.seed, record: prepared.record, document: doc, ...(prepared.lorePopulation === undefined ? {} : { lorePopulation: prepared.lorePopulation }),
 					...(prepared.populationWarning ? { populationWarning: prepared.populationWarning } : {}), ...(prepared.parent ? { parent: prepared.parent.document } : {}) } } : {}),
-				notes: proposed => this.configurationNotes(doc, proposed),
+				notes: proposed => this.configurationNotes(doc, proposed), ...(owner ? { placements: this.childPlacements(owner, expected) } : {}),
 				...(city ? { regenerationIssue: (proposed: ConfigurationProposal) => { try { return this.cityGenerationCapability({ ...doc, generator: { ...doc.generator, v2: { ...config, recipe: normalizeRecipe(proposed.recipe) } } }, true).issues.join(' '); } catch (error) { return error instanceof Error ? error.message : 'This recipe cannot be generated.'; } } } : {}) });
 			if (!outcome || generation !== this.generation) return;
 			await this.applyConfiguration(expected, outcome, prepared);
@@ -977,15 +1147,21 @@ export class MapsView extends ItemView {
 		if (doc.scale === 'city' && proposed.city) {
 			const population = this.lorePopulation(doc), next = { ...doc, generator: { ...doc.generator, v2: { ...config, settlement: acceptSettlement(proposed.city, cityEnvironment(doc), population) } } };
 			const need = settlementFrameNeed(next, population), size = need ? cityFrameKm(need) : null, extent = recipe.extent, km = (value: readonly number[]) => `${value[0]!.toLocaleString()} × ${value[1]!.toLocaleString()} km`;
-			if (size && (size[0] !== extent.widthKm || size[1] !== extent.heightKm)) lines.push(`The profile asks for a frame of about ${km(size)}, and this map is ${km([extent.widthKm, extent.heightKm])}. ${config.inherited ? 'Regenerating the whole map applies it: its frame follows the profile.' : 'This map has its own ground: change Width and Height under General and regenerate it.'}`);
+			if (size && (size[0] !== extent.widthKm || size[1] !== extent.heightKm)) lines.push(`The profile asks for a frame of about ${km(size)}, and this map is ${km([extent.widthKm, extent.heightKm])}. ${config.inherited ? 'Regenerating the whole map applies it: its frame follows the profile.' : sameMapData(extent, config.recipe.extent) ? 'Regenerating offers to resize it.' : 'Width and Height stay as you set them, unless you choose that frame when you regenerate.'}`);
+		}
+		if (isVillageMap(doc) && proposed.village) {
+			const framed = standaloneFrameRecipe({ ...doc, generator: { ...doc.generator, v2: { ...config, village: proposed.village } } }, recipe);
+			if (framed) lines.push(`These parameters ask for a frame of about ${frameKm([framed.extent.widthKm, framed.extent.heightKm])}, and this map is ${frameKm([recipe.extent.widthKm, recipe.extent.heightKm])}. ${sameMapData(recipe.extent, config.recipe.extent) ? 'Regenerating offers to resize it.' : 'Width and Height stay as you set them, unless you choose that frame when you regenerate.'}`);
 		}
 		return lines;
 	}
+	/** Whether the pending recipe changes anything on this map. */
+	private recipeWaits(doc: MapSnapshot['document']): boolean { return !!this.recipeDraft && !!doc.generator.v2 && !sameMapData(this.recipeDraft, doc.generator.v2.recipe); }
 	/** Saves what the configuration dialog accepted. A recipe becomes the pending recipe that regeneration applies; a profile or
 	 * Village parameters are saved as their own dialogs always saved them; then the regeneration the author chose runs, with its review. */
 	private async applyConfiguration(expected: MapSnapshot, outcome: MapConfigurationOutcome, prepared: Awaited<ReturnType<SagaPlugin['mapsLore']['prepareVillageParameters']>> | null): Promise<void> {
 		if (this.snapshot !== expected) { new Notice('This map changed while its configuration was open. Review it again; nothing was saved.'); return; }
-		const doc = expected.document, generation = this.generation, pending = outcome.recipe && !sameMapData(outcome.recipe, doc.generator.v2!.recipe) ? outcome.recipe : null;
+		const doc = expected.document, generation = this.generation, /* Kept for a map without geography even when nothing differs: a draft is never fitted to the child maps. */ pending = outcome.recipe && (!doc.layers.length || !sameMapData(outcome.recipe, doc.generator.v2!.recipe)) ? outcome.recipe : null;
 		const moved = !sameMapData(pending, this.recipeDraft); this.recipeDraft = pending;
 		let saved = true;
 		if (outcome.city) {
@@ -1048,7 +1224,7 @@ export class MapsView extends ItemView {
 	}
 	private reportGeneration(job: AbortController, task: string, stages: readonly string[] = []): void {
 		if (this.closed || this.job !== job || job.signal.aborted) return;
-		this.jobProgress = mapGenerationProgress(task, stages);
+		this.jobProgress = this.stepProgress(mapGenerationProgress(task, stages));
 		this.contentEl.querySelectorAll<HTMLElement>('[data-maps-generation-progress]').forEach(row => paintMapGenerationProgress(row, this.jobProgress!));
 	}
 	/** Paint feedback on the current map before planning/serialization can occupy the UI thread. Every scale shows it over the map: inside a closed popover it tells no one the map is working. Routes report in their own panel. */
@@ -1068,6 +1244,24 @@ export class MapsView extends ItemView {
 			const done = () => { window.clearTimeout(timer); job.signal.removeEventListener('abort', done); resolve(); };
 			const timer = window.setTimeout(done, 32); job.signal.addEventListener('abort', done, { once: true }); if (job.signal.aborted) done();
 		});
+	}
+	private stepProgress(progress: MapGenerationProgress): MapGenerationProgress {
+		const step = this.jobStep; if (!step) return progress; const lead = `Step ${step.index + 1} of ${step.total} · ${step.title} · `;
+		return { text: lead + progress.text, fraction: (step.index + (progress.fraction ?? 0)) / step.total, description: lead + progress.description };
+	}
+	/** One step of the running job that no layer reports: shown and painted before the work that follows can occupy the UI thread. */
+	private async showWork(job: AbortController, text: string, fraction: number | null = null): Promise<void> {
+		if (this.closed || this.job !== job || job.signal.aborted) return;
+		this.jobProgress = this.stepProgress({ text, fraction, description: text });
+		const rows = this.contentEl.querySelectorAll<HTMLElement>('[data-maps-generation-progress]');
+		if (rows.length) rows.forEach(row => paintMapGenerationProgress(row, this.jobProgress!)); else this.showGenerationProgress();
+		await this.generationPaint(job);
+	}
+	/** Says that a sync is done, and whether the two maps agree now: something kept here by hand can leave the link in review. */
+	private async noticeSynced(owner: MapsOwnerScope, parentMapId: string, objectId: string, parentPath: string, childPath: string, up = false): Promise<void> {
+		const [here, there] = (up ? [parentPath, childPath] : [childPath, parentPath]).map(mapLabel); let agrees = false;
+		try { agrees = (await this.plugin.maps.continuityRead(owner, parentMapId, objectId)).status.state === 'current'; } catch { /* The link's own line says what is wrong. */ }
+		new Notice(agrees ? `${here} is up to date with ${there}.` : `${here} took the changes from ${there}. The link still needs review.`);
 	}
 	private cancelGeneration(): void {
 		this.job?.abort(); this.jobProgress = null;
@@ -1123,7 +1317,7 @@ export class MapsView extends ItemView {
 		if (presented) this.childrenKey = JSON.stringify(children);
 		return mapLocationRows(doc, children, path => ({
 			title: this.plugin.loreIndex.get(path)?.title, content: this.plugin.loreIndex.content(path), readings: () => this.plugin.loreIndex.geographyReadings?.(path),
-		}), (link, source) => { const path = this.app.metadataCache.getFirstLinkpathDest(link, source)?.path; return path ? mapLabel(path) : undefined; });
+		}), (link, source) => { const path = this.app.metadataCache.getFirstLinkpathDest(link, source)?.path; return path ? mapLabel(path) : undefined; }, isImageMap(doc) ? undefined : id => this.placesOf(doc).title(doc.mapId, id));
 	}
 	private async removeLocation(row: MapLocationRow): Promise<void> {
 		if (this.imageSnapshot) { const expected = this.imageSnapshot, generation = this.generation; if (this.busy || mapObjectRemovalReason(expected.document, row.key)) return;
@@ -1200,42 +1394,56 @@ export class MapsView extends ItemView {
 		const ids = new Set((doc.generator.v2?.protected ?? []).map(block => block.childMapId)); if (!ids.size) return new Map();
 		return new Map((await this.plugin.maps.documents(owner, ids)).maps.map(map => [map.document.mapId, map]));
 	}
+	/** The child maps a parent is generated around: those it holds, each as its map is now, and those that exist under its Location and are not placed yet. */
+	private async existingChildren(owner: MapsOwnerScope, snapshot: MapSnapshot, input: MapSnapshot['document']) {
+		const candidates = await this.plugin.mapsLore.regionMaps(owner, snapshot), ids = new Set([...(input.generator.v2?.protected ?? []).map(block => block.childMapId), ...candidates.map(candidate => candidate.snapshot.document.mapId)]);
+		const inventory = await this.plugin.maps.documents(owner, ids), kept = refreshProtection(input, inventory.maps.map(map => map.document)), titles = new Map<string, string>(), held = new Set(kept.map(block => block.childMapId));
+		for (const block of kept) titles.set(block.childMapId, mapLabel(inventory.maps.find(map => map.document.mapId === block.childMapId)?.document.locationPath ?? block.objectId));
+		const fresh = candidates.filter(candidate => !held.has(candidate.snapshot.document.mapId) && !candidate.snapshot.document.generator.v2?.imported).flatMap(candidate => {
+			// A Region map that cannot be projected now (stale layers) is not offered; it can be placed once it is regenerated.
+			try { const projection = upwardProjection(candidate.snapshot.document, input.scale === 'world' ? 'world' : input.scale === 'continent' ? 'continent' : 'country'); titles.set(projection.childMapId, candidate.title); return [{ candidate, projection }]; } catch { return []; }
+		});
+		return { inventory, kept, held, fresh, name: (patch: Pick<Placed, 'childMapId'>) => titles.get(patch.childMapId) ?? patch.childMapId };
+	}
+	/** What those child maps leave the parameters, by the rules of the placement step (`placementIssues`) but before any place is chosen, and what a new map's climate and cover start from. */
+	private async childPlacements(owner: MapsOwnerScope, snapshot: MapSnapshot): Promise<ChildPlacements | null> {
+		const doc = snapshot.document, config = doc.generator.v2; if (!config || doc.scale === 'region' || doc.scale === 'city') return null;
+		const pending = !!this.recipeDraft, { kept, fresh, name } = await this.existingChildren(owner, snapshot, doc); if (!kept.length && !fresh.length) return null;
+		// A pending recipe is what the author already settled on; it is never fitted again.
+		const preferences = pending ? null : preferencesAround(doc, fresh.map(({ candidate }) => candidate.snapshot.document));
+		return { ...(preferences ? { start: { preferences, from: fresh.map(({ candidate }) => candidate.title) } } : {}), limits: placementLimits(config.recipe, [...kept, ...fresh.map(({ projection }) => projection)].map(patch => ({ patch, title: name(patch) }))), refused: recipe => kept.flatMap(block => unplaceable(recipe, block, name(block))) };
+	}
 	/** A whole-Country generation is generated around Region maps that existed first: those the Country already holds, each as
 	 * its map is now, and those that exist under its Location and are not placed yet. The author sees every one of them in the
 	 * Country's own ground before anything is generated and may move any of them: a Region the Country holds starts at its place
 	 * (at the same relative place when the Country's size was changed), a new one at a proposed place. Returns the Country as
 	 * generation takes it, or null when the author cancels. Nothing is saved. */
-	private async planAround(owner: MapsOwnerScope, snapshot: MapSnapshot, input: MapSnapshot['document'], locationInputs: Set<string>): Promise<MapSnapshot['document'] | null> {
-		const recipe = normalizeRecipe(this.recipeDraft ?? input.generator.v2!.recipe), candidates = await this.plugin.mapsLore.regionMaps(owner, snapshot);
-		const ids = new Set([...(input.generator.v2?.protected ?? []).map(block => block.childMapId), ...candidates.map(candidate => candidate.snapshot.document.mapId)]);
-		const inventory = await this.plugin.maps.documents(owner, ids), ground = ownGround(recipe), before = ownGround(input.generator.v2!.recipe);
-		const kept = refreshProtection(input, inventory.maps.map(map => map.document)), titles = new Map<string, string>(), blocks = new Map<string, Placed>(), held = new Set(kept.map(block => block.childMapId));
+	private async planAround(owner: MapsOwnerScope, snapshot: MapSnapshot, input: MapSnapshot['document'], locationInputs: Set<string>, draft: V2Recipe | null = this.recipeDraft, /** A guided update: every child map stays where it lies, and one that is not placed yet is left out. */ asIs = false): Promise<MapSnapshot['document'] | null> {
+		const recipe = normalizeRecipe(draft ?? input.generator.v2!.recipe), { inventory, kept, held, fresh, name } = await this.existingChildren(owner, snapshot, input), blocks = new Map<string, Placed>();
+		const ground = ownGround(recipe), before = ownGround(input.generator.v2!.recipe);
 		// A Country given another size keeps each Region where it lay in proportion, inside the new ground.
-		const carried = (block: Placed): [number, number] => ground[0] === before[0] && ground[1] === before[1] ? block.offsetKm
-			: [0, 1].map(axis => Math.max(0, Math.min(Math.max(0, ground[axis]! - block.childKm[axis]!), Math.round((block.offsetKm[axis]! + block.childKm[axis]! / 2) / before[axis]! * ground[axis]! - block.childKm[axis]! / 2)))) as [number, number];
-		for (const block of kept) { titles.set(block.childMapId, mapLabel(inventory.maps.find(map => map.document.mapId === block.childMapId)?.document.locationPath ?? block.objectId)); blocks.set(block.childMapId, { ...block, offsetKm: carried(block) }); }
-		const fresh = candidates.filter(candidate => !blocks.has(candidate.snapshot.document.mapId) && !candidate.snapshot.document.generator.v2?.imported).flatMap(candidate => {
-			// A Region map that cannot be projected now (stale layers) is not offered; it can be placed once it is regenerated.
-			try { const projection = upwardProjection(candidate.snapshot.document, input.scale === 'world' ? 'world' : input.scale === 'continent' ? 'continent' : 'country'); titles.set(projection.childMapId, candidate.title); return [{ candidate, projection }]; } catch { return []; }
-		});
+		for (const block of kept) blocks.set(block.childMapId, { ...block, offsetKm: carriedOffset(block, before, ground) });
 		if (!kept.length && !fresh.length) return input.generator.v2!.protected ? planProtection(input, [], []) : input;
 		// On a World a Continent is proposed at the latitude its own climate was made for.
-		const proposed = fresh.map(({ candidate, projection }): Omit<Placed, 'offsetKm'> & { latitude?: number } => ({ objectId: `placing-${projection.childMapId}`, childMapId: projection.childMapId, childKm: projection.childKm, footprint: projection.footprint, anchors: projection.anchors,
+		const proposed = fresh.map(({ candidate, projection }): Omit<Placed, 'offsetKm'> & { latitude?: number } => ({ ...(projection.contract ? { contract: projection.contract } : {}), objectId: `placing-${projection.childMapId}`, childMapId: projection.childMapId, childKm: projection.childKm, footprint: projection.footprint, anchors: projection.anchors,
 			...(input.scale === 'world' && candidate.snapshot.document.generator.v2 ? { latitude: continentLatitude(candidate.snapshot.document.generator.v2.recipe)(.5) } : {}) }));
-		const offsets = proposeOffsets(recipe, [...blocks.values()], proposed), name = (patch: Pick<Placed, 'childMapId'>) => titles.get(patch.childMapId) ?? patch.childMapId;
+		const offsets = proposeOffsets(recipe, [...blocks.values()], proposed);
 		proposed.forEach((item, k) => blocks.set(item.childMapId, { ...item, offsetKm: offsets[k]! }));
-		const chosen = await this.placeRegions(this.app, { country: mapLabel(input.locationPath), ...(input.scale === 'continent' ? { scale: 'continent' as const } : input.scale === 'world' ? { scale: 'world' as const, frame: (childKm: [number, number], offsetYKm: number) => worldFrameKm(ground, childKm, offsetYKm) } : {}), groundKm: ground,
-			items: [...blocks.values()].map(patch => ({ id: patch.childMapId, title: name(patch), childKm: patch.childKm, outline: geometryPath({ type: 'multipolygon', polygons: patch.footprint }), offsetKm: patch.offsetKm, ...(held.has(patch.childMapId) ? { held: true } : {}) })),
-			issues: placed => placementIssues(recipe, placed.map(item => ({ ...blocks.get(item.id)!, offsetKm: item.offsetKm })), name) });
+		const refused = asIs ? placementIssues(recipe, [...blocks.values()].filter(block => held.has(block.childMapId)), name) : []; if (refused.length) throw new Error(`${refused.join(' ')} Regenerate this map to place its child maps again.`);
+		const seas = seaChoices(recipe, !!input.generator.v2?.inherited);
+		const chosen = asIs ? [...blocks.values()].filter(block => held.has(block.childMapId)).map(block => ({ id: block.childMapId, offsetKm: block.offsetKm, ...(block.sea ? { sea: block.sea } : {}) })) : await this.placeRegions(this.app, { country: mapLabel(input.locationPath), ...(input.scale === 'continent' ? { scale: 'continent' as const } : input.scale === 'world' ? { scale: 'world' as const, frame: (childKm: [number, number], offsetYKm: number) => worldFrameKm(ground, childKm, offsetYKm) } : {}), groundKm: ground,
+			items: [...blocks.values()].map(patch => ({ id: patch.childMapId, title: name(patch), childKm: patch.childKm, outline: geometryPath({ type: 'multipolygon', polygons: patch.footprint }), offsetKm: patch.offsetKm, ...(held.has(patch.childMapId) ? { held: true } : {}), ...(patchHasSea(patch) ? { coast: true } : {}), ...(patch.sea ? { sea: patch.sea } : seas.includes('lake') && !held.has(patch.childMapId) && patchOnLake(patch) ? { sea: 'lake' as const } : {}) })),
+			seas, landlocked: recipe.constraints.landform === 'landlocked',
+			issues: placed => placementIssues(recipe, placed.map(item => ({ ...blocks.get(item.id)!, offsetKm: item.offsetKm, sea: item.sea })), name) });
 		if (!chosen) return null;
-		const place = (id: string) => chosen.find(item => item.id === id)?.offsetKm;
+		const placed = (id: string) => chosen.find(item => item.id === id), place = (id: string) => placed(id)?.offsetKm;
 		// Each placed map is linked by this generation, so its own drawing stops being used.
 		const drawn = fresh.filter(({ candidate, projection }) => place(projection.childMapId) && candidate.snapshot.document.generator.v2?.influence?.state === 'active').map(({ candidate }) => candidate.title);
 		if (drawn.length && !await confirmMapsAction(this.app, 'Stop using influence drawings', `${drawn.join(', ')} ${drawn.length === 1 ? 'has an influence drawing' : 'have influence drawings'} that will stop being used once linked here. Each is kept, and its effects on the geography stay. Detach the link and choose Apply to use it again.`, 'Continue')) return null;
-		const placements = fresh.flatMap(({ candidate, projection }): Placement[] => { const offsetKm = place(projection.childMapId); return offsetKm ? [{ child: candidate.snapshot.document, offsetKm }] : []; });
+		const placements = fresh.flatMap(({ candidate, projection }): Placement[] => { const offsetKm = place(projection.childMapId); const sea = placed(projection.childMapId)?.sea; return offsetKm ? [{ child: candidate.snapshot.document, offsetKm, ...(sea ? { sea } : {}) }] : []; });
 		// The plan is laid out for the recipe the generation will use, so a city stands where its Region will lie.
-		const planned = planProtection(input, kept.map(block => ({ ...block, offsetKm: place(block.childMapId) ?? block.offsetKm })), placements);
-		const fitDefaults = !this.recipeDraft && !input.layers.length;
+		const planned = planProtection(input, kept.map(({ sea: _before, ...block }) => { const now = placed(block.childMapId), sea = now ? now.sea : _before; return { ...block, offsetKm: now?.offsetKm ?? block.offsetKm, ...(sea ? { sea } : {}) }; }), placements);
+		const fitDefaults = !draft && !input.layers.length;
 		if (fitDefaults) recipe.preferences = planned.generator.v2!.recipe.preferences;
 		planned.generator.v2!.recipe = recipe;
 		const city = (path: string) => { try { return readGeographyField(this.plugin.loreIndex.content(path) ?? '', 'kind').value === 'City'; } catch { return false; } };
@@ -1248,12 +1456,12 @@ export class MapsView extends ItemView {
 	private async commitAround(owner: MapsOwnerScope, expected: MapSnapshot, proposed: MapSnapshot['document'], regions: Map<string, MapSnapshot>, canProceed: () => boolean, upgradeV2 = false, rebase = false): Promise<MapSnapshot> {
 		const connected = connectedLocationIds(expected.document);
 		if (!upgradeV2 && !rebase && (JSON.stringify(routesLayer(expected.document)?.routes) !== JSON.stringify(routesLayer(proposed)?.routes) || expected.document.objects.some(o => connected.has(o.id) && JSON.stringify(o.geometry) !== JSON.stringify(proposed.objects.find(p => p.id === o.id)?.geometry)))) return this.plugin.maps.save(owner, expected, proposed, canProceed);
-		const links = proposed.generator.v2?.protected?.length ? planProtectedLinks(proposed, [...regions.values()].map(region => region.document)) : null;
+		const links = proposed.generator.v2?.protected?.length ? planProtectedLinks(proposed, [...regions.values()].map(region => region.document), undefined, upgradeV2 || rebase ? undefined : awaitsBorder(expected.document)) : null;
 		if (!links) return upgradeV2 ? this.plugin.maps.upgradeRegionV2(owner, expected, proposed, canProceed) : this.plugin.maps.save(owner, expected, proposed, canProceed);
 		const guard = await this.plugin.mapsLore.adoptionGuard(owner, proposed.locationPath, links.children.map(child => child.locationPath));
 		return this.plugin.maps.adoptChildren(owner, expected, proposed, links.children.map(child => ({ expected: regions.get(child.mapId)!, proposed: child })), links.link, () => canProceed() && guard(), upgradeV2);
 	}
-	private async regenerate(mode: 'region' | MapLayerKind, seed: string, upgradeV2 = false,
+	private async regenerate(/** The whole map, one layer, or every stale layer as it is. */ mode: 'region' | 'stale' | MapLayerKind, seed: string, upgradeV2 = false,
 		/** The explicit link actions: the same whole-map regeneration, asked for by what it does to the link, and refused when it would not do that. */ intent?: 'sync' | 'take' | 'resize',
 		/** For `resize`: the reviewed settlement frame. */ frame?: CityFrameSuggestion, /** The author already agreed to this resize in another dialog. */ confirmed = false,
 		villageReview?: { record: VillageRecord; current: () => boolean; parent: MapSnapshot }): Promise<void> {
@@ -1261,7 +1469,7 @@ export class MapsView extends ItemView {
 		if (mode === 'region' && !upgradeV2 && !intent && this.snapshot && isEmptySettlementMap(this.snapshot.document)) return this.generateSettlement();
 		// Streets asked for after the profile changed, on a frame that profile no longer asks for: laid out there they would be squeezed in or
 		// lost in it. The author chooses between the whole map on the profile's frame and the streets alone, before anything else is asked.
-		if (mode === 'urban' && !intent && !this.busy) {
+		if ((mode === 'urban' || mode === 'stale') && !intent && !this.busy) {
 			const choice = await this.streetsFrameChoice(); if (choice === null) return;
 			if (choice) return this.regenerate('region', seed, false, 'resize', choice, true);
 		}
@@ -1272,121 +1480,145 @@ export class MapsView extends ItemView {
 		if (active.status !== 'ready' || JSON.stringify(active.owner) !== JSON.stringify(owner)) { new Notice('Activate this map’s owner before generation.'); return; }
 		this.busy = true;
 		const job = new AbortController(); this.job?.abort(); this.job = job; this.jobLabel = mode === 'routes' ? 'routes' : '';
-		this.jobProgress = { text: 'Reviewing generation…', fraction: null, description: 'Reading the map and preparing generation review' };
+		this.jobProgress = intent ? { text: 'Comparing both maps…', fraction: null, description: 'Reading both maps and what changed' } : { text: 'Reviewing generation…', fraction: null, description: 'Reading the map and preparing generation review' };
 		this.showGenerationProgress();
-		try {
-			if (villageReview && !villageReview.current()) throw new Error('Village review inputs changed. Nothing was saved.');
-			if (snapshot.document.generator.v2?.influence?.state === 'active') { const refusal = await this.plugin.maps.influenceAccess(owner, snapshot); if (refusal) throw new Error(refusal); }
-			const villageInputs=isVillageMap(snapshot.document)?await this.plugin.mapsLore.prepareVillageParameters(owner,snapshot,()=>!job.signal.aborted&&generation===this.generation):null;
-			if(villageInputs&&(!villageInputs.current()||!villageInputs.parentCurrent()))throw new Error('Village parameters changed before generation.');
-			await this.generationPaint(job);
-			if (generation !== this.generation) return;
-			// Cancelled during the paint opportunity reads the same as cancelled during generation.
-			if (job.signal.aborted) throw new Error('Generation cancelled. No output was committed.');
-			let input = upgradeV2 ? v2Proposal(snapshot.document, this.recipeDraft ?? undefined) : snapshot.document;
-			if(villageInputs)input={...input,generator:{...input.generator,v2:{...input.generator.v2!,village:villageInputs.record}}};
-			// A linked child whose parent area changed takes the area as it is now when the whole map is regenerated: footprint,
-			// extent and inherited features. A layer reroll keeps the geography the map was given.
-			const held = mode === 'region' || mode === 'village' && villageInputs ? snapshot.document.generator.v2?.inherited : undefined, parent = held ? await this.plugin.maps.load(owner, held.parentMapId).catch(() => null) : null;
-			if (villageReview && (!parent || parent.path !== villageReview.parent.path || parent.content !== villageReview.parent.content)) throw new Error('The Region changed after Village frame review. Nothing was saved.');
-			// Resize frame is that same plan on another frame: it refuses, rather than unplaces, what the new frame cannot hold.
-			if (intent === 'resize' && (!parent || !frame)) throw new Error('The Region map this City map is linked to could not be read. Nothing was changed.');
-			// A linked City map regenerated as a whole takes the frame its accepted profile asks for now: the frame follows the City and is
-			// never left for the author to resize afterwards. A frame that cannot be taken refuses the operation before any map is saved.
-			let sync: ChildSync | null = null, reframed = intent === 'resize';
-			if (parent && intent === 'resize') sync = isVillageMap(snapshot.document) ? planVillageResize(parent.document, snapshot.document, villageInputs?.record ?? villageReview?.record ?? snapshot.document.generator.v2!.village!, frame) : planCityResize(parent.document, snapshot.document, frame!, this.lorePopulation(snapshot.document));
-			// Accepted Village parameters authorize their frame. A Village-layer request
-			// becomes whole-map generation when its physical frame must change.
-			else if(parent&&!intent&&isVillageMap(input)&&villageInputs){const asked=villageReviewedFrame(parent.document,input,villageInputs.record);if(!cityFrameCurrent(snapshot.document,asked)){sync=planVillageResize(parent.document,snapshot.document,villageInputs.record,asked);frame=asked;reframed=true;intent='resize';mode='region';}}
-			else if (parent && (!intent || intent === 'sync') && snapshot.document.scale === 'city' && !isVillageMap(snapshot.document) && !upgradeV2) {
-				const asked = cityFrameRequest(parent.document, snapshot.document, this.lorePopulation(snapshot.document));
-				if (!cityFramePositionCurrent(parent.document, snapshot.document, asked)) { sync = planCityResize(parent.document, snapshot.document, asked, this.lorePopulation(snapshot.document), false); reframed = true; }
-			}
-			if (mode === 'region' && parent && !sync) sync = planChildSync(parent.document, input, this.lorePopulation(snapshot.document));
-			if (sync) input = sync.input;
-			if (intent === 'sync' && !sync) throw new Error('There is nothing to take from the parent map: this map already agrees with its parent area, or that area has no footprint now. Nothing was changed.');
-			if (generation !== this.generation) return;
-			// A Country generated as a whole is generated around the Region maps that existed first; the author places new ones before anything is generated.
-			const locationInputs = new Set<string>();
-			const around = mode === 'region' && (input.generator.id === 'country-v2' || input.generator.id === 'continent-v2' || input.generator.id === 'world-v2') ? await this.planAround(owner, snapshot, input, locationInputs) : input;
-			if (!around || generation !== this.generation) return;
-			input = around; const protectedCount = input.generator.v2?.protected?.length ?? 0, regions = protectedCount ? await this.regionSnapshots(owner, input) : new Map<string, MapSnapshot>();
-			if (intent === 'take' && !protectedCount) throw new Error('This map holds no child map it was generated around. Nothing was changed.');
-			if (generation !== this.generation) return;
-			if (mode === 'subdivisions' && input.generator.v2 && !areasLayer(input) && !divisionCount(this.recipeDraft ?? input.generator.v2.recipe)) { new Notice('Set a number of divisions under Configure → Counts & routes first, or draw an area yourself.'); return; }
-			const v2 = !!input.generator.v2;
-			const request = { requested: mode === 'region' ? mapLayerKinds(input) : [mode], seed: v2 ? undefined : mode === 'region' ? seed : snapshot.document.generator.seed,
-				// Generate locations applies the drafted counts and their policy, leaving physical controls alone.
-				...(v2 ? mode === 'region' ? { recipe: sync ? { ...(this.recipeDraft ?? input.generator.v2!.recipe), extent: input.generator.v2!.recipe.extent, ...(villageReview ? { surroundings: villageReview.record.profile.countryside !== 'near' } : {}) } : this.recipeDraft ?? input.generator.v2!.recipe } : {
-					// A City's streets and districts that do not exist yet, or are stale after an accepted profile, are generated for the settlement
-					// as it is, with the salt they have: that applies the profile and is no reroll. Current ones are rerolled like any layer.
-					...(mode === 'urban' && (!input.layers.some(layer => layer.kind === 'urban') || staleLayers(input).includes('urban')) ? {} : { reroll: mode as V2Layer }),
-					...(mode === 'settlements' && this.recipeDraft?.locations ? { recipe: { ...input.generator.v2!.recipe, locations: this.recipeDraft.locations,
-						...(['region', 'country'].includes(input.scale) ? { settlementCounts: this.recipeDraft.settlementCounts } : {}) } } : {}),
-					// Generate routes applies the drafted density; a map that has never asked for routes starts at Normal.
-					...(mode === 'routes' ? { recipe: { ...input.generator.v2!.recipe, routes: (this.recipeDraft?.scale === 'region' || this.recipeDraft?.scale === 'country' ? this.recipeDraft.routes : undefined) ?? (routeDensity(input.generator.v2!.recipe) === 'none' && !routesLayer(input)?.generatedWith ? 'normal' : routeDensity(input.generator.v2!.recipe)) } as V2Recipe } : {}),
-					...(mode === 'subdivisions' && this.recipeDraft ? { recipe: { ...input.generator.v2!.recipe, divisions: this.recipeDraft.divisions, ...(this.recipeDraft.scale === 'continent' ? { regions: this.recipeDraft.regions } : {}) } as V2Recipe } : {}) } : {}),
-				...(mode === 'region' && !v2 && snapshot.document.scale !== 'region' && this.settingsDraft ? { settings: this.settingsDraft } : {}) };
-			let crossScaleLocations: 'keep' | 'randomize' = 'keep';
-			if (mode === 'settlements' && connectedLocationIds(input).size) {
-				const choice = await chooseMapsAction(this.app, 'Regenerate Locations', 'Connected settlements keep their identities and lineage. Pinned and authored placements remain protected. Randomize chooses positions inside every connected footprint and saves the affected maps together.',
-					[{ value: 'keep', label: 'Keep cross-scale locations' }, { value: 'randomize', label: 'Randomize cross-scale locations and propagate' }] as const);
-				if (!choice) return; crossScaleLocations = choice;
-			}
-			const locationsRequest = { ...request, crossScaleLocations };
-			let plan = planRegeneration(input, locationsRequest); request.seed = plan.seed;
-			if (snapshot.document.layers.length) {
-				if (intent === 'resize' && sync && (confirmed || isVillageMap(snapshot.document))) { /* Accepted Village parameters or an explicit City frame choice authorize this resize. */ }
-				else if (intent === 'resize' && sync) {
-					const km = (size: readonly number[]) => `${size[0]!.toLocaleString()} × ${size[1]!.toLocaleString()} km`;
-					if (!await confirmMapsAction(this.app, 'Resize frame', `This City map is ${km(sync.previous.childKm)} now and becomes ${km(sync.transform.childKm)}, around the City’s point on its Region${sync.transform.anchorKm ? ', placed off-centre toward the ground the City can use' : ''}. Replaced: all of this map’s ground (land and water, relief, lakes, rivers, climate and cover) and its streets, districts and municipal boundary. A City map’s ground is made for its frame, so none of it can be carried across: the Region’s ground, water, climate and road crossings are read again for the new frame and the map is generated again as a whole. Kept: the City’s identity, its Lore and its point on the Region, the accepted City profile, layer and district identities, and every placement on this map at the same physical place. A built-up area you have not fixed follows the new frame, and the statistics are derived again for it. Nothing is stretched to fit. The Region map’s own geography is not changed; only its record of this link is saved, together with this map.`, 'Resize frame')) return;
-				} else if (plan.destructive) {
-					const choice = await chooseMapsAction(this.app, intent === 'sync' ? 'Sync from parent' : intent === 'take' ? 'Take child’s changes' : `Replace ${mapKindLabel(snapshot.document.scale)} geography`,
-						[`${intent === 'sync' ? 'Sync from parent regenerates this map as a whole from its parent area as it is now, exactly as regenerating the map does. ' : intent === 'take' ? 'Take child’s changes regenerates this map as a whole around its child maps as they are now, exactly as regenerating the map does. ' : ''}Regenerate ${plan.regenerated.join(', ')}.`, 'Preserve keeps exact geometry and flags incompatibilities.', 'Reset clears spatial placements to Unplaced and purges all routes, including pinned/authored routes, nodes and connection policies, keeping every Lore binding, child binding, connected Location and semantic Lore fact.', ...this.influenceNotesOf(input), ...this.influenceAspectNotesOf(snapshot.document, plan.v2?.recipe), `${sync && reframed ? ` This map’s frame follows its accepted City profile: it is ${sync.previous.childKm[0].toLocaleString()} × ${sync.previous.childKm[1].toLocaleString()} km now and becomes ${sync.transform.childKm[0].toLocaleString()} × ${sync.transform.childKm[1].toLocaleString()} km around the City’s point. Its ground is read again from the Region for that frame, a built-up area you have not fixed follows it, and kept placements stay at the same physical place. Only the Region map’s record of this link is saved with it.` : sync ? ` The parent area changed since this map was linked: this regeneration takes its footprint, inherited features and linked Locations as they are now, on ${sync.transform.childKm[0].toLocaleString()} × ${sync.transform.childKm[1].toLocaleString()} km. Kept placements stay at the same physical place.` : ''}${protectedCount ? ` This ${DIVIDED[input.scale]?.self ?? 'map'} is generated around ${input.scale === 'world' ? protectedCount === 1 ? 'an existing Continent map' : `${protectedCount} existing Continent maps` : input.scale === 'continent' ? protectedCount === 1 ? 'an existing Country or Region map' : `${protectedCount} existing Country and Region maps` : protectedCount === 1 ? 'an existing Region map' : `${protectedCount} existing Region maps`}: each keeps its map, its place and its true size through either choice, and coast, border, relief, rivers and the other ${DIVIDED[input.scale]?.parts ?? 'Regions'} are made around it. Preserved pinned areas are fitted again to the new map around them, on the land their outlines hold that is still free; one with no land left becomes Unplaced and keeps its Lore.` : ''}`].filter(Boolean).join('\n\n'),
-						[{ value: 'preserve', label: 'Preserve pinned placements' }, { value: 'reset', label: 'Reset map placements' }] as const,
-						[`Generated areas and points that may be replaced: ${plan.movableGenerated.length}`, `Pinned placements: ${plan.preservedPinned.length}`, ...conflictSummary(plan.conflicts), ...plan.blocked]);
-					if (!choice) return; plan = planRegeneration(input, { ...locationsRequest, seed: plan.seed, placements: choice });
-				} else if (plan.affected.length || plan.blocked.length) {
-					const choice = await chooseMapsAction(this.app, 'Regenerate layers',
-						`Selected: ${plan.requested.join(', ')}. Affected dependents: ${plan.affected.join(', ') || 'none'}. ${plan.blocked.join(' ')} ${conflictSummary(plan.conflicts).join(' ')} Pinned geometry and Lore are preserved.`,
-						[{ value: 'affected', label: 'Regenerate affected layers' }, { value: 'selected', label: 'Regenerate selected only' }] as const);
-					if (!choice) return; plan = planRegeneration(input, { ...locationsRequest, seed: plan.seed, includeAffected: choice === 'affected' });
-			} else if (!await confirmMapsAction(this.app, 'Regenerate layer', mode === 'routes' ? 'Generate a fresh terrain-following variation of this map’s automatic routes. Required and Blocked decisions, pinned and authored geometry, every Location and all terrain are preserved. Generated routes may join kept routes at new junctions.' : `Replace ${mode}. Generated areas/points may be replaced: ${plan.movableGenerated.length}; pinned placements: ${plan.preservedPinned.length}. ${conflictSummary(plan.conflicts).join(' ')} Pinned geometry, upstream layers and Lore facts are preserved.${mode === 'urban' && this.cityFrameNotice(snapshot.document) ? ` ${this.cityFrameNotice(snapshot.document)}` : ''}`, 'Regenerate')) return;
-			}
-			if (plan.blocked.length) throw new Error(plan.blocked.join(' '));
-			if (generation !== this.generation || !this.plugin.maps.isCurrent(snapshot)) throw new Error('Map changed during regeneration review. Reload and review.');
-			if (job.signal.aborted) return;
-			this.jobProgress = null; this.render();
-			let report: RouteDiagnostics['skipped'] = [];
-			const stages = plan.regenerated.filter(layer => !(routesSupported(input) && plan.placements === 'reset' && layer === 'routes'));
-			const locationPlacement = crossScaleLocations === 'randomize' ? await this.plugin.maps.locationPlacement(owner, snapshot) : undefined;
-			const options: GenerationOptions = { signal: job.signal, locationInputs, locationPosition: locationPlacement?.accepts, locationMovable: locationPlacement?.movable, progress: layer => this.reportGeneration(job, layer, stages),
-				routes: { lore: path => this.routeLore(path), report: diagnostics => { report = diagnostics.skipped.filter(item => item.reason === 'on water' || item.reason === 'outside this map’s land'); } } };
-			// A Village is laid out on its frame as it is; City founding measurement does not apply to it.
-			const generated = mode === 'region' && parent && input.scale === 'city' && input.generator.v2?.inherited && !isVillageMap(input)
-				? await generateFramedCity(input, plan, options, frame => {
-					if (cityFramePositionCurrent(parent.document, snapshot.document, frame) && continuityStatus(parent.document, snapshot.document.generator.v2!.inherited!.parentObjectId, snapshot.document).state === 'current') {
-						// The preflight returned to the accepted frame. Regenerate
-						// there directly, preserving exact placement coordinates.
-						sync = null;
-						return { ...snapshot.document, generator: { ...snapshot.document.generator, v2: { ...snapshot.document.generator.v2!, settlement: input.generator.v2!.settlement } } };
-					}
-					const next = planCityResize(parent.document, snapshot.document, frame, this.lorePopulation(snapshot.document));
-					sync = next; reframed = true; return next.input;
-				}) : await generateMap(input, plan, options);
-			const result = sync ? finishChildSync(generated, sync) : generated;
-			if (mode === 'subdivisions') this.showAreas(result);
-			const current = () => !job.signal.aborted && generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active) && (!villageReview || villageReview.current()) && (!villageInputs || villageInputs.current());
-			if (this.job === job && !job.signal.aborted) {
-				this.jobProgress = { text: 'Saving map…', fraction: stages.length / (stages.length + 1), description: 'Saving and validating the generated map' };
-				this.contentEl.querySelectorAll<HTMLElement>('[data-maps-generation-progress]').forEach(row => paintMapGenerationProgress(row, this.jobProgress!));
-			}
-			// Child and parent record are one guarded transaction; neither is written if the parent changed meanwhile.
-			const accepted = sync && parent ? (await this.plugin.maps.syncChild(owner, parent, snapshot, result, sync.link, current)).child : await this.commitAround(owner, snapshot, result, regions, current, upgradeV2, mode === 'region' && protectedCount > 0);
-			if (generation === this.generation) { this.snapshot = accepted; this.geographyReader = null; this.routeReport = report; this.routeError = ''; if (plan.placements === 'reset') this.selectLocation('', this.presentedRows); if (mode === 'region') { this.seedDraft = null; this.settingsDraft = null; this.recipeDraft = null; } this.error = '';
-				if (reframed && sync) new Notice(`Frame resized to ${sync.transform.childKm[0].toLocaleString()} × ${sync.transform.childKm[1].toLocaleString()} km.`); }
-		} catch (error) { if (generation === this.generation) { const message = error instanceof Error ? error.message : 'Generation failed; no result accepted.'; if (mode === 'routes') this.routeError = message; this.error = message; } }
+		try { await this.regenerateMap(job, owner, snapshot, mode, seed, upgradeV2, intent, frame, confirmed, villageReview); }
+		catch (error) { if (generation === this.generation) { const message = error instanceof Error ? error.message : 'Generation failed; no result accepted.'; if (mode === 'routes') this.routeError = message; this.error = message; } }
 		finally { if (generation === this.generation) { this.job = null; this.jobLabel = ''; this.jobProgress = null; this.busy = false; this.render(); } }
+	}
+	/** The regeneration itself: review, generation and the guarded save. The caller holds the busy state and the job, and shows a refusal. */
+	private async regenerateMap(job: AbortController, owner: MapsOwnerScope, snapshot: MapSnapshot, mode: 'region' | 'stale' | MapLayerKind, seed: string, upgradeV2: boolean, intent: 'sync' | 'take' | 'resize' | undefined, frame: CityFrameSuggestion | undefined, confirmed: boolean,
+		villageReview: { record: VillageRecord; current: () => boolean; parent: MapSnapshot } | undefined, /** One step of a guided update, already reviewed there: nothing is asked, this leaf's drafts are left alone and the caller takes up the result. `lost` placements were disclosed. */ guided?: { lost: number }): Promise<void> {
+		const generation = this.generation, active = this.plugin.getMapsOwner(), draft = guided ? null : this.recipeDraft;
+		if (villageReview && !villageReview.current()) throw new Error('Village review inputs changed. Nothing was saved.');
+		if (snapshot.document.generator.v2?.influence?.state === 'active') { const refusal = await this.plugin.maps.influenceAccess(owner, snapshot); if (refusal) throw new Error(refusal); }
+		const villageInputs=isVillageMap(snapshot.document)?await this.plugin.mapsLore.prepareVillageParameters(owner,snapshot,()=>!job.signal.aborted&&generation===this.generation):null;
+		if(villageInputs&&(!villageInputs.current()||!villageInputs.parentCurrent()))throw new Error('Village parameters changed before generation.');
+		await this.generationPaint(job);
+		if (generation !== this.generation) return;
+		// Cancelled during the paint opportunity reads the same as cancelled during generation.
+		if (job.signal.aborted) throw new Error('Generation cancelled. No output was committed.');
+		let input = upgradeV2 ? v2Proposal(snapshot.document, draft ?? undefined) : snapshot.document;
+		if(villageInputs)input={...input,generator:{...input.generator,v2:{...input.generator.v2!,village:villageInputs.record}}};
+		// A linked child whose parent area changed takes the area as it is now when the whole map is regenerated: footprint,
+		// extent and inherited features. A layer reroll keeps the geography the map was given.
+		const held = mode === 'region' || mode === 'village' && villageInputs ? snapshot.document.generator.v2?.inherited : undefined, parent = held ? await this.plugin.maps.load(owner, held.parentMapId).catch(() => null) : null;
+		if (villageReview && (!parent || parent.path !== villageReview.parent.path || parent.content !== villageReview.parent.content)) throw new Error('The Region changed after Village frame review. Nothing was saved.');
+		// Resize frame is that same plan on another frame: it refuses, rather than unplaces, what the new frame cannot hold.
+		if (intent === 'resize' && (!parent || !frame)) throw new Error('The Region map this City map is linked to could not be read. Nothing was changed.');
+		// A linked City map regenerated as a whole takes the frame its accepted profile asks for now: the frame follows the City and is
+		// never left for the author to resize afterwards. A frame that cannot be taken refuses the operation before any map is saved.
+		let sync: ChildSync | null = null, reframed = intent === 'resize';
+		if (parent && intent === 'resize') sync = isVillageMap(snapshot.document) ? planVillageResize(parent.document, snapshot.document, villageInputs?.record ?? villageReview?.record ?? snapshot.document.generator.v2!.village!, frame) : planCityResize(parent.document, snapshot.document, frame!, this.lorePopulation(snapshot.document));
+		// Accepted Village parameters authorize their frame. A Village-layer request
+		// becomes whole-map generation when its physical frame must change.
+		else if(parent&&!intent&&isVillageMap(input)&&villageInputs){const asked=villageReviewedFrame(parent.document,input,villageInputs.record);if(!cityFrameCurrent(snapshot.document,asked)){sync=planVillageResize(parent.document,snapshot.document,villageInputs.record,asked);frame=asked;reframed=true;intent='resize';mode='region';}}
+		else if (parent && (!intent || intent === 'sync') && snapshot.document.scale === 'city' && !isVillageMap(snapshot.document) && !upgradeV2) {
+			const asked = cityFrameRequest(parent.document, snapshot.document, this.lorePopulation(snapshot.document));
+			if (!cityFramePositionCurrent(parent.document, snapshot.document, asked)) { sync = planCityResize(parent.document, snapshot.document, asked, this.lorePopulation(snapshot.document), false); reframed = true; }
+		}
+		if (mode === 'region' && parent && !sync) sync = planChildSync(parent.document, input, this.lorePopulation(snapshot.document));
+		const straight = mode === 'region' && parent ? borderBoundPlaces(parent.document, snapshot.document).map(place => place.name ?? (place.lorePath ? place.lorePath.replace(/^.*\//u, '').replace(/\.md$/u, '') : 'an unnamed place')) : [];
+		if (sync) input = sync.input;
+		if (intent === 'sync' && !sync) throw new Error('There is nothing to take from the parent map: this map already agrees with its parent area, or that area has no footprint now. Nothing was changed.');
+		if (generation !== this.generation) return;
+		// A Country generated as a whole is generated around the Region maps that existed first; the author places new ones before anything is generated.
+		const locationInputs = new Set<string>();
+		const around = mode === 'region' && (input.generator.id === 'country-v2' || input.generator.id === 'continent-v2' || input.generator.id === 'world-v2') ? await this.planAround(owner, snapshot, input, locationInputs, draft, !!guided) : input;
+		if (!around || generation !== this.generation) return;
+		input = around; const protectedCount = input.generator.v2?.protected?.length ?? 0, regions = protectedCount ? await this.regionSnapshots(owner, input) : new Map<string, MapSnapshot>();
+		if (intent === 'take' && !protectedCount) throw new Error('This map holds no child map it was generated around. Nothing was changed.');
+		if (generation !== this.generation) return;
+		if (mode === 'subdivisions' && input.generator.v2 && !areasLayer(input) && !divisionCount(draft ?? input.generator.v2.recipe)) { new Notice('Set a number of divisions under Configure → Counts & routes first, or draw an area yourself.'); return; }
+		const v2 = !!input.generator.v2;
+		const behindTimes = mode === 'stale' ? updatableLayers(input) : [];
+		if (mode === 'stale' && !behindTimes.length) { new Notice('No layer needs an update.'); return; }
+		// Taking what changed on the other map is no wish for another map: the seed stays. Only a plain regeneration of an unlocked map picks a new one.
+		const request = { requested: mode === 'region' ? mapLayerKinds(input) : mode === 'stale' ? behindTimes : [mode], seed: v2 && mode !== 'stale' && intent !== 'sync' && intent !== 'take' ? undefined : mode === 'region' && !v2 ? seed : snapshot.document.generator.seed,
+			// Generate locations applies the drafted counts and their policy, leaving physical controls alone.
+			...(v2 && mode !== 'stale' ? mode === 'region' ? { recipe: sync ? { ...(draft ?? input.generator.v2!.recipe), extent: input.generator.v2!.recipe.extent, ...(villageReview ? { surroundings: villageReview.record.profile.countryside !== 'near' } : {}) } : draft ?? input.generator.v2!.recipe } : {
+				// A City's streets and districts that do not exist yet, or are stale after an accepted profile, are generated for the settlement
+				// as it is, with the salt they have: that applies the profile and is no reroll. Current ones are rerolled like any layer.
+				...(mode === 'urban' && (!input.layers.some(layer => layer.kind === 'urban') || staleLayers(input).includes('urban')) ? {} : { reroll: mode as V2Layer }),
+				...(mode === 'settlements' && this.recipeDraft?.locations ? { recipe: { ...input.generator.v2!.recipe, locations: this.recipeDraft.locations,
+					...(['region', 'country'].includes(input.scale) ? { settlementCounts: this.recipeDraft.settlementCounts } : {}) } } : {}),
+				// Generate routes applies the drafted density; a map that has never asked for routes starts at Normal.
+				...(mode === 'routes' ? { recipe: { ...input.generator.v2!.recipe, routes: (this.recipeDraft?.scale === 'region' || this.recipeDraft?.scale === 'country' ? this.recipeDraft.routes : undefined) ?? (routeDensity(input.generator.v2!.recipe) === 'none' && !routesLayer(input)?.generatedWith ? 'normal' : routeDensity(input.generator.v2!.recipe)) } as V2Recipe } : {}),
+				...(mode === 'subdivisions' && this.recipeDraft ? { recipe: { ...input.generator.v2!.recipe, divisions: this.recipeDraft.divisions, ...(this.recipeDraft.scale === 'continent' ? { regions: this.recipeDraft.regions } : {}) } as V2Recipe } : {}) } : {}),
+			...(mode === 'region' && !v2 && snapshot.document.scale !== 'region' && this.settingsDraft ? { settings: this.settingsDraft } : {}) };
+		// A standalone settlement whose accepted profile or parameters ask for another frame can have it from this same review: that is the whole map again, on ground of its own.
+		const framed = intent || guided || upgradeV2 ? null : this.standaloneFrame(input, mode === 'stale' ? behindTimes : [mode], draft); let wholeSeed: string | undefined;
+		const framedPlan = (on: Readonly<Record<string, boolean>>) => { const next = planRegeneration(input, { requested: mapLayerKinds(input), recipe: framed!.recipe, seed: mode === 'region' ? request.seed : wholeSeed, placements: on.clear ? 'reset' : 'preserve' }); wholeSeed ??= next.seed; return next; };
+		const doc = snapshot.document, title = mapLabel(doc.locationPath), label = (kind: string) => this.layerLabel(input, kind), planFor = (on: Readonly<Record<string, boolean>>) => on.frame && framed ? framedPlan(on) : planRegeneration(input, { ...request, crossScaleLocations: on.move ? 'randomize' : 'keep', includeAffected: mode === 'stale' || !!on.related, placements: on.clear ? 'reset' : 'preserve' });
+		let plan = planFor({}), moves = false; request.seed = plan.seed;
+		if (guided && lostPlaces(doc, sync) > guided.lost) throw new Error(`${lostLine(lostPlaces(doc, sync))} Use Sync from parent on ${title} to review that. Nothing was saved.`);
+		// Accepted Village parameters or an explicit City frame choice authorize a resize without asking again.
+		if (doc.layers.length && !guided && !(intent === 'resize' && sync && (confirmed || isVillageMap(doc)))) {
+			const aroundIds = new Set(input.generator.v2?.protected?.map(block => block.childMapId)), linkedChildren = doc.childMaps.filter(binding => binding.childMapId && binding.continuity?.mode === 'linked' && !aroundIds.has(binding.childMapId))
+				.map(binding => mapLabel(this.hierarchy.maps.find(map => map.mapId === binding.childMapId)?.locationPath ?? doc.objects.find(object => object.id === binding.objectId)?.lorePath ?? 'A child map'));
+			const above = parent?.document ?? this.contextParent, aboveTitle = above ? mapLabel(above.locationPath) : undefined, aroundThis = !!above?.generator.v2?.protected?.some(block => block.childMapId === doc.mapId), connected = connectedLocationIds(input);
+			const loseable = plan.destructive ? clearable(plan, planFor({ clear: true })) : 0, clear: ReviewCheck[] = plan.destructive ? [{ key: 'clear', label: clearLabel(loseable) }] : [];
+			const frameCheck: ReviewCheck[] = framed ? [{ key: 'frame', on: !framed.own, label: `Resize the frame to ${frameKm(framed.to)}, which the ${isVillageMap(input) ? 'Village parameters ask' : 'City profile asks'} for${mode === 'region' ? '' : ', and regenerate the whole map'}.` }] : [];
+			const framedReview = (on: Readonly<Record<string, boolean>>) => { const next = planFor(on); return wholeReview({ kind: 'regenerate', doc, plan: next, ...(on.clear ? { cleared: clearable(planFor({ frame: true }), next) } : {}), title, around: [], sync: null, reframed: true, frame: framed!, straight: [], behind: linkedChildren, parentBehind: false, shared: connected.size > 0, notes: [], draft: !!draft }); };
+			let review: MapsReview;
+			if (intent === 'resize' && sync) { const text = resizeReview(sync), blocked = plan.blocked; review = { title: 'Resize frame', accept: 'Resize frame', describe: () => ({ ...text, blocked }) }; }
+			else if (mode === 'region') {
+				const kind = intent === 'sync' || intent === 'take' ? intent : 'regenerate' as const, aroundTitles = [...regions.values()].map(region => mapLabel(region.document.locationPath)), change = sync, frameFollows = reframed;
+				review = { title: kind === 'sync' ? 'Sync from parent' : kind === 'take' ? 'Take child’s changes' : `Regenerate ${title}`, accept: kind === 'sync' ? 'Sync from parent' : kind === 'take' ? 'Take child’s changes' : 'Regenerate', checks: [...frameCheck, ...clear],
+					describe: on => { if (on.frame) return framedReview(on); const next = on.clear ? planFor(on) : plan; return wholeReview({ kind, doc, plan: next, ...(on.clear ? { cleared: loseable } : {}), title, parent: aboveTitle, around: protectedCount && !aroundTitles.length ? ['its child maps'] : aroundTitles, sync: change, reframed: frameFollows, straight,
+						behind: linkedChildren, parentBehind: aroundThis, shared: connected.size > 0, notes: [...(framed ? [framed.gap] : []), ...this.influenceNotesOf(input), ...this.influenceAspectNotesOf(doc, next.v2?.recipe)], draft: v2 && this.recipeWaits(doc) }); } };
+			} else {
+				const all = planFor({ related: true }), extra = all.regenerated.filter(kind => !plan.regenerated.includes(kind)), follow = extra.filter(kind => plan.affected.includes(kind)), need = extra.filter(kind => !plan.affected.includes(kind)), was = new Set(staleLayers(doc));
+				const movable = mode === 'settlements' ? doc.objects.filter(object => connected.has(object.id) && object.placementState !== 'pinned' && object.origin !== 'authored').length : 0;
+				const applied = mode === 'urban' && !('reroll' in request), frameNote = framed?.gap ?? (mode === 'urban' ? this.cityFrameNotice(doc) : '');
+				review = { title: mode === 'stale' ? 'Update stale layers' : `Regenerate ${label(mode)}`, accept: mode === 'stale' ? 'Update' : 'Regenerate', checks: [...frameCheck,
+					...(mode !== 'stale' && extra.length ? [{ key: 'related', on: true, label: `Also regenerate what ${[...(need.length ? ['it needs'] : []), ...(follow.length ? ['depends on it'] : [])].join(' and what ')}: ${extra.map(label).join(', ')}.${follow.length ? ` Otherwise ${extra.length === 1 ? 'it becomes' : 'they become'} stale.` : ''}` }] : []),
+					...(movable ? [{ key: 'move', label: `Also move the ${movable === 1 ? 'place' : `${movable} places`} shared with other maps. ${movable === 1 ? 'It moves' : 'They move'} there too. Pinned places stay.` }] : []), ...clear],
+					describe: on => { if (on.frame) return framedReview(on); const next = planFor(on), ground = next.regenerated.some(kind => kind !== 'routes'); return layerReview({ layer: mode === 'stale' ? null : label(mode), applied, plan: next, also: next.regenerated.filter(kind => mode === 'stale' || kind !== mode).map(label), stale: next.staleReview.filter(kind => !was.has(kind)).map(label), routes: mode === 'routes' && next.regenerated.length === 1, moved: on.move ? movable : 0, shared: movable > 0,
+						behind: ground ? linkedChildren : [], ...(on.clear ? { cleared: loseable } : {}), notes: [...(ground && aroundThis && aboveTitle ? [`${aboveTitle} may need Take child’s changes.`] : []), ...(frameNote ? [frameNote] : [])] }); } };
+			}
+			const chosen = await reviewMapsAction(this.app, review); if (!chosen) return;
+			moves = !!chosen.move; plan = planFor(chosen);
+			if (chosen.frame && framed) mode = 'region';
+		}
+		if (plan.blocked.length) throw new Error(plan.blocked.join(' '));
+		if (generation !== this.generation || !this.plugin.maps.isCurrent(snapshot)) throw new Error('Map changed during regeneration review. Reload and review.');
+		if (job.signal.aborted) return;
+		if (!guided) { this.jobProgress = null; this.render(); }
+		let report: RouteDiagnostics['skipped'] = [];
+		const stages = plan.regenerated.filter(layer => !(routesSupported(input) && plan.placements === 'reset' && layer === 'routes'));
+		const locationPlacement = moves ? await this.plugin.maps.locationPlacement(owner, snapshot) : undefined;
+		const options: GenerationOptions = { signal: job.signal, locationInputs, locationPosition: locationPlacement?.accepts, locationMovable: locationPlacement?.movable, progress: layer => this.reportGeneration(job, layer, stages),
+			routes: { lore: path => this.routeLore(path), report: diagnostics => { report = diagnostics.skipped.filter(item => item.reason === 'on water' || item.reason === 'outside this map’s land'); } } };
+		// A Village is laid out on its frame as it is; City founding measurement does not apply to it.
+		const generated = mode === 'region' && parent && input.scale === 'city' && input.generator.v2?.inherited && !isVillageMap(input)
+			? await generateFramedCity(input, plan, options, frame => {
+				if (cityFramePositionCurrent(parent.document, snapshot.document, frame) && continuityStatus(parent.document, snapshot.document.generator.v2!.inherited!.parentObjectId, snapshot.document).state === 'current') {
+					// The preflight returned to the accepted frame. Regenerate
+					// there directly, preserving exact placement coordinates; a link of
+					// an earlier contract is still renewed, on that same frame.
+					const renewal = planChildSync(parent.document, snapshot.document, this.lorePopulation(snapshot.document)), source = renewal?.input ?? snapshot.document; sync = renewal; reframed = false;
+					return { ...source, generator: { ...source.generator, v2: { ...source.generator.v2!, settlement: input.generator.v2!.settlement } } };
+				}
+				const next = planCityResize(parent.document, snapshot.document, frame, this.lorePopulation(snapshot.document));
+				sync = next; reframed = true; return next.input;
+			}) : mode === 'region' && standaloneSettlement(input) && !sameMapData(plan.v2!.recipe.extent, input.generator.v2!.recipe.extent) ? await generateResizedSettlement(input, plan, options, this.lorePopulation(doc)) : await generateMap(input, plan, options);
+		const result = sync ? finishChildSync(generated, sync) : generated;
+		if (mode === 'subdivisions') this.showAreas(result);
+		const current = () => !job.signal.aborted && generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active) && (!villageReview || villageReview.current()) && (!villageInputs || villageInputs.current());
+		if (this.job === job && !job.signal.aborted) {
+			await this.showWork(job, sync && parent || intent === 'take' ? 'Saving both maps…' : 'Saving map…', stages.length / (stages.length + 1));
+		}
+		// Child and parent record are one guarded transaction; neither is written if the parent changed meanwhile.
+		let accepted = sync && parent ? (await this.plugin.maps.syncChild(owner, parent, snapshot, result, sync.link, current)).child : await this.commitAround(owner, snapshot, result, regions, current, upgradeV2, mode === 'region' && protectedCount > 0);
+		// A renewed map generated around maps of its own renews their links as its ordinary regeneration does, in the same guarded way.
+		if (sync?.renewal && protectedCount) { if (!guided) this.snapshot = accepted; accepted = await this.commitAround(owner, accepted, accepted.document, regions, current, false, true); }
+		if (generation === this.generation && !guided) { this.snapshot = accepted; this.geographyReader = null; this.routeReport = report; this.routeError = ''; if (plan.placements === 'reset') this.selectLocation('', this.presentedRows); if (mode === 'region') { this.seedDraft = null; this.settingsDraft = null; this.recipeDraft = null; } this.error = '';
+			if (reframed && sync) new Notice(`Frame resized to ${sync.transform.childKm[0].toLocaleString()} × ${sync.transform.childKm[1].toLocaleString()} km.`);
+			else if (mode === 'region' && standaloneSettlement(input) && !sameMapData(plan.v2!.recipe.extent, doc.generator.v2!.recipe.extent)) new Notice(`Frame resized to ${frameKm([plan.v2!.recipe.extent.widthKm, plan.v2!.recipe.extent.heightKm])}.`);
+			// Only a sync the author asked for is reported as one.
+			else if (intent === 'sync' && held && parent) void this.noticeSynced(owner, held.parentMapId, held.parentObjectId, parent.document.locationPath, accepted.document.locationPath);
+			else if (intent === 'take') { const block = accepted.document.generator.v2?.protected ?? []; if (block.length === 1) void this.noticeSynced(owner, accepted.document.mapId, block[0]!.objectId, accepted.document.locationPath, regions.get(block[0]!.childMapId)?.document.locationPath ?? 'its child map', true); else new Notice(`${mapLabel(accepted.document.locationPath)} took the changes of its child maps.`); } }
 	}
 	/** A linked Location's semantic Kind and Population, read from its Lore for route demand and cross-scale settlement selection. */
 	private routeLore(path: string): { kind?: string; population?: number } | undefined {
@@ -1394,23 +1626,77 @@ export class MapsView extends ItemView {
 		try { const kind = readGeographyField(content, 'kind'), population = readGeographyField(content, 'population');
 			return { ...(kind.state === 'valid' && typeof kind.value === 'string' ? { kind: kind.value } : {}), ...(population.state === 'valid' && typeof population.value === 'number' ? { population: population.value } : {}) }; } catch { return undefined; }
 	}
+	/** Settles the note of a place that several maps show, before anything is saved. Another note is never replaced without this choice, and a map that cannot take the note stops it with the reason. Null: cancelled. */
+	private async agreeNote(owner: MapsOwnerScope, expected: MapRecordSnapshot, objectId: string | undefined, path: string): Promise<{ path: string; replaces: Map<string, string>; maps: string[] } | null> {
+		const object = expected.document.objects.find(item => item.id === objectId); if (!object || isImageMap(expected.document)) return { path, replaces: new Map(), maps: [] };
+		let review = await this.plugin.mapsLore.reviewNote(owner, expected, object.id, path);
+		const titled = (value: string) => this.plugin.loreIndex.get(value)?.title ?? mapLabel(value), held = [...new Set(review.flatMap(place => place.lorePath && place.lorePath !== path ? [place.lorePath] : []))];
+		if (held.length) {
+			const reviews = new Map([[path, review]]); for (const other of held) reviews.set(other, await this.plugin.mapsLore.reviewNote(owner, expected, object.id, other));
+			const chosen = await chooseMapsAction(this.app, 'One place, different notes', 'These maps show the same place, but not with the same note:\n\nChoose the note it has on every one of them. The other note is kept and only loses this link.',
+				[...reviews].map(([value, places]) => ({ value, label: `Use “${titled(value)}”`, disabledReason: [...new Set(places.flatMap(place => place.refusal ? [place.refusal] : []))].join(' ') || undefined })),
+				review.map(place => `${mapLabel(place.locationPath)}: ${place.lorePath ? titled(place.lorePath) : 'no note'}`));
+			if (!chosen) return null; path = chosen; review = reviews.get(chosen)!;
+		}
+		const refusals = [...new Set(review.flatMap(place => place.refusal ? [place.refusal] : []))]; if (refusals.length) throw new Error(`${refusals.join(' ')} Nothing was changed.`);
+		return { path, replaces: new Map(review.flatMap(place => place.lorePath && place.lorePath !== path ? [[placeKey(place), place.lorePath] as const] : [])), maps: review.slice(1).map(place => mapLabel(place.locationPath)) };
+	}
 	private async place(path: string, point: MapPoint, state: 'pinned' | 'generated', objectId?: string, expected: MapRecordSnapshot | null = this.imageSnapshot ?? this.snapshot): Promise<void> {
 		const owner = this.owner, generation = this.generation;
 		if (!expected || !owner || this.busy) return;
 		this.busy = true;
 		try {
+			const linking = expected.document.objects.some(item => item.id === objectId && item.lorePath !== path), agreed = linking ? await this.agreeNote(owner, expected, objectId, path) : null;
+			if (linking && !agreed || generation !== this.generation) return; path = agreed?.path ?? path;
 			const file = this.app.vault.getAbstractFileByPath(path); if (!(file instanceof TFile)) throw new Error('Location is unresolved.');
-			const proposal = this.plugin.mapsLore.proposal(expected, file, point);
+			const proposal = linking ? await this.plugin.mapsLore.proposalFor(expected, file, point, objectId) : this.plugin.mapsLore.proposal(expected, file, point);
 			const parent = isImageMap(expected.document) ? undefined : proposal.reason ? await chooseMapLocation(this.app, this.plugin, proposal.paths, proposal.reason) : proposal.paths[0]!;
 			if ((!parent && !isImageMap(expected.document)) || generation !== this.generation) return;
-			const intent = await this.plugin.mapsLore.prepare(owner, expected, file, point, state, objectId, parent ?? undefined);
+			const intent = await this.plugin.mapsLore.prepare(owner, expected, file, point, state, objectId, parent ?? undefined); if (agreed) intent.replaces = agreed.replaces;
 			if (!await confirmMapsAction(this.app, state === 'pinned' ? 'Place and pin Location' : 'Auto-place Location',
-				`${file.path} will be ${state} at ${point.map(value => value.toFixed(3)).join(', ')} on this map. Parent: ${intent.parentPath}. ${intent.conflicts.join(' ')}`, 'Place')) return;
+				`${file.path} will be ${state} at ${point.map(value => value.toFixed(3)).join(', ')} on this map. Parent: ${intent.parentPath}. ${intent.conflicts.join(' ')}${this.alsoLinked(agreed?.maps)}`, 'Place')) return;
 			if (generation !== this.generation) return;
 			this.render();
 			const accepted = await this.plugin.mapsLore.commit(intent, true, () => generation === this.generation);
 			if (generation === this.generation && accepted) { if (isImageMap(accepted.document)) this.imageSnapshot = accepted as MapSnapshot<ImageMapDocument>; else this.snapshot = accepted as MapSnapshot; this.geographyReader = null; this.selected = intent.objectId; this.pendingPlacement = null; this.error = ''; }
 		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Placement failed.'; }
+		finally { if (generation === this.generation) { this.busy = false; this.render(); } }
+	}
+	private alsoLinked(maps: readonly string[] = []): string { return maps.length ? ` The note is also linked on every other map that shows this place: ${maps.join(', ')}.` : ''; }
+	/** This place on the other maps that show it, as the last read summaries have it. */
+	private sharedPlaces(objectId: string): SharedPlace[] {
+		const doc = this.snapshot?.document; return doc ? this.placesOf(doc).read(doc.mapId, objectId).slice(1) : [];
+	}
+	private placesOf(doc: MapSnapshot['document']): NonNullable<MapsView['placeReader']> {
+		if (this.placeReader?.document === doc && this.placeReader.hierarchy === this.hierarchy) return this.placeReader;
+		const maps = [...this.hierarchy.maps.filter(map => map.mapId !== doc.mapId), hierarchyMaps([doc])[0]!];
+		return this.placeReader = { document: doc, hierarchy: this.hierarchy, read: sharedPlaceReader(maps), title: placeTitleReader(maps, { note: path => this.plugin.loreIndex.get(path)?.title ?? mapLabel(path), kind: mapObjectKindLabel }) };
+	}
+	/** Another map that shows the selected place, opened with that place selected. */
+	private async openSharedPlace(place: SharedPlace): Promise<void> {
+		const owner = this.owner, generation = this.generation; if (!owner || this.busy) return;
+		try {
+			await this.plugin.maps.loadRecord(owner, place.map.mapId); if (generation !== this.generation) return;
+			await this.leaf.setViewState({ type: VIEW_TYPE_MAPS, state: { mapId: place.map.mapId, ownerId: owner.id, ownerKind: owner.kind, select: place.object.id, ...(this.atlasReturn ? { atlasReturn: this.atlasReturn } : {}), loadingKind: place.map.settlement === 'village' ? 'village' : place.map.scale === 'city' ? 'city' : 'landscape' } });
+		} catch (error) { if (generation === this.generation) { this.error = error instanceof Error ? error.message : 'The map could not be opened.'; this.render(); } }
+	}
+	/** Whether the maps that show a place agree on its note: what the inspector says and offers. Null when they do. */
+	private noteDifference(objectId: string): { path: string; text: string; action: 'Link on every map' | 'Choose one note' } | null {
+		const own = this.snapshot?.document.objects.find(item => item.id === objectId)?.lorePath, others = this.sharedPlaces(objectId), held = [...new Set([own, ...others.map(place => place.object.lorePath)].flatMap(path => path ? [path] : []))]; if (!held.length || own && others.every(place => place.object.lorePath === own)) return null;
+		const titled = (path: string) => this.plugin.loreIndex.get(path)?.title ?? mapLabel(path), on = (places: readonly SharedPlace[]) => places.map(place => mapLabel(place.map.locationPath)).join(', '), path = own ?? held[0]!;
+		if (held.length > 1) return { path, action: 'Choose one note', text: `The maps that show this place link it to different notes: ${[...(own ? [`this map to “${titled(own)}”`] : []), ...others.flatMap(place => place.object.lorePath ? [`${mapLabel(place.map.locationPath)} to “${titled(place.object.lorePath)}”`] : [])].join(', ')}.` };
+		return { path, action: 'Link on every map', text: own ? `“${titled(path)}” is not linked to this place on: ${on(others.filter(place => !place.object.lorePath))}.` : `This place is linked to “${titled(path)}” on: ${on(others.filter(place => place.object.lorePath))}. It is not linked here.` };
+	}
+	/** Completes a note linked on some of the maps only. Always the author's action, with every map named first. */
+	private async completeNote(objectId: string): Promise<void> {
+		const expected = this.snapshot, owner = this.owner, generation = this.generation, difference = this.noteDifference(objectId); if (!expected || !owner || this.busy || !difference) return;
+		this.busy = true;
+		try {
+			const agreed = await this.agreeNote(owner, expected, objectId, difference.path); if (!agreed || generation !== this.generation) return;
+			if (difference.action === 'Link on every map' && !await confirmMapsAction(this.app, 'Link on every map', `Link “${this.plugin.loreIndex.get(agreed.path)?.title ?? mapLabel(agreed.path)}” to this place on this map and on: ${agreed.maps.join(', ')}. The note itself, with its Parent, stays as it is.`, 'Link') || generation !== this.generation) return;
+			const accepted = await this.plugin.mapsLore.shareNote(owner, expected, objectId, agreed.path, agreed.replaces, () => generation === this.generation);
+			if (generation === this.generation) { this.snapshot = accepted; this.geographyReader = null; this.error = ''; }
+		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'The note could not be linked.'; }
 		finally { if (generation === this.generation) { this.busy = false; this.render(); } }
 	}
 	private async linkSelected(): Promise<void> {
@@ -1437,6 +1723,19 @@ export class MapsView extends ItemView {
 	private async promoteSelected(point?: MapPoint, expected: MapRecordSnapshot | null = this.imageSnapshot ?? this.snapshot): Promise<void> {
 		const owner = this.owner, generation = this.generation, objectId = point ? `object-${crypto.randomUUID()}` : this.selected;
 		if (!expected || !owner || this.busy) return;
+		// Another map may already have a note for this place. It is offered first, before a second one is created.
+		let replaces: Map<string, string> | undefined;
+		if (!point && !isImageMap(expected.document)) try {
+			const review = await this.plugin.mapsLore.reviewNote(owner, expected, objectId), held = [...new Set(review.flatMap(place => place.lorePath ? [place.lorePath] : []))]; if (generation !== this.generation) return;
+			if (held.length) {
+				const titled = (path: string) => this.plugin.loreIndex.get(path)?.title ?? mapLabel(path), chosen = await chooseMapsAction(this.app, 'This place has a note', 'Other maps show the same place, and it has a note there:\n\nLink that note, or create another one, which then takes its place on every map.',
+					[...held.map(value => ({ value, label: `Link “${titled(value)}”` })), { value: MAP_LOCATION_CREATE, label: 'Create another note', disabledReason: [...new Set(review.flatMap(place => place.refusal ? [place.refusal] : []))].join(' ') || undefined }],
+					review.flatMap(place => place.lorePath ? [`${mapLabel(place.locationPath)}: ${titled(place.lorePath)}`] : []));
+				if (!chosen || generation !== this.generation) return;
+				if (chosen !== MAP_LOCATION_CREATE) { const object = expected.document.objects.find(item => item.id === objectId)!; if (object.geometry?.type === 'point') await this.place(chosen, object.geometry.point, 'pinned', objectId, expected); else await this.linkArea(chosen, objectId, object.placementState === 'pinned' ? 'pinned' : 'generated', expected); return; }
+				replaces = new Map(review.flatMap(place => place.lorePath ? [[placeKey(place), place.lorePath] as const] : []));
+			}
+		} catch (error) { if (generation === this.generation) { this.error = error instanceof Error ? error.message : 'Promotion failed.'; this.render(); } return; }
 		const generated = !isImageMap(expected.document) ? expected.document : null;
 		const area = !!generated && !point && !!areaKind(generated.scale) && generated.objects.find(object => object.id === objectId)?.kind === areaKind(generated.scale);
 		// A generated candidate proposes its own kind; the author can still choose another.
@@ -1447,7 +1746,7 @@ export class MapsView extends ItemView {
 		try {
 			const result = await this.plugin.mapsLore.promote(owner, expected, objectId, input, () => ({ project: this.plugin.getActiveProject(), scope: this.plugin.getActiveEffectiveLoreScope(),
 				projects: this.plugin.settings.projects, loreTypes: this.plugin.getActiveLoreTypes(), catalog: this.plugin.getActiveLoreCatalog() }),
-			() => generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active), point);
+			() => generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active), point, replaces);
 			if (result.repair) { this.error = result.repair; new Notice(result.repair, 15000); }
 			else if (result.snapshot && generation === this.generation) { if (isImageMap(result.snapshot.document)) this.imageSnapshot = result.snapshot as MapSnapshot<ImageMapDocument>; else this.snapshot = result.snapshot as MapSnapshot; this.geographyReader = null; this.error = ''; }
 		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Promotion failed.'; }
@@ -1482,9 +1781,11 @@ export class MapsView extends ItemView {
 		try {
 			const v2 = isImageMap(expected.document) || !!expected.document.generator.v2;
 			if (!isImageMap(expected.document) && !v2 && staleLayers(expected.document).includes('subdivisions')) throw new Error('Subdivisions are stale. Regenerate their inputs before assigning child Lore.');
+			const linking = expected.document.objects.some(item => item.id === objectId && item.lorePath !== path), agreed = linking ? await this.agreeNote(owner, expected, objectId, path) : null;
+			if (linking && !agreed || generation !== this.generation) return; path = agreed?.path ?? path;
 			const file = this.app.vault.getAbstractFileByPath(path); if (!(file instanceof TFile)) throw new Error('Location Lore is unresolved.');
-			const intent = await this.plugin.mapsLore.prepareArea(owner, expected, file, objectId, state);
-			if (!await confirmMapsAction(this.app, v2 ? 'Link Location to area' : `Assign ${MAP_SCALE_CONTRACTS[expected.document.scale].childKind} area`, `${mapLabel(path)} will use this area (${state}). Parent: ${mapLabel(intent.parentPath)}. ${intent.conflicts.join(' ')}`, v2 ? 'Link' : 'Assign')) return;
+			const intent = await this.plugin.mapsLore.prepareArea(owner, expected, file, objectId, state); if (agreed) intent.replaces = agreed.replaces;
+			if (!await confirmMapsAction(this.app, v2 ? 'Link Location to area' : `Assign ${MAP_SCALE_CONTRACTS[expected.document.scale].childKind} area`, `${mapLabel(path)} will use this area (${state}). Parent: ${mapLabel(intent.parentPath)}. ${intent.conflicts.join(' ')}${this.alsoLinked(agreed?.maps)}`, v2 ? 'Link' : 'Assign')) return;
 			const accepted = await this.plugin.mapsLore.commit(intent, true, () => generation === this.generation);
 			if (accepted && generation === this.generation) { if (isImageMap(accepted.document)) this.imageSnapshot = accepted as MapSnapshot<ImageMapDocument>; else this.snapshot = accepted as MapSnapshot; this.geographyReader = null; this.selected = accepted.document.objects.find(object => object.lorePath === path)?.id ?? objectId; this.error = ''; }
 		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Area assignment failed.'; }
@@ -1568,13 +1869,14 @@ export class MapsView extends ItemView {
 		const edit = { objectId: session.objectId, cells: this.areaDraft(session), ...(session.create ? { create: session.create } : {}) };
 		try {
 			// The whole edit is validated on a copy first: a refused edit keeps both the draft and the accepted map.
-			const edited = structuredClone(session.expected.document), changed = setAreaCells(edited, edit); this.showAreas(edited, edit.objectId);
+			const edited = structuredClone(session.expected.document), changed = editAreas(edited, () => setAreaCells(edited, edit)); this.showAreas(edited, edit.objectId);
 			if (!changed.length) { this.pendingArea = null; this.render(); return; }
 			const rows = this.locationRows(session.expected.document), name = (id: string) => rows.find(row => row.key === id)?.title ?? id;
 			// A Region the Country was generated around has a map of its own: this map decides its border, that map its contents.
 			// Its border is cut on that map in the same save, so neither map is left needing review.
 			const around = new Set((session.expected.document.generator.v2?.protected ?? []).map(block => block.objectId)), owner = this.owner;
 			const regions = owner && changed.some(id => around.has(id)) ? await this.regionSnapshots(owner, session.expected.document) : new Map<string, MapSnapshot>();
+			let follow = false;
 			const cut = regions.size ? await planBorderCuts(session.expected.document, edited, [...regions.values()].map(region => region.document), name) : null;
 			if (generation !== this.generation || this.pendingArea !== session) return;
 			const others = changed.filter(id => id !== session.objectId), linked = changed.filter(id => !around.has(id) && continuityOf(session.expected.document, id)?.mode === 'linked'), own = changed.filter(id => around.has(id));
@@ -1588,12 +1890,17 @@ export class MapsView extends ItemView {
 				const border = others.length ? `${[loses.length ? `${session.title} takes land from ${loses.map(name).join(', ')}.` : '', gains.length ? `The land erased from ${session.title} joins ${gains.map(name).join(', ')}, because this map stays divided.` : ''].filter(Boolean).join(' ')} Their common border moves as one change and every area involved is pinned. Lore parents remain unchanged.` : '';
 				const children = linked.length ? `${linked.map(name).join(', ')} ${linked.length === 1 ? 'has a child map' : 'have child maps'} on the same ground. This edit does not change a child map: it keeps its geography and reports that it needs review until it is regenerated as a whole.` : '';
 				const maps = cut ? `${own.map(name).join(', ')} ${own.length === 1 ? 'has a map of its own' : 'have maps of their own'}. This map decides the border and that map its contents: the border is cut on ${own.length === 1 ? 'that map' : 'those maps'} in the same save, and coast, relief, rivers and places inside the new border stay exactly as they are.${cut.flagged ? ` ${cut.flagged} kept placement${cut.flagged === 1 ? '' : 's'} there will lie beyond the border and ${cut.flagged === 1 ? 'is' : 'are'} flagged for review.` : ''} The border can only be moved inward from here.` : '';
-				if (!await confirmMapsAction(this.app, others.length ? 'Move the shared border' : 'Change a linked area', [border, children, maps, larger].filter(Boolean).join(' '), 'Apply and pin')) return;
+				// The maps that wait for this border, and this map's own places, which are chosen by its areas.
+				const waiting = [...linked, ...enlarged], stay = linked.length || enlarged.length ? `${waiting.map(name).join(', ')} ${waiting.length === 1 ? 'takes the new border on its own map, keeps the rest as it is, and gets places on ground it gains' : 'take the new border on their own maps, keep the rest as it is, and get places on ground they gain'}.` : '';
+				const chosen = await reviewMapsAction(this.app, { title: others.length ? 'Move the shared border' : 'Change a linked area', accept: 'Apply and pin', checks: [{ key: 'update', on: true, label: waiting.length ? `Then update Locations here and ${waiting.length === 1 ? `the map of ${name(waiting[0]!)}` : `the ${waiting.length} child maps`}.` : 'Then update Locations here.' }],
+					describe: on => ({ lead: [border, maps, ...(on.update ? [stay] : [children, larger])].filter(Boolean).join(' '), stays: '', warnings: on.update ? ['Generated places on this map may change. Pinned places stay.'] : [], after: on.update && waiting.length ? 'The border is saved first. If you cancel the update, it stays.' : undefined }) });
+				if (!chosen) return; follow = !!chosen.update;
 				if (generation !== this.generation || this.pendingArea !== session) return;
 			}
 			this.pendingArea = null; this.selected = session.objectId;
 			if (cut && owner) await this.commitBorder(owner, session.expected, cut, regions);
-			else await this.save(next => { setAreaCells(next, edit); this.showAreas(next, edit.objectId); }, session.expected);
+			else await this.save(next => { editAreas(next, () => setAreaCells(next, edit)); this.showAreas(next, edit.objectId); }, session.expected);
+			if (follow && !this.error && generation === this.generation && this.snapshot !== session.expected) await this.updateLinks(this.mapId, [...linked, ...enlarged], true);
 		} catch (error) { if (generation === this.generation) { this.error = error instanceof Error ? error.message : 'The area needs review.'; this.render(); } }
 	}
 	/** The Country with a protected Region's new border and that Region's map cut at it, as one guarded transaction: a
@@ -1619,11 +1926,14 @@ export class MapsView extends ItemView {
 		if (active.status !== 'ready' || active.owner.id !== owner.id || active.owner.kind !== owner.kind) { new Notice('Activate this map’s lore owner before editing.'); return; }
 		this.busy = true;
 		try {
-			const proposed = structuredClone(expected.document); refitAreas(proposed, protectedAreas(proposed)); this.showAreas(proposed);
-			const accepted = await this.commitAround(owner, expected, proposed, await this.regionSnapshots(owner, proposed), () => generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active));
+			const accepted = await this.refitMap(owner, expected, () => generation === this.generation && JSON.stringify(this.plugin.getMapsOwner()) === JSON.stringify(active), true);
 			if (generation === this.generation) { this.snapshot = accepted; this.geographyReader = null; this.error = ''; }
 		} catch (error) { if (generation === this.generation) this.error = error instanceof Error ? error.message : 'Re-fit failed; the last accepted map remains visible.'; }
 		finally { if (generation === this.generation) { this.busy = false; this.render(); } }
+	}
+	private async refitMap(owner: MapsOwnerScope, expected: MapSnapshot, canProceed: () => boolean, show = false): Promise<MapSnapshot> {
+		const proposed = structuredClone(expected.document); refitAreas(proposed, proposed.generator.v2?.protected?.length ? protectedAreas(proposed) : []); if (show) this.showAreas(proposed);
+		return this.commitAround(owner, expected, proposed, await this.regionSnapshots(owner, proposed), canProceed);
 	}
 	private commitPoint(expected: MapRecordSnapshot, row: MapLocationRow, point: MapPoint): void {
 		if (isImageMap(expected.document)) { void this.moveImagePoint(expected as MapSnapshot<ImageMapDocument>, row, point); return; }
@@ -1966,14 +2276,17 @@ export class MapsView extends ItemView {
 			});
 			if (expected.document.scale !== 'world') add(`Edit ${MAP_SCALE_CONTRACTS[expected.document.scale].childKind} boundary`, 'move', () => { this.pendingBoundary = { expected, objectId: object.id }; this.pendingPlacement = null; this.render(); });
 		}
+		// A larger map's copy of a City can have no Lore of its own and still be that City.
+		if (!object.lorePath) { const navigation = this.navigationChildStatus(object.id); if (navigation?.status === 'valid') add('Open child map', 'map', () => { void this.navigateMap(navigation); }); }
 		if (object.lorePath) {
 			const child = this.childStatus(object.id), navigation = child ?? this.navigationChildStatus(object.id);
 			if (navigation?.status === 'valid') add('Open child map', 'map', () => { void this.navigateMap(navigation); });
 			else if (resolved) {
 				const existing = this.hierarchy.maps.find(map => map.locationPath === object.lorePath && map.mapId !== expected.document.mapId);
+				const generates = supportedChildGeneration(row.kind) && (expected.document.generator.id === 'continent-v2' ? ['Country', 'Region'] : expected.document.generator.id === 'region-v2' ? ['Region', ...(object.geometry?.type === 'point' ? ['City', 'Village'] : [])] : [MAP_SCALE_CONTRACTS[expected.document.scale].childKind]).includes(row.kind);
 				if (existing?.source === 'image') add('Open map', 'map', () => { const file = this.app.vault.getAbstractFileByPath(object.lorePath!); if (file instanceof TFile) void openPrimaryLocationMap(this.plugin, file).catch(error => new Notice(error instanceof Error ? error.message : 'Map could not be opened.')); });
-				else if (existing) add('Bind existing child map', 'link', () => { void this.childAction(row, false); });
-				else if (supportedChildGeneration(row.kind) && (expected.document.generator.id === 'continent-v2' ? ['Country', 'Region'] : expected.document.generator.id === 'region-v2' ? ['Region', ...(object.geometry?.type === 'point' ? ['City', 'Village'] : [])] : [MAP_SCALE_CONTRACTS[expected.document.scale].childKind]).includes(row.kind)) add(`Generate ${row.kind} child map`, 'map', () => { void this.childAction(row, true); });
+				else if (existing && !(generates && fillsEmptyMap(existing, row.kind))) add('Bind existing child map', 'link', () => { void this.childAction(row, false); });
+				else if (generates) add(`Generate ${row.kind} child map`, 'map', () => { void this.childAction(row, true); });
 				else add('Child generator unavailable', 'info', () => { new Notice('Child maps support regions, countries and continents at their parent scale, and cities and villages placed as points on a region map. Review the Kind in Lore Details or bind an existing map.'); });
 			}
 			// A linked area's explicit link actions; ending the link is never a side effect of unlinking.
@@ -1983,10 +2296,14 @@ export class MapsView extends ItemView {
 			}
 			if (child) add('Unlink child map', 'unlink', () => { void this.save(next => { next.childMaps = next.childMaps.filter(binding => binding.objectId !== object.id); }, expected); });
 		}
-		if (!object.lorePath && (expected.document.generator.v2?.imported || object.name || role === 'semantic' && (object.feature === 'forest' || object.feature === 'mountain') && forestCartographySupported(expected.document))) add('Rename', 'pencil', () => { void (async () => {
-			const generation = this.generation, name = await requestMapName(this.app, object.name ?? row.title);
-			if (name !== null && generation === this.generation) await this.save(next => { next.objects.find(item => item.id === object.id)!.name = name; }, expected);
+		// A place that has a note on any of its maps is called what that note is called.
+		const shared = this.sharedPlaces(object.id);
+		if (!object.lorePath && !shared.some(place => place.object.lorePath) && (shared.length || expected.document.generator.v2?.imported || object.name || namesWater(object) || role === 'semantic' && (object.feature === 'forest' || object.feature === 'mountain') && forestCartographySupported(expected.document))) add('Rename', 'pencil', () => { void (async () => {
+			const generation = this.generation, name = await requestMapName(this.app, object.name ?? row.title, shared.map(place => mapLabel(place.map.locationPath)));
+			// A reroll of the locations may drop a generated point, but never one the author has named.
+			if (name !== null && generation === this.generation) await this.save(next => { const target = next.objects.find(item => item.id === object.id)!; target.name = name; if (shared.length && target.geometry?.type === 'point' && target.placementState === 'generated') target.placementState = 'pinned'; }, expected);
 		})(); });
+		const difference = this.noteDifference(object.id); if (difference) add(difference.action, 'link-2', () => { void this.completeNote(object.id); });
 		if (!object.lorePath && (object.geometry?.type === 'point' || area || role)) {
 			add('Link existing Location', 'link', () => { this.selected = object.id; void this.linkSelected(); });
 			add('Create Location', 'plus', () => { this.selected = object.id; void this.promoteSelected(); });
@@ -2196,13 +2513,19 @@ export class MapsView extends ItemView {
 		}
 		panel.setAttribute('aria-label', header.querySelector('h3')?.textContent ?? 'Map details');
 	}
+	/** One line in Messages. With an action it asks for something and turns the control orange; without one it only informs. */
+	private message(parent: HTMLElement, text: string, action?: { label: string; icon: string; key: string; run: () => void } | null, attr: Record<string, string> = {}): HTMLElement {
+		const line = parent.createDiv({ cls: action ? 'saga-maps-warning' : 'saga-maps-hint', attr }); line.createSpan({ text });
+		if (action) this.button(line, action.label, action.run, action.icon, action.key); return line;
+	}
 	private updateMessageSeverity(): void {
 		const control = this.contentEl.querySelector<HTMLElement>('.saga-maps-message-control'); if (!control) return;
 		const messages = control.querySelector<HTMLElement>('.saga-maps-messages')!;
-		const error = !!messages.querySelector('.saga-maps-error'), active = error || !!messages.querySelector('.saga-maps-warning, .saga-maps-hint, .saga-maps-progress');
-		control.toggleClass('is-error', error); control.toggleClass('is-warning', active && !error);
+		const error = !!messages.querySelector('.saga-maps-error'), needed = !!messages.querySelector('.saga-maps-warning'), active = error || needed || !!messages.querySelector('.saga-maps-hint, .saga-maps-progress');
+		// Orange means that something is the author's to do, and its button stands beside it. Information alone leaves the control as it is.
+		control.toggleClass('is-error', error); control.toggleClass('is-warning', needed && !error);
 		const summary = control.querySelector('summary')!;
-		summary.setAttribute('aria-label', error ? 'Messages: errors or refusals' : active ? 'Messages: information or warnings' : 'Messages: no active messages');
+		summary.setAttribute('aria-label', error ? 'Messages: errors or refusals' : needed ? 'Messages: something to do' : active ? 'Messages: information' : 'Messages: no active messages');
 		summary.setAttribute('title', summary.getAttribute('aria-label')!);
 		const empty = messages.querySelector('.saga-maps-no-messages');
 		if (active) empty?.remove(); else if (!empty) messages.createDiv({ cls: 'saga-maps-muted saga-maps-no-messages', text: 'No active messages.' });
@@ -2223,11 +2546,12 @@ export class MapsView extends ItemView {
 		const review = routeConnectionIssueReader(doc), connections = routesLayer(doc)?.routes?.connections.filter(c => review(c).length) ?? [];
 		const pending = new Set(doc.generator.v2?.inherited?.anchors.filter(a => a.attributes?.pending === 'true').map(a => a.ref.id));
 		const graph = routesLayer(doc)?.routes, used = new Set(graph?.edges.flatMap(e => [e.from, e.to]) ?? []), isolated = graph?.nodes.filter(n => n.crossing && !used.has(n.id) && !pending.has(n.lineage?.crossingId ?? '')).length ?? 0;
-		if (isolated) panel.createDiv({ cls: 'saga-maps-warning', text: `${isolated} route crossing${isolated === 1 ? ' has' : 's have'} no accepted local continuation. Review terrain and route connections.`, attr: { 'data-maps-routes': 'crossing-review' } });
+		const loose = isolated ? graph?.nodes.find(n => n.crossing && !used.has(n.id) && !pending.has(n.lineage?.crossingId ?? '')) : undefined;
+		if (loose) this.message(panel, `${isolated} route crossing${isolated === 1 ? ' has' : 's have'} no accepted local continuation. Review terrain and route connections.`, { label: isolated === 1 ? 'Show it' : 'Show the first', icon: 'map-pin', key: 'route-loose-crossing', run: () => this.selectLocation(loose.id, this.presentedRows) }, { 'data-maps-routes': 'crossing-review' });
 		if (connections.length && !this.pendingRoute && !this.routeConnectionsOpen) {
 			const warning = panel.createDiv({ cls: 'saga-maps-warning', text: `${connections.length} route connection${connections.length === 1 ? '' : 's'} need review.`, attr: { 'data-maps-routes': 'review' } });
 			this.button(warning, 'Review connections', () => this.openRouteConnections(connections[0]!.from, connections[0]!.id), 'waypoints');
-		} else if (staleLayers(doc).includes('routes') && !connections.length) panel.createDiv({ cls: 'saga-maps-warning', text: 'Routes inputs changed. Review routes or regenerate the Routes layer.' });
+		} else if (!connections.length && staleLayers(doc).includes('routes') && !updatableLayers(doc).includes('routes')) this.message(panel, 'What some routes were drawn on has changed. They are kept as they are.');
 		this.routeMessagePresentation = { document: doc, panel, key };
 	}
 	private renderDetailsBody(panel: HTMLElement, row?: MapLocationRow): void {
@@ -2273,7 +2597,9 @@ export class MapsView extends ItemView {
 			const parentId = (!isImageMap(doc) ? doc.generator.v2?.inherited?.parentMapId : undefined) ?? parentBindings(this.hierarchyStatuses(true), doc.mapId).find(binding => binding.status === 'valid')?.parentMapId;
 			const parent = this.hierarchy.maps.find(map => map.mapId === parentId);
 			this.detailFact(facts, 'Parent', parent ? mapLabel(parent.locationPath) : 'Not set', 'folder');
-			if (!isImageMap(doc) && doc.generator.v2) this.detailFact(facts, 'Extent', `${formatKm(doc.generator.v2.recipe.extent.widthKm)} x ${formatKm(doc.generator.v2.recipe.extent.heightKm)}`, 'ruler');
+			const land = !isImageMap(doc) && doc.scale !== 'city' && !worldAtlas(doc) ? landSize(doc) : undefined;
+			if (land) this.detailFact(facts, 'Size', `${formatKm(land.widthKm)} x ${formatKm(land.heightKm)}`, 'ruler');
+			if (!isImageMap(doc) && doc.generator.v2) this.detailFact(facts, land ? 'Map frame' : 'Extent', `${formatKm(doc.generator.v2.recipe.extent.widthKm)} x ${formatKm(doc.generator.v2.recipe.extent.heightKm)}`, 'ruler');
 			if (!isImageMap(doc)) this.geographyFacts(panel, facts);
 			else {
 				this.detailFact(facts, 'Image size', `${doc.image.width.toLocaleString()} \u00d7 ${doc.image.height.toLocaleString()} pixels`, 'image');
@@ -2318,6 +2644,8 @@ export class MapsView extends ItemView {
 			return group.createEl('dd', { text: value });
 		};
 		fact('Parent', row.parent, 'folder');
+		const shared = row.object ? this.sharedPlaces(row.object.id) : [];
+		if (shared.length) { const maps = fact('Also on', '', 'layers-2'); maps.addClass('saga-maps-shared-maps'); maps.setAttribute('data-maps-shared-place', row.key); for (const place of shared) { const name = mapLabel(place.map.locationPath), open = this.button(maps, name, () => { void this.openSharedPlace(place); }, undefined, `shared-map:${place.map.mapId}`); open.addClass('saga-maps-shared-map'); open.title = `Open ${name} at this place`; open.setAttribute('aria-label', open.title); } }
 		const state = fact('Placement', '', 'map-pin'); this.placementBadge(state, row.state);
 		const coordinates = fact('Coordinates', mapCoordinates(row.object), 'locate-fixed');
 		coordinates.title = 'Normalized map coordinates (0–1)';
@@ -2334,6 +2662,8 @@ export class MapsView extends ItemView {
 		this.populationFact(fact('Population', row.population, 'users'), row.path);
 		if (row.path) fact('Lore', row.path, 'file-text');
 		if (row.attention) panel.createDiv({ cls: 'saga-maps-warning', text: row.attention });
+		const difference = row.object ? this.noteDifference(row.object.id) : null;
+		if (difference) panel.createDiv({ cls: 'saga-maps-hint', text: difference.text, attr: { 'data-maps-shared-note': row.object!.id } });
 		const child = row.object ? this.childStatus(row.object.id) : undefined;
 		if (child?.status === 'repair') panel.createDiv({ cls: 'saga-maps-warning', text: child.reason });
 		if (row.object && !isImageMap(doc) && continuityOf(doc, row.object.id)) {
@@ -2346,7 +2676,7 @@ export class MapsView extends ItemView {
 		if (rest.length) {
 			const group = panel.createDiv({ cls: 'saga-maps-detail-actions', attr: { role: 'group', 'aria-label': 'Placement actions' } });
 			group.createDiv({ cls: 'saga-maps-section-label', text: 'Actions' });
-			const order = [...new Set(['Rename', ...this.detailActionOrder(row, rest)])].filter(label => label !== 'Change icon' && label !== 'Use default icon');
+			const order = [...new Set(['Link on every map', 'Choose one note', 'Rename', ...this.detailActionOrder(row, rest)])].filter(label => label !== 'Change icon' && label !== 'Use default icon');
 			const removal = rest.find(action => action.label === 'Remove from map' || action.label === 'Remove area');
 			const display = (parent: HTMLElement, action: typeof rest[number]) => {
 				const label = action.label === 'Create Location' ? 'Create location' : action.label === 'Link existing Location' ? 'Link existing location' : action.label;
@@ -2484,6 +2814,8 @@ export class MapsView extends ItemView {
 				choose.addClass('saga-maps-location-name'); choose.setAttribute('data-map-selection', row.key); choose.setAttribute('aria-pressed', String(this.isMapSelected(row.key)));
 				choose.createSpan({ cls: 'saga-maps-location-dot', attr: { 'aria-hidden': 'true' } });
 				choose.title = row.path ?? row.title;
+				const shared = row.object ? this.sharedPlaces(row.object.id) : [];
+				if (shared.length) { const note = `Also on ${shared.map(place => mapLabel(place.map.locationPath)).join(', ')}`, sign = name.createSpan({ cls: 'saga-maps-icon saga-maps-shared-sign', attr: { role: 'img', title: note, 'aria-label': note } }); setIcon(sign, 'layers-2'); }
 				tr.createEl('td', { text: row.kind }); tr.createEl('td', { text: row.parent });
 				const placement = tr.createEl('td'); this.placementBadge(placement, row.state);
 				if (row.attention) { const warning = placement.createSpan({ cls: 'saga-maps-icon saga-maps-attention', attr: { title: row.attention, 'aria-label': row.attention } }); setIcon(warning, 'triangle-alert'); }
@@ -2532,7 +2864,7 @@ export class MapsView extends ItemView {
 			if (await confirmMapsAction(this.app, 'Accept pin alignment', `Confirm ${row.title} at its current coordinates against this artwork. Lore facts stay unchanged.`, 'Accept and pin') && generation === this.generation && this.imageStage?.ready)
 				await this.saveImageMap(next => { delete next.objects.find(item => item.id === object.id)!.needsAttention; }, expected);
 		})(); });
-		if(row.path && object.areaRole==='administrative' && object.geometry && child?.status!=='valid'){const existing=this.hierarchy.maps.find(map=>map.locationPath===row.path&&map.mapId!==expected.document.mapId);add(existing?'Bind existing child map':`Generate ${row.kind} child map`,'map',()=>{void this.childAction(row,!existing);});}
+		if(row.path && object.areaRole==='administrative' && object.geometry && child?.status!=='valid'){const existing=this.hierarchy.maps.find(map=>map.locationPath===row.path&&map.mapId!==expected.document.mapId);const bind=existing&&!fillsEmptyMap(existing,row.kind);add(bind?'Bind existing child map':`Generate ${row.kind} child map`,'map',()=>{void this.childAction(row,!bind);});}
 		if(child)add('Unlink child map','unlink',()=>{void this.saveImageMap(next=>{next.childMaps=next.childMaps.filter(b=>b.objectId!==object.id);},expected);});
 		if (object.areaRole) add(object.geometry ? 'Edit area' : object.areaRole === 'administrative' ? 'Draw administrative area' : 'Draw semantic area', 'brush', () => this.beginArea(object.id, {role: object.areaRole!, kind: object.kind}));
 		if (!object.geometry && !object.areaRole) {
@@ -2584,7 +2916,9 @@ export class MapsView extends ItemView {
 	/** The frame the edited recipe will have against the accepted one: a sized Country or Continent takes its size's proportions. */
 	private influenceAspectNotesOf(doc: MapSnapshot['document'], recipe: V2Recipe | undefined): string[] {
 		const v2 = doc.generator.v2; if (!v2?.influence || !recipe || v2.authoredBoundary) return [];
-		const frame = recipeSize(recipe) ?? recipe.extent; return influenceAspectNotes(v2.recipe.extent.widthKm / v2.recipe.extent.heightKm, frame.widthKm / frame.heightKm);
+		// A Region given no other size keeps the proportions it was painted in.
+		const own = regionSize(doc), asked = recipeSize(recipe); if (own && (!asked || asked.widthKm === own.widthKm && asked.heightKm === own.heightKm)) return [];
+		const frame = asked ?? recipe.extent; return influenceAspectNotes(v2.recipe.extent.widthKm / v2.recipe.extent.heightKm, frame.widthKm / frame.heightKm);
 	}
 	private influenceNotesOf(doc: MapSnapshot['document']): string[] {
 		const v2 = doc.generator.v2; return v2 ? influenceNotes(v2.influence, v2.recipe, !!v2.authoredBoundary, DETAIL_SITES[v2.recipe.detail]) : [];
@@ -2865,9 +3199,9 @@ export class MapsView extends ItemView {
 		const chosen = await chooseMapImage(this.app, anchor); if (!chosen) return;
 		try {
 			if (!current() || !this.plugin.maps.isCurrent(expected) || !chosen.current()) throw new Error('Map, source image or project changed. Choose the image again.');
-			const inventory = await this.plugin.maps.recordInventory(owner);
-			if (inventory.issues.length) throw new Error('Maps inventory needs repair before changing source.');
-			const refusal = imageConversionRefusal(expected.document, inventory.maps.map(s => s.document)); if (refusal) throw new Error(refusal);
+			const { catalog, refusal } = await this.plugin.maps.sourceAudit(owner, expected.document, imageConversionRefusal);
+			if (catalog.issues.length) throw new Error('Maps inventory needs repair before changing source.');
+			if (refusal) throw new Error(refusal);
 			const before = expected.document, replacing = isImageMap(before), proposal = imageMapProposal(before, chosen.prepared.asset, relink);
 			const message = replacing ? `Keep this primary map, its normalized pins, areas and named views. Artwork can change alignment even when dimensions match.${before.image.width * proposal.image.height !== before.image.height * proposal.image.width ? ' The new image has different proportions.' : ''} ${relink && before.image.sha256 === proposal.image.sha256 ? 'Identical source content preserves its alignment identity and calibration.' : 'Calibration will be cleared and image journeys will need review.'} The previous image is kept.`
 				: `Keep this primary map ID, Lore binding. Keep ${proposal.objects.filter(o => o.placementState === 'pinned').length} accepted or linked points as manually pinned coordinates. ${proposal.objects.filter(o => o.placementState === 'unplaced').length} other objects become Unplaced for review. Discard ${before.layers.length} generated layers, recipes, roads and procedural area/fabric geometry. Existing Event journeys and image assets are preserved for review. No geographic alignment is inferred.${before.generator.v2?.influence ? ' This map’s influence drawing will be deleted.' : ''}`;
@@ -2890,8 +3224,8 @@ export class MapsView extends ItemView {
 		// `live` is what a save may be cancelled by. It is asked again after the write of a map with routes, when `current` has become false because of that write; storage compares the bytes itself.
 		const live = () => !this.closed && generation === this.generation && this.plugin.settings.activeProjectId === projectId, current = () => live() && this.plugin.maps.isCurrent(expected);
 		try {
-			const inventory = await this.plugin.maps.recordInventory(owner); if (inventory.issues.length) throw new Error('Maps inventory needs repair before import.');
-			const refusal = azgaarTargetRefusal(expected.document, inventory.maps.map(map => map.document)); if (refusal) throw new Error(refusal);
+			const { catalog, refusal } = await this.plugin.maps.sourceAudit(owner, expected.document, azgaarTargetRefusal); if (catalog.issues.length) throw new Error('Maps inventory needs repair before import.');
+			if (refusal) throw new Error(refusal);
 			const file = await new Promise<{ name: string; data: ArrayBuffer } | null>((resolve, reject) => openComputerImagePicker(this.contentEl.ownerDocument, sources => {
 				const source = sources[0]; resolve(source?.kind === 'data' ? { name: source.name, data: source.data } : null);
 			}, reject, { multiple: false, accept: '.json,application/json', maxBytes: AZGAAR_MAX_BYTES, tooLarge: 'This file is larger than an Azgaar Full JSON export can be.', current, cancelled: () => resolve(null) }));
@@ -2918,8 +3252,8 @@ export class MapsView extends ItemView {
 		// `live` is what a save may be cancelled by. It is asked again after the write of a map with routes, when `current` has become false because of that write; storage compares the bytes itself.
 		const live = () => !this.closed && generation === this.generation && this.plugin.settings.activeProjectId === projectId, current = () => live() && this.plugin.maps.isCurrent(expected);
 		try {
-			const inventory = await this.plugin.maps.recordInventory(owner); if (inventory.issues.length) throw new Error('Maps inventory needs repair before conversion.');
-			const refusal = linkedGeographyRefusal(expected.document, inventory.maps.map(map => map.document)); if (refusal) throw new Error(refusal);
+			const { catalog, refusal } = await this.plugin.maps.sourceAudit(owner, expected.document, linkedGeographyRefusal); if (catalog.issues.length) throw new Error('Maps inventory needs repair before conversion.');
+			if (refusal) throw new Error(refusal);
 			const points = expected.document.objects.filter(object => object.geometry?.type === 'point').length, shapes = expected.document.objects.filter(object => object.geometry && object.geometry.type !== 'point').length;
 			if (!await confirmMapsAction(this.app, 'Convert to procedural', `All of this map’s imported physical geography is replaced by generated geography, and it cannot be brought back except by importing the file again. Replaced: land and water, relief, rivers, climate and cover, and any routes. Kept: this map’s identity, its Lore and child bindings, and ${points} pinned point${points === 1 ? '' : 's'}, which stay where they are even where the new ground differs. ${shapes} area${shapes === 1 ? '' : 's'} become Unplaced, keeping their IDs and bindings.${expected.document.scale === 'world' ? ' A generated World is a whole globe on a 2:1 atlas, so its size comes from the recipe you review next, not from this map.' : ''}`, 'Continue')) return;
 			const input = proceduralProposal(expected.document, crypto.randomUUID());
@@ -3212,7 +3546,14 @@ export class MapsView extends ItemView {
 		if (doc.layers.length) {
 			const reroll = this.popover(generation, 'Regenerate layer', 'chevron-down', 'regeneration-layers');
 			reroll.disclosure.addClass('saga-maps-regenerate-menu');
-			for (const kind of mapLayerKinds(doc)) layerButtons.set(kind, this.button(reroll.body, this.layerLabel(doc, kind), () => {
+			const waiting = imported ? [] : updatableLayers(doc);
+			if (waiting.length) {
+				const update = this.button(reroll.body, 'Update stale layers', () => { reroll.disclosure.open = false; generateButton.focus({ preventScroll: true }); void this.regenerate('stale', doc.generator.seed); }, 'refresh-cw', 'regenerate:stale');
+				update.createSpan({ cls: 'saga-maps-chip-badge', text: waiting.map(kind => this.layerLabel(doc, kind)).join(', ') });
+			}
+			reroll.body.createDiv({ cls: 'saga-maps-menu-heading', text: 'New version of one layer' });
+			// A Continent lays the roads its World handed it and generates none, so there is nothing to vary.
+			for (const kind of mapLayerKinds(doc).filter(item => item !== 'routes' || doc.scale !== 'continent' || !doc.generator.v2)) layerButtons.set(kind, this.button(reroll.body, this.layerLabel(doc, kind), () => {
 				reroll.disclosure.open = false; generateButton.focus({ preventScroll: true }); void this.regenerate(kind, doc.generator.seed);
 			}, 'refresh-cw', `regenerate:${kind}`));
 		}
@@ -3242,7 +3583,7 @@ export class MapsView extends ItemView {
 		// The button stays plain; a City profile that needs review colours it and its label says why.
 		if (!imported && doc.generator.v2) {
 			const review = doc.scale === 'city' && !village && !isEmptySettlementMap(doc) ? this.cityReview(doc) : null, configure = this.button(toolbar, 'Configure', () => { void this.openMapConfiguration(); }, 'sliders-horizontal', 'map-configuration');
-			const label = review?.state === 'review' ? 'Map configuration: City statistics need review' : review?.state === 'none' ? 'Map configuration: no City profile accepted yet' : this.recipeDraft ? 'Map configuration: recipe changes wait for regeneration' : 'Map configuration';
+			const label = review?.state === 'review' ? 'Map configuration: City statistics need review' : review?.state === 'none' ? 'Map configuration: no City profile accepted yet' : this.recipeWaits(doc) ? 'Map configuration: recipe changes wait for regeneration' : 'Map configuration';
 			configure.title = label; configure.setAttribute('aria-label', label); configure.toggleClass('is-review', !!review && review.state !== 'current');
 		}
 		// A V1 Region shows the recipe its explicit upgrade would start from.
@@ -3285,9 +3626,9 @@ export class MapsView extends ItemView {
 		if (INFLUENCE_SCALES.includes(doc.scale) && doc.generator.v2 && !doc.generator.v2.imported && !doc.generator.v2.inherited) {
 			this.iconButton(editTools, 'Influence drawing', 'paintbrush', () => { void this.beginInfluence(); }, 'influence');
 		}
-		if (doc.scale === 'region' && doc.generator.v2?.inherited && this.contextParent && (this.contextParent.scale === 'country' || handsItsRoads(this.contextParent))) {
+		if (this.contextParent && givesRoads(this.contextParent, doc)) {
 			this.iconButton(editTools, 'Sync route crossings', 'signpost', () => { void this.synchronizeRoutes(false); }, 'route-sync');
-			if (this.contextParent.scale === 'country' && regionRouteCandidates(doc).length) this.iconButton(utilities, 'Adopt route crossings', 'arrow-up-from-line', () => { void this.synchronizeRoutes(true); }, 'route-adopt');
+			if (doc.scale === 'region' && this.contextParent.scale === 'country' && regionRouteCandidates(doc).length) this.iconButton(utilities, 'Adopt route crossings', 'arrow-up-from-line', () => { void this.synchronizeRoutes(true); }, 'route-adopt');
 		}
 		this.trashButton(editTools, doc);
 		if (!editTools.children.length) editTools.remove();
@@ -3310,7 +3651,7 @@ export class MapsView extends ItemView {
 			}
 		}
 		if (isEmptySettlementMap(doc)) messages.createDiv({ cls: 'saga-maps-hint', attr: { 'data-maps-empty-settlement': '' }, text: `This ${village ? 'Village' : 'City'} has no map yet. Generate it, import an image or use the atlas.` });
-		if (this.recipeDraft && doc.generator.v2) messages.createDiv({ cls: 'saga-maps-hint', attr: { 'data-maps-pending-recipe': '' }, text: 'Recipe changes are waiting for regeneration. Regenerate applies them after its review; Configure shows them.' });
+		if (this.recipeWaits(doc)) messages.createDiv({ cls: 'saga-maps-hint', attr: { 'data-maps-pending-recipe': '' }, text: 'Recipe changes are waiting for regeneration. Regenerate applies them after its review; Configure shows them.' });
 		if (imported) messages.createDiv({ cls: 'saga-maps-hint', attr: { 'data-maps-imported': '' }, text: `Imported from Azgaar: ${imported.sourceName}. Its physical geography is kept as it was approved there and cannot be regenerated.` });
 		if (this.hierarchyError) messages.createDiv({ cls: 'saga-maps-error', text: this.hierarchyError });
 		for (const issue of this.hierarchy.issues) {
@@ -3322,15 +3663,17 @@ export class MapsView extends ItemView {
 			const map = this.hierarchy.maps.find(item => item.mapId === parent.parentMapId);
 			if (map) this.button(warning, 'Review parent map', () => { void this.leaf.setViewState({ type: VIEW_TYPE_MAPS, state: { mapId: map.mapId, ownerId: doc.owner.id, ownerKind: doc.owner.kind } }); }, 'map');
 		}
-		if (!this.plugin.maps.isCurrent(snapshot)) messages.createDiv({ text: 'This map may have changed. Reload and review before editing.', cls: 'saga-maps-warning', attr: { role: 'alert', 'data-maps-stale': '' } });
-		const stale = staleLayers(doc).filter(kind => kind !== 'routes'); if (stale.length) messages.createDiv({ text: `Stale layers: ${stale.join(', ')}. Review before using this output.`, cls: 'saga-maps-warning' });
+		if (!this.plugin.maps.isCurrent(snapshot)) this.message(messages, 'This map may have changed. Reload it before editing.', { label: 'Reload map', icon: 'refresh-cw', key: 'stale-reload', run: () => { void this.reload(); } }, { role: 'alert', 'data-maps-stale': '' });
+		const waiting = updatableLayers(doc), stale = waiting.length ? waiting : staleLayers(doc).filter(kind => kind !== 'routes');
+		if (stale.length) this.message(messages, `Stale layers: ${stale.map(kind => this.layerLabel(doc, kind)).join(', ')}.${imported ? ' An imported map keeps them as they are.' : ' They were made before something they are built on changed.'}`, imported ? null
+			: waiting.length ? { label: 'Update stale layers', icon: 'refresh-cw', key: 'message-stale', run: () => { void this.regenerate('stale', doc.generator.seed); } } : { label: 'Regenerate', icon: 'sparkles', key: 'message-regenerate', run: () => { void this.regenerate('region', doc.generator.seed); } }, { 'data-maps-stale-layers': '' });
 		for (const note of this.influenceNotesOf(doc)) messages.createDiv({ cls: 'saga-maps-hint', text: note, attr: { 'data-maps-influence': '' } });
-		for (const note of influenceShortfalls(doc)) messages.createDiv({ cls: 'saga-maps-warning', text: note, attr: { 'data-maps-influence-shortfall': '' } });
-		for (const note of cityOutputWarnings(doc, preparedCityFabricSummary(doc))) messages.createDiv({ cls: 'saga-maps-warning', text: note, attr: { 'data-city-output-shortfall': '' } });
+		for (const note of influenceShortfalls(doc)) this.message(messages, note, null, { 'data-maps-influence-shortfall': '' });
+		for (const note of cityOutputWarnings(doc, preparedCityFabricSummary(doc))) this.message(messages, note, null, { 'data-city-output-shortfall': '' });
 		if (isVillageMap(doc)) {
 			const accepted = doc.generator.v2!.village!, population = this.lorePopulation(doc), layer = villageLayer(doc);
-			if (population !== undefined && population !== accepted.population.value) messages.createDiv({ cls:'saga-maps-warning', text:'Lore Population differs from the accepted Village reading. Regenerate the Village to apply the current population.' });
-			if (layer?.shortfalls.length) messages.createDiv({ cls:'saga-maps-warning', text:`Accepted Village output: ${layer.shortfalls[0]} Statistics shows available accommodation and land; parameters control the requested frame.` });
+			if (population !== undefined && population !== accepted.population.value) this.message(messages, 'Lore Population differs from the accepted Village reading. Regenerate the Village to apply the current population.', { label: 'Regenerate', icon: 'sparkles', key: 'message-village', run: () => { void this.regenerate('village', doc.generator.seed); } });
+			if (layer?.shortfalls.length) this.message(messages, `Accepted Village output: ${layer.shortfalls[0]} Statistics shows available accommodation and land; parameters control the requested frame.`);
 			if (!doc.generator.v2?.inherited) messages.createDiv({ cls:'saga-maps-hint', text:'Independent Village: accepted geometry is retained. Regeneration reads local ground without Region roads or context; whole-map regeneration replaces the physical landscape.' });
 		}
 		// A City with an accepted profile and no streets yet (a map made before they existed, or ground that could not hold them) says how to get them.
@@ -3338,7 +3681,7 @@ export class MapsView extends ItemView {
 		const held = doc.generator.v2?.inherited;
 		// A City whose accepted profile no longer matches its map says so in one line. Nothing changes until the author regenerates.
 		const frameNotice = this.cityFrameNotice(doc);
-		if (frameNotice) messages.createDiv({ cls: 'saga-maps-warning', text: frameNotice, attr: { 'data-maps-frame': 'review' } });
+		if (frameNotice) this.message(messages, frameNotice, held ? { label: 'Regenerate', icon: 'sparkles', key: 'message-frame', run: () => { void this.regenerate('region', doc.generator.seed); } } : { label: 'Configure', icon: 'sliders-horizontal', key: 'message-frame', run: () => { void this.openMapConfiguration(); } }, { 'data-maps-frame': 'review' });
 		if (held) {
 			const banner = messages.createDiv({ attr: { 'data-maps-continuity': 'child' } });
 			this.updateContinuityBanner = () => {
@@ -3349,13 +3692,17 @@ export class MapsView extends ItemView {
 			banner.setText(`This map is ${held.transform.childKm[0].toLocaleString()} × ${held.transform.childKm[1].toLocaleString()} km of its parent map, inside the dashed footprint of its area. ${note ?? 'Checking the link…'}`);
 			// Only what the warning asks for stands beside it; every other link action is in the Linked geography dialog.
 			const offers = this.linkOffers(held.parentMapId, held.parentObjectId, 'child');
-			if (offers.includes('fit')) this.button(banner, 'Regenerate border', () => this.runLinkAction('fit', null), 'scan', 'link-fit');
+			if (review && worthUpdating(this.pairSteps(this.contextParent, doc, held.parentObjectId, this.continuityStates.get(`${held.parentMapId}|${held.parentObjectId}`)), 'child')) this.button(banner, 'Update both maps', () => this.runLinkAction('update', null), 'refresh-cw', 'link-update');
+			else if (offers.includes('fit')) this.button(banner, 'Regenerate border', () => this.runLinkAction('fit', null), 'scan', 'link-fit');
 			else if (offers.includes('sync')) this.button(banner, 'Sync from parent', () => this.runLinkAction('sync', null), 'arrow-down-to-line', 'link-sync');
-			else if (doc.scale === 'region' && this.continuityStates.get(`${held.parentMapId}|${held.parentObjectId}`)?.status.allRoads && offers.length && review) this.button(banner, 'Sync from parent', () => { void this.synchronizeRoutes(false); }, 'arrow-down-to-line', 'link-sync');
+			else if (doc.scale !== 'city' && this.continuityStates.get(`${held.parentMapId}|${held.parentObjectId}`)?.status.allRoads && offers.length && review) this.button(banner, 'Sync from parent', () => { void this.synchronizeRoutes(false); }, 'arrow-down-to-line', 'link-sync');
             else if (this.continuityStates.get(`${held.parentMapId}|${held.parentObjectId}`)?.around && this.continuityStates.get(`${held.parentMapId}|${held.parentObjectId}`)?.status.reasons.some(reason => reason.reason === 'projection-changed')) {
                 banner.createSpan({ text: ' Open Linked geography on the parent map and use Take child’s changes to update its protected geography.' });
                 this.button(banner, 'Review parent map', () => { void this.leaf.setViewState({ type: VIEW_TYPE_MAPS, state: { mapId: held.parentMapId, ownerId: doc.owner.id, ownerKind: doc.owner.kind } }); }, 'map', 'link-review-parent');
             }
+			// A review always leads somewhere: roads between a Country and its Region have their own sync, anything else its dialog.
+			else if (review) { if (doc.scale === 'region' && this.contextParent?.scale === 'country' && !!this.continuityStates.get(`${held.parentMapId}|${held.parentObjectId}`)?.status.reasons.every(reason => reason.scope === 'routes')) this.button(banner, 'Sync route crossings', () => { void this.synchronizeRoutes(false); }, 'signpost', 'link-roads'); else this.button(banner, 'Linked geography', () => { void this.openLinks(); }, 'link-2', 'link-review'); }
+			this.updateMessageSeverity();
 			}; this.updateContinuityBanner();
 		}
 		if (!areasCurrent(doc)) {
@@ -3364,7 +3711,7 @@ export class MapsView extends ItemView {
 		}
 		// A Country's land is divided completely; land left over after a reset and hand-drawn Regions is said, not hidden.
 		const undivided = completeDivision(doc) ? undividedLand(doc) : 0;
-		if (undivided) messages.createDiv({ cls: 'saga-maps-warning', attr: { 'data-maps-undivided': '' }, text: `${undivided.toLocaleString()} cell${undivided === 1 ? '' : 's'} of this ${DIVIDED[doc.scale]?.self ?? 'Country'}’s land belong${undivided === 1 ? 's' : ''} to no ${DIVIDED[doc.scale]?.part ?? 'Region'}. Paint that land into ${doc.scale === 'continent' ? 'one, or use Generate countries' : 'a Region, or use Generate regions'} to divide what is left.` });
+		if (undivided) this.message(messages, `${undivided.toLocaleString()} cell${undivided === 1 ? '' : 's'} of this ${DIVIDED[doc.scale]?.self ?? 'Country'}’s land belong${undivided === 1 ? 's' : ''} to no ${DIVIDED[doc.scale]?.part ?? 'Region'}. Paint that land into ${doc.scale === 'continent' ? 'one' : 'a Region'}, or divide what is left.`, { label: DIVIDED[doc.scale]?.generate ?? 'Generate regions', icon: 'layout-grid', key: 'message-divide', run: () => { void this.regenerate('subdivisions', doc.generator.seed); } }, { 'data-maps-undivided': '' });
 		this.renderAreaControls(el);
 		this.renderInfluenceControls(el);
 		if (this.pendingPlacement) {
@@ -3383,7 +3730,7 @@ export class MapsView extends ItemView {
 			}, 'check');
 			this.button(pending, 'Cancel boundary edit', () => { this.pendingBoundary = null; this.render(); }, 'x').disabled = false;
 		}
-		this.renderRouteMessages(messages); this.updateMessageSeverity();
+		this.renderRouteMessages(messages); this.updateMessageSeverity(); if (!this.busy) this.plugin.mapsFollow?.idle();
 		const workspace = el.createDiv('saga-maps-workspace');
 		const stage = workspace.createDiv('saga-maps-stage');
 		const plane = this.renderSurface(stage, navigation, doc, rows);
@@ -3464,13 +3811,15 @@ export class MapsView extends ItemView {
 					if (!shown) target.overlays = [...rest, 'districts']; else if (rest.length) target.overlays = rest; else delete target.overlays;
 				}); }, 'palette', 'overlay:districts');
 				districts.title = 'District tint'; districts.addClass('saga-maps-layer-toggle'); districts.toggleClass('is-active', shown); districts.setAttribute('aria-pressed', String(shown));
+			}
+			if (doc.generator.v2 && (layer.kind === 'urban' || layer.kind === 'village')) {
 				// The ground cartography is drawn unless the view hides it, so the view stores only that exception.
 				const drawn = !view.overlays?.includes('ground-cartography-hidden');
 				const ground = this.button(layers, 'Ground cartography', () => { void this.save(next => {
 					const target = next.views.find(item => item.id === this.viewId)!, rest = (target.overlays ?? []).filter(overlay => overlay !== 'ground-cartography-hidden');
 					if (drawn) target.overlays = [...rest, 'ground-cartography-hidden']; else if (rest.length) target.overlays = rest; else delete target.overlays;
 				}); }, 'trees', 'overlay:ground-cartography');
-				ground.title = 'Illustrated woods, marsh, grass, rock and sand on the open ground in and around the city'; ground.addClass('saga-maps-layer-toggle'); ground.toggleClass('is-active', drawn); ground.setAttribute('aria-pressed', String(drawn));
+				ground.title = layer.kind === 'urban' ? 'Illustrated woods, marsh, grass, rock and sand on the open ground in and around the city' : 'Illustrated woods, marsh, grass, rock and sand on the land around the village'; ground.addClass('saga-maps-layer-toggle'); ground.toggleClass('is-active', drawn); ground.setAttribute('aria-pressed', String(drawn));
 			}
 		}
 		if (forestCartographySupported(doc)) {
@@ -3841,7 +4190,7 @@ export class MapsView extends ItemView {
 			const holder = stage.ownerDocument.createElementNS(SVG_NS, 'foreignObject'); holder.setAttribute('class', 'saga-map-marker'); holder.setAttribute('width', '1'); holder.setAttribute('height', '1'); holder.setAttribute('aria-hidden', 'true');
 			const pin = stage.ownerDocument.createElement('div'); pin.setAttribute('class', `saga-map-pin${style.pin ? '' : ' is-plain'}${style.candidate ? ' is-candidate' : ''}${style.color ? ' has-color' : ''}`);
 			if (style.color) pin.setCssProps({ '--saga-map-pin-color': style.color });
-			const parts = !style.pin ? ['saga-map-pin-dot'] : ['saga-map-pin-stem', 'saga-map-pin-chip', 'saga-map-pin-dot', ...(style.candidate && !row.object?.name ? [] : ['saga-map-pin-label'])]; let label: HTMLElement | undefined;
+			const parts = !style.pin ? ['saga-map-pin-dot'] : ['saga-map-pin-stem', 'saga-map-pin-chip', 'saga-map-pin-dot', ...(style.candidate && !row.named ? [] : ['saga-map-pin-label'])]; let label: HTMLElement | undefined;
 			for (const cls of parts) {
 				const part = create(`${cls}${this.isMapSelected(row.key) ? ' is-selected' : ''}`); pin.appendChild(part);
 				if (cls === 'saga-map-pin-stem') continue;
@@ -3859,7 +4208,7 @@ export class MapsView extends ItemView {
 			shape.setAttribute('class', `saga-map-feature saga-map-${kind.replace(/[^a-z-]/gu, '')}${row && geometry.type === 'point' ? ' saga-map-point' : ''}${role ? ` saga-map-area saga-map-area-${role}` : ''}${row && this.isMapSelected(row.key) ? ' is-selected' : ''}`);
 			if (geometry.type === 'point') { shape.setAttribute('cx', String(geometry.point[0])); shape.setAttribute('cy', String(geometry.point[1])); shape.setAttribute('r', '.006'); }
 			// A V2 area is drawn with the map's one shaped outline, so it meets its neighbours and the coast on the curves the cover uses.
-			else if (geometry.type === 'multipolygon') { shape.setAttribute('d', role && regionV2AreaPath(doc, geometry) || geometryPath(geometry)); shape.setAttribute('fill-rule', 'evenodd'); }
+			else if (geometry.type === 'multipolygon') { shape.setAttribute('d', role && regionV2AreaPath(doc, geometry, row?.object?.id) || geometryPath(geometry)); shape.setAttribute('fill-rule', 'evenodd'); }
 			else shape.setAttribute('points', geometry.points.map(point => point.join(',')).join(' '));
 			const title = stage.ownerDocument.createElementNS(SVG_NS, 'title'); title.textContent = row?.title ?? mapKindLabel(kind); shape.appendChild(title);
 			if (row) {

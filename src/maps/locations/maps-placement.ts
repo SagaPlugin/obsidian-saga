@@ -1,8 +1,8 @@
 import { type MapDocument, type MapGeometry, type MapObject, type MapPoint, type PlacementState, validGeometry, areaKind } from '../maps-model';
 import { assignArea, unplaceArea } from '../landscape/maps-subdivisions';
-import { areaRole, areasCurrent, completeDivision, reassignArea, releaseArea } from '../landscape/maps-v2-areas';
+import { areaRole, areasCurrent, completeDivision, editAreas, reassignArea, releaseArea } from '../landscape/maps-v2-areas';
 import { releaseRouteLocation } from '../routes/maps-route-updates';
-import { connectedLocationIds } from '../landscape/maps-continuity';
+import { connectedLocationIds, looseConnectedIds } from '../landscape/maps-continuity';
 import { isImageMap, type MapRecord } from '../image/maps-image-model';
 /** Removal is a map edit only. Lore, child maps and inherited identities require their explicit
  * release actions first; the same check runs again inside the guarded write proposal. */
@@ -11,7 +11,8 @@ export function mapObjectRemovalReason(doc: MapRecord, objectId: string): string
 	if (!object) return 'This row comes from Lore; manage its parent link in Lore first.';
 	if (!isImageMap(doc)) {
 		if (doc.generator.v2?.inherited?.anchors.some(anchor => anchor.ref.type === 'location' && `inherited-${anchor.ref.source.featureId}` === objectId)) return 'Detach inherited geography before removing this inherited Location.';
-		if (connectedLocationIds(doc).has(objectId)) return 'Detach geography before removing this cross-scale Location.';
+		// A place only this map's generator put here is this map's to remove. Its child maps are asked to drop it as well.
+		if (connectedLocationIds(doc).has(objectId) && !looseConnectedIds(doc).has(objectId)) return 'Detach geography before removing this cross-scale Location.';
 		if (doc.generator.v2?.protected?.some(block => block.objectId === objectId)) return 'Detach linked geography before removing this area.';
 	}
 	if (object.placementState === 'pinned') return 'Unplace and unlink this pinned Location before removing it.';
@@ -25,7 +26,7 @@ export function removeMapObject(doc: MapRecord, objectId: string, removing?: Rea
 	if (isImageMap(doc)) { doc.objects = doc.objects.filter(object => object.id !== objectId); for(const route of doc.routes??[]){if(route.fromObject===objectId)delete route.fromObject;if(route.toObject===objectId)delete route.toObject;} return; }
 	Object.assign(doc, releaseRouteLocation(doc, objectId));
 	const role = areaRole(doc, objectId), partition = doc.layers.some(l => l.partition?.areas.some(area => area.objectId === objectId));
-	if (role) releaseArea(doc, objectId, true, removing);
+	if (role) editAreas(doc, () => releaseArea(doc, objectId, true, removing));
 	else {
 		if (partition) unplaceArea(doc, objectId);
 		doc.objects = doc.objects.filter(o => o.id !== objectId);
@@ -44,7 +45,7 @@ export function mapObjectUnplaceReason(doc: MapRecord, objectId: string): string
 	if (!object?.geometry) return 'This Location has no placement on this map.';
 	if (!isImageMap(doc)) {
 		if (doc.generator.v2?.inherited?.anchors.some(anchor => anchor.ref.type === 'location' && `inherited-${anchor.ref.source.featureId}` === objectId)
-			|| connectedLocationIds(doc).has(objectId) || doc.generator.v2?.protected?.some(block => block.objectId === objectId)) return 'Detach linked geography before unplacing this Location.';
+			|| connectedLocationIds(doc).has(objectId) && !looseConnectedIds(doc).has(objectId) || doc.generator.v2?.protected?.some(block => block.objectId === objectId)) return 'Detach linked geography before unplacing this Location.';
 		if (areaRole(doc, objectId) === 'administrative' && completeDivision(doc) && !object.lorePath
 			&& !doc.childMaps.some(binding => binding.objectId === objectId) && object.placementState !== 'pinned') return 'Remove this generated area or edit its boundary; unplacing it would only replace it with another generated area.';
 	}
@@ -56,7 +57,7 @@ export function unplaceMapObject(doc: MapRecord, objectId: string): void {
 	const reason = mapObjectUnplaceReason(doc, objectId); if (reason) throw new Error(reason);
 	const object = doc.objects.find(o => o.id === objectId)!;
 	if (isImageMap(doc)) { if (object.areaRole) { releaseArea(doc, objectId); return; } }
-	else if (areaRole(doc, objectId)) { releaseArea(doc, objectId); return; }
+	else if (areaRole(doc, objectId)) { editAreas(doc, () => releaseArea(doc, objectId)); return; }
 	else if (object.kind === areaKind(doc.scale) && object.geometry?.type === 'polygon') { unplaceArea(doc, objectId); return; }
 	object.geometry = null; object.placementState = 'unplaced'; delete object.needsAttention;
 }
@@ -123,7 +124,7 @@ export function placeMapArea(doc: MapDocument, id: string, lorePath: string, geo
 		if (!existing || !areaRole(doc, id) || !areasCurrent(doc) || geometry.type !== 'multipolygon' || JSON.stringify(existing.geometry) !== JSON.stringify(geometry)) throw new Error('Choose a current area of this map.');
 		const other = doc.objects.find(object => object.lorePath === lorePath && object.id !== id);
 		if (other?.geometry) throw new Error('This Location already has another map placement. Unplace or unlink deliberately first.');
-		const next = structuredClone(doc); if (other) reassignArea(next, id, other.id);
+		const next = structuredClone(doc); if (other) editAreas(next, () => reassignArea(next, id, other.id));
 		const object = next.objects.find(item => item.id === (other?.id ?? id))!; object.lorePath = lorePath; object.placementState = state; delete object.needsAttention; return next;
 	}
 	if (!areaKind(doc.scale) || existing?.kind !== areaKind(doc.scale) || geometry.type !== 'polygon'

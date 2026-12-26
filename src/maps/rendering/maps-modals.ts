@@ -1,9 +1,11 @@
-import { Modal, Notice, Setting, TFolder, type App } from 'obsidian';
+import { Modal, Notice, Setting, setIcon, TFolder, type App } from 'obsidian';
 import { MAP_NAME_MAX, validMapName } from '../maps-model';
+import type { SeaKind } from '../landscape/maps-v2-patches';
 import type SagaPlugin from '../../main';
 import type { MapsOwnerScope } from '../storage/maps-owner';
 import { bindSearchDropdown } from '../../shared/search-dropdown';
 import { confirmAction } from '../../shared/confirm-action';
+import type { MapsReview } from '../generation/maps-regeneration-review';
 import { configuredPathContains } from '../../core/projects';
 import { buildGeographyEdit, LOCATION_KINDS } from '../locations/geography';
 import { inspectTypeIdentities, LOCATION_TYPE_ID, migrateTypeIdentities, resolveLoreType } from '../../lore/types/lore-type-identity';
@@ -39,8 +41,47 @@ export function confirmMapsAction(app: App, title: string, message: string, acce
 	return confirmAction(app, title, message, accept);
 }
 
+/** The one dialog of every regeneration and sync: what changes, what stays, the consequences that apply, and the rest under
+ * Details. It has one action; a riskier or wider choice is a checkbox, and the text follows it. Null when cancelled. */
+export function reviewMapsAction(app: App, review: MapsReview): Promise<Record<string, boolean> | null> {
+	return new Promise(resolve => {
+		class Review extends Modal {
+			private accepted: Record<string, boolean> | null = null;
+			private readonly on: Record<string, boolean> = Object.fromEntries((review.checks ?? []).map(check => [check.key, !!check.on]));
+			private more = false;
+			onOpen(): void { this.titleEl.setText(review.title); this.paint(); }
+			private paint(): void {
+				const el = this.contentEl, text = review.describe(this.on), blocked = text.blocked ?? []; el.empty(); el.addClass('saga-maps-review');
+				if (text.lead) el.createEl('p', { text: text.lead });
+				if (text.steps?.length) { const steps = el.createEl('ol'); for (const step of text.steps) steps.createEl('li', { text: step }); }
+				for (const [name, value] of [['Changes', text.changes], ['Stays', text.stays]] as const) if (value) {
+					const row = el.createDiv({ cls: 'saga-maps-review-row' }); row.createSpan({ cls: 'saga-maps-review-label', text: name }); row.createSpan({ text: value });
+				}
+				for (const check of review.checks ?? []) {
+					const label = el.createEl('label', { cls: 'saga-confirm-option' }), box = label.createEl('input', { type: 'checkbox', attr: { 'data-maps-review-check': check.key } });
+					box.checked = !!this.on[check.key]; label.createSpan({ text: check.label });
+					box.addEventListener('change', () => { this.on[check.key] = box.checked; this.paint(); this.contentEl.querySelector<HTMLElement>(`[data-maps-review-check="${check.key}"]`)?.focus(); });
+				}
+				if (text.warnings.length || blocked.length) {
+					const warnings = el.createDiv({ cls: 'saga-maps-review-warnings', attr: { role: 'status' } });
+					for (const line of [...blocked, ...text.warnings]) { const row = warnings.createDiv(); setIcon(row.createSpan({ attr: { 'aria-hidden': 'true' } }), 'triangle-alert'); row.createSpan({ text: line }); }
+				}
+				if (text.details?.length) {
+					const more = el.createEl('details', { cls: 'saga-maps-review-details' }); more.open = this.more; more.addEventListener('toggle', () => { this.more = more.open; });
+					more.createEl('summary', { text: 'Details' }); for (const line of text.details) more.createEl('p', { text: line });
+				}
+				if (text.after) el.createEl('p', { text: text.after });
+				new Setting(el).addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
+					.addButton(button => button.setButtonText(review.accept).setCta().setDisabled(blocked.length > 0).onClick(() => { this.accepted = { ...this.on }; this.close(); }));
+			}
+			onClose(): void { this.contentEl.empty(); resolve(this.accepted); }
+		}
+		new Review(app).open();
+	});
+}
+
 /** One link of a map in the Linked geography dialog: what it is, how it stands, and what can be done about it. */
-export interface MapLinkRow { key: string; title: string; summary: string; review: boolean; actions: readonly { value: string; label: string }[]; }
+export interface MapLinkRow { key: string; title: string; summary: string; review: boolean; actions: readonly { value: string; label: string; primary?: boolean }[]; }
 /** A map's links in one dialog, opened on request so the list takes no room from the map. Returns the chosen action and
  * the row it belongs to, or null. Choosing only closes the dialog: each action then confirms for itself. */
 export function chooseMapLinkAction(app: App, intro: string, rows: readonly MapLinkRow[]): Promise<{ key: string; value: string } | null> {
@@ -53,7 +94,7 @@ export function chooseMapLinkAction(app: App, intro: string, rows: readonly MapL
 					const item = this.contentEl.createDiv({ cls: row.review ? 'saga-maps-link-row is-review' : 'saga-maps-link-row' });
 					item.createEl('strong', { text: row.title }); item.createEl('p', { text: row.summary });
 					const setting = new Setting(item);
-					for (const action of row.actions) setting.addButton(button => button.setButtonText(action.label).onClick(() => { this.accepted = { key: row.key, value: action.value }; this.close(); }));
+					for (const action of row.actions) setting.addButton(button => { button.setButtonText(action.label).onClick(() => { this.accepted = { key: row.key, value: action.value }; this.close(); }); if (action.primary) button.setCta(); });
 				}
 				new Setting(this.contentEl).addButton(button => button.setButtonText('Close').onClick(() => this.close()));
 			}
@@ -63,35 +104,40 @@ export function chooseMapLinkAction(app: App, intro: string, rows: readonly MapL
 	});
 }
 
+const SEA_LABELS: Readonly<Record<SeaKind, string>> = { open: 'Open sea', inland: 'Inland sea', lake: 'Large lake' };
 /** Where existing Region maps are to lie in a Country that is about to be generated around them. Distances are kilometres
  * inside the Country's own ground; `issues` says why a set of placements cannot be generated around, in the author's words. */
+export interface RegionPlacement { id: string; offsetKm: [number, number]; /** What its sea is here, where the author chose it. */ sea?: 'inland' | 'lake'; }
 export interface RegionPlacementRequest {
 	country: string; /** A Continent places Country and Region maps, a World Continent maps; absent, a Country places Region maps. */ scale?: 'continent' | 'world'; groundKm: [number, number];
 	/** A World only: the size an item's frame has on the atlas when its north edge lies `offsetYKm` from the top, which grows towards the poles. Absent, an item is as large as its map. */
 	frame?: (childKm: [number, number], offsetYKm: number) => [number, number];
-	items: { id: string; title: string; childKm: [number, number]; /** The Region's land as an SVG path in its own unit square. */ outline: string; offsetKm: [number, number]; /** Already a Region of the Country: it can be moved, not left out. */ held?: boolean }[];
-	issues: (placed: { id: string; offsetKm: [number, number] }[]) => string[];
+	items: { id: string; title: string; childKm: [number, number]; /** The Region's land as an SVG path in its own unit square. */ outline: string; offsetKm: [number, number]; /** Already a Region of the Country: it can be moved, not left out. */ held?: boolean; /** It has a sea coast. */ coast?: boolean; sea?: 'inland' | 'lake' }[];
+	/** What the author chooses between for a sea, the usual one first (`seaChoices`); none where there is only one way. */ seas?: readonly SeaKind[]; /** The Country has no open sea. */ landlocked?: boolean;
+	issues: (placed: RegionPlacement[]) => string[];
 }
 /** The explicit placement step before a Country is generated around Region maps that existed first. Saga proposes a place
  * for each new one and shows those the Country holds where they lie; the author moves any of them by dragging or by typing
  * its distance from the Country's west and north edge, may leave a new Region out, and accepts. Nothing is generated or
  * saved here. Resolves with every Region to generate around and its place, or null when cancelled. */
-export function placeRegionMaps(app: App, request: RegionPlacementRequest): Promise<{ id: string; offsetKm: [number, number] }[] | null> {
+export function placeRegionMaps(app: App, request: RegionPlacementRequest): Promise<RegionPlacement[] | null> {
 	return new Promise(resolve => {
 		class Placement extends Modal {
-			private result: { id: string; offsetKm: [number, number] }[] | null = null;
+			private result: RegionPlacement[] | null = null;
 			private offsets = new Map(request.items.map(item => [item.id, [item.offsetKm[0], item.offsetKm[1]] as [number, number]]));
 			private left = new Set<string>();
+			private seas = new Map<string, SeaKind>(request.items.flatMap(item => item.sea ? [[item.id, item.sea] as const] : []));
 			private refresh: (() => void)[] = [];
-			private placed(): { id: string; offsetKm: [number, number] }[] { return request.items.filter(item => !this.left.has(item.id)).map(item => ({ id: item.id, offsetKm: this.offsets.get(item.id)! })); }
+			private placed(): RegionPlacement[] { return request.items.filter(item => !this.left.has(item.id)).map(item => ({ id: item.id, offsetKm: this.offsets.get(item.id)!, ...this.seaOf(item.id) })); }
+			private seaOf(id: string): Pick<RegionPlacement, 'sea'> { const sea = this.seas.get(id); return sea && sea !== 'open' && sea !== request.seas?.[0] ? { sea } : {}; }
 			onOpen(): void {
 				const el = this.contentEl, [width, height] = request.groundKm, km = (v: number) => (Math.round(v * 10) / 10).toLocaleString(), one = request.items.length === 1;
 				// What an item takes up of the ground at a place: its own kilometres, or on a World's atlas its frame there.
 				const sizeOf = (item: RegionPlacementRequest['items'][number], offset: [number, number]): [number, number] => request.frame?.(item.childKm, offset[1]) ?? item.childKm;
 				this.modalEl.addClass('saga-maps-placement-modal'); this.titleEl.setText(request.scale === 'world' ? 'Place existing continents' : request.scale === 'continent' ? 'Place existing countries and regions' : 'Place existing regions');
 				if (request.scale === 'world') el.createEl('p', { text: `${request.country} is generated around ${one ? 'a continent map that already exists' : 'continent maps that already exist'}: each keeps its map exactly as it is, at its true size, and is a pinned continent of the world, linked to its map. Drag one, or enter its distance from the west and north edge of the atlas (${km(width)} km round the equator, ${km(height)} km from pole to pole). The atlas stretches towards the poles: a continent placed farther north or south is drawn wider, and is the same size on the ground. It cannot cross the atlas’s edge or lie at a pole. Land, ocean and climate are generated around ${one ? 'it' : 'them'}.` });
-				else if (request.scale === 'continent') el.createEl('p', { text: `${request.country} is generated around ${one ? 'a country or region map that already exists' : 'country and region maps that already exist'}: each keeps its map exactly as it is, at its true size, and is a pinned country or direct region of the continent, linked to its map. A region placed here belongs to the continent itself, with no country between. Drag one, or enter its distance from the west and north edge of the continent’s own ground (${km(width)} × ${km(height)} km). Coast, relief, rivers and the other countries and regions are generated around ${one ? 'it' : 'them'}; where one has a sea, the ocean is brought to it.` });
-				else el.createEl('p', { text: `${request.country} is generated around ${one ? 'a region map that already exists' : 'region maps that already exist'}: each keeps its map exactly as it is, at its true size, and is a pinned region of the country, linked to its map. Drag a region, or enter its distance from the west and north edge of the country’s own ground (${km(width)} × ${km(height)} km). Coast, border, relief, rivers and the other regions are generated around ${one ? 'it' : 'them'}; where a region has a sea, the country’s sea is brought to it.` });
+				else if (request.scale === 'continent') el.createEl('p', { text: `${request.country} is generated around ${one ? 'a country or region map that already exists' : 'country and region maps that already exist'}: each keeps its map exactly as it is, at its true size, and is a pinned country or direct region of the continent, linked to its map. A region placed here belongs to the continent itself, with no country between. Drag one, or enter its distance from the west and north edge of the continent’s own ground (${km(width)} × ${km(height)} km). Coast, relief, rivers and the other countries and regions are generated around ${one ? 'it' : 'them'}; where one has a sea, the ocean is brought to it, unless you make it an inland sea or a large lake.` });
+				else el.createEl('p', { text: `${request.country} is generated around ${one ? 'a region map that already exists' : 'region maps that already exist'}: each keeps its map exactly as it is, at its true size, and is a pinned region of the country, linked to its map. Drag a region, or enter its distance from the west and north edge of the country’s own ground (${km(width)} × ${km(height)} km). Coast, border, relief, rivers and the other regions are generated around ${one ? 'it' : 'them'}; ${request.landlocked ? 'where a region has a sea, it becomes an inland sea of the country, or a large lake if you choose that' : 'where a region has a sea, the country’s sea is brought to it, unless you make it an inland sea or a large lake'}.` });
 				const svg = el.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'svg'); el.appendChild(svg);
 				svg.setAttribute('class', 'saga-maps-placement-preview'); svg.setAttribute('viewBox', `0 0 ${width} ${height}`); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Regions in the country’s own ground');
 				const shape = (parent: Element, tag: string, cls: string, attributes: Record<string, string> = {}) => { const node = el.ownerDocument.createElementNS('http://www.w3.org/2000/svg', tag); node.setAttribute('class', cls); for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value); parent.appendChild(node); return node; };
@@ -115,6 +161,8 @@ export function placeRegionMaps(app: App, request: RegionPlacementRequest): Prom
 				for (const item of request.items) {
 					const row = new Setting(el).setName(item.title).setDesc(`${km(item.childKm[0])} × ${km(item.childKm[1])} km. Kilometres from the west and from the north edge.`);
 					const inputs: HTMLInputElement[] = [];
+					if (request.seas?.length && item.coast) row.addDropdown(select => { for (const kind of request.seas!) select.addOption(kind, SEA_LABELS[kind]); select.setValue(this.seas.get(item.id) ?? request.seas![0]!).onChange(value => { this.seas.set(item.id, value as SeaKind); this.update(); });
+						select.selectEl.setAttribute('aria-label', `${item.title}: what its sea is here`); this.refresh.push(() => { select.selectEl.disabled = this.left.has(item.id); }); });
 					for (const axis of [0, 1] as const) row.addText(text => { text.inputEl.type = 'number'; text.inputEl.min = '0'; text.inputEl.step = '1'; text.inputEl.setAttribute('aria-label', `${item.title}: kilometres from the ${axis ? 'north' : 'west'} edge`); inputs.push(text.inputEl);
 						text.onChange(value => { const next = [...this.offsets.get(item.id)!] as [number, number]; next[axis] = Number(value); if (Number.isFinite(next[axis])) { this.offsets.set(item.id, next); this.update(text.inputEl); } }); });
 					if (!item.held) row.addToggle(toggle => { toggle.setValue(true).setTooltip('Place this region in the country').onChange(value => { if (value) this.left.delete(item.id); else this.left.add(item.id); this.update(); }); });
@@ -160,13 +208,14 @@ export function chooseMapLocation(app: App, plugin: SagaPlugin, paths?: readonly
 }
 
 /** A map-owned name for an unlinked object. It changes this map only: nothing is written to Lore. */
-export function requestMapName(app: App, current: string): Promise<string | null> {
+/** `others` are the other maps that show the same place, which take the name too. */
+export function requestMapName(app: App, current: string, others: readonly string[] = []): Promise<string | null> {
 	return new Promise(resolve => {
 		class Rename extends Modal {
 			private accepted: string | null = null;
 			private value = current;
 			onOpen(): void {
-				this.titleEl.setText('Rename'); this.contentEl.createEl('p', { text: 'This name belongs to the map and creates no note.' });
+				this.titleEl.setText('Rename'); this.contentEl.createEl('p', { text: others.length ? `Also used on every other map that shows this place: ${others.join(', ')}. No note is created.` : 'This name belongs to the map and creates no note.' });
 				const accept = () => { const name = this.value.trim(); if (validMapName(name)) { this.accepted = name; this.close(); } };
 				new Setting(this.contentEl).setName('Name').addText(text => { text.setValue(current).onChange(value => { this.value = value; }); text.inputEl.maxLength = MAP_NAME_MAX; text.inputEl.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); accept(); } }); window.setTimeout(() => text.inputEl.select()); });
 				new Setting(this.contentEl).addButton(button => button.setButtonText('Cancel').onClick(() => this.close())).addButton(button => button.setButtonText('Rename').onClick(accept));

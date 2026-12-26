@@ -5,8 +5,8 @@ import { buildGeographyEdit, GeographyService, geographyType, readGeographyField
 import { loreTypeResolver, resolveLoreType, type LoreTypeCatalog } from '../../lore/types/lore-type-identity';
 import { LoreApplicabilityPreparation } from '../../lore/lore-preparation';
 import { type EffectiveLoreIndex, type LoreIndexChange } from '../../lore/lore-index';
-import { areaKind, emptyMap, isEmptySettlementMap, mapId, serializeMapRecord, type MapDocument, type MapGeometry, type MapPoint, type PlacementState } from '../maps-model';
-import { MapsStorage, type MapRecordSnapshot, type MapSnapshot } from '../storage/maps-storage';
+import { areaKind, emptyMap, isEmptyLandscapeMap, isEmptySettlementMap, mapId, serializeMapRecord, type MapDocument, type MapGeometry, type MapPoint, type MapScale, type PlacementState } from '../maps-model';
+import { MapsStorage, type MapRecordSnapshot, type MapSnapshot, type SharedNote } from '../storage/maps-storage';
 import { type MapsOwnerResolution, type MapsOwnerScope } from '../storage/maps-owner';
 import { compatibleLocationKinds, placeMapArea, placeMapObject, proposeMapParent } from './maps-placement';
 import { reconcileRouteLocations } from '../routes/maps-route-updates';
@@ -64,7 +64,7 @@ export interface StandaloneConfiguration extends StandaloneChoice { recipe: City
 export interface CityCreationOptions {
 	/** Explicit image-to-procedural conversion; ordinary creation never replaces a primary. */
 	replaceImage?: MapSnapshot<ImageMapDocument>;
-	/** The Location's empty City or Village primary (`isEmptySettlementMap`), opened from its Location before any source was chosen:
+	/** The Location's empty primary (`isEmptySettlementMap`, `isEmptyLandscapeMap`), opened from its Location before any source was chosen:
 	 * generated in place, keeping its identity. */
 	replaceEmpty?: MapSnapshot;
 	/** Absent: include countryside. */ surroundings?: boolean;
@@ -73,6 +73,12 @@ export interface CityCreationOptions {
 	reviewVillageProfile?: (request: VillageProfileRequest) => Promise<VillageRecord | null>;
 }
 
+/** The Location's empty Region, Country or Continent map may be filled as its child map: still exactly the one reviewed, and of the scale its Kind asks for. */
+function fillable(existing: MapRecordSnapshot | null, empty: MapSnapshot, scale: MapScale | null | undefined): void {
+	if (!existing || existing.path !== empty.path || existing.content !== empty.content || !isEmptyLandscapeMap(existing.document)) throw new Error('This map changed before generation. Reload and review; nothing was created.');
+	if (existing.document.scale !== scale) throw new Error(`This Location’s empty map was made for a ${existing.document.scale}, which its Kind no longer is. Delete that empty map, then generate the child map again; nothing was created.`);
+}
+function keepIdentity(input: MapDocument, empty: MapSnapshot): void { input.mapId = empty.document.mapId; input.revision = empty.document.revision; input.views = structuredClone(empty.document.views); }
 /** Location kinds a semantic V2 area may stand for; an unset kind is left for the author to decide. */
 const SEMANTIC_AREA_LORE_KINDS: readonly unknown[] = ['Region', 'Natural feature', 'Site'];
 
@@ -81,6 +87,8 @@ export interface PlacementIntent<D extends MapRecord = MapDocument> {
 	point: MapPoint; state: Exclude<PlacementState, 'unplaced'>; parentPath: string; parentToken: string; conflicts: string[];
 	catalogSnapshot: string;
 	geometry?: MapGeometry;
+	/** The note's Kind, and the other notes of this place the author agreed to replace on the maps that show it. */
+	kind?: string; replaces?: ReadonlyMap<string, string>;
 }
 export interface PlacementProposal { paths: string[]; reason?: string; }
 
@@ -174,6 +182,30 @@ export class MapsLoreService {
 		}), doc.locationPath);
 		return proposal.status === 'ready' ? { paths: [proposal.path] } : { paths: proposal.paths, reason: proposal.reason };
 	}
+	/** Where this place's note would hang. A place that other maps show too keeps the Parent its note has: linking says which place it is, not what it belongs to. */
+	async proposalFor(expected: MapRecordSnapshot, file: TFile, point: MapPoint, objectId?: string): Promise<PlacementProposal> {
+		const kept = await this.keptParent(expected, file, objectId); return kept ? { paths: [kept] } : this.proposal(expected, file, point);
+	}
+	private async keptParent(expected: MapRecordSnapshot, file: TFile, objectId?: string): Promise<string | null> {
+		const doc = expected.document, object = objectId ? doc.objects.find(item => item.id === objectId) : undefined;
+		if (!isGeneratedMap(doc) || !object?.geometry || object.lorePath || areaRole(doc, object.id) === 'administrative' || (await this.storage.reviewNote(this.ownerOf(), expected as MapSnapshot, object.id)).length < 2) return null;
+		const parent = readGeographyField(await this.preparation.readAuthoritative(file), 'parent');
+		return parent.state === 'valid' && parent.value ? this.app.metadataCache.getFirstLinkpathDest(String(parent.value).slice(2, -2), file.path)?.path ?? null : null;
+	}
+	private ownerOf(): MapsOwnerScope { const { owner } = this.current(); if (owner.status !== 'ready') throw new Error('Map owner scope changed.'); return owner.owner; }
+	/** What linking this note to the place meets on every map that shows it, this map first. Without a note, what taking the present one away meets. Read only. */
+	async reviewNote(owner: MapsOwnerScope, expected: MapRecordSnapshot, objectId: string, path?: string): Promise<SharedNote[]> {
+		if (!isGeneratedMap(expected.document)) return [];
+		const file = path ? this.app.vault.getAbstractFileByPath(path) : null, kind = file instanceof TFile ? readGeographyField(await this.preparation.readAuthoritative(file), 'kind') : null;
+		return this.storage.reviewNote(owner, expected as MapSnapshot, objectId, path, kind?.state === 'valid' ? String(kind.value) : undefined);
+	}
+	/** Completes a link that only some of the maps showing this place have, or settles which of two notes it has. Only the maps are written; the note stays as it is. */
+	async shareNote(owner: MapsOwnerScope, expected: MapSnapshot, objectId: string, path: string, replaces: ReadonlyMap<string, string>, canProceed: () => boolean): Promise<MapSnapshot> {
+		const valid = this.linkScope(owner, canProceed), file = this.app.vault.getAbstractFileByPath(path); if (!(file instanceof TFile)) throw new Error('Location Lore is missing. Restore it or unlink the association.');
+		await this.geography.eligible(file);
+		const source = await this.preparation.readAuthoritative(file), guard = this.preparation.guardAuthoritative(file, source), kind = readGeographyField(source, 'kind');
+		return this.storage.shareNote(owner, expected, { objectId, lorePath: path, replaces, ...(kind.state === 'valid' ? { kind: String(kind.value) } : {}) }, () => valid() && guard());
+	}
 	async prepare<D extends MapRecord>(owner: MapsOwnerScope, expected: MapSnapshot<D>, file: TFile, point: MapPoint, state: 'generated' | 'pinned', objectId?: string, chosenParent?: string, areaGeometry?: MapGeometry): Promise<PlacementIntent<D>> {
 		const generated = isGeneratedMap(expected.document) ? expected.document : null;
 		if (!generated && state !== 'pinned') throw new Error('Image maps require manually pinned placement.');
@@ -196,7 +228,8 @@ export class MapsLoreService {
 		const divisions = role === 'semantic' ? (generated ? areasLayer(generated)?.areas.administrative ?? [] : expected.document.objects.filter(o => o.areaRole === 'administrative').map(o => o.id)).flatMap(id => { const path = expected.document.objects.find(object => object.id === id)?.lorePath; return path && path !== file.path ? [path] : []; }) : [];
 		// Image coordinates do not establish semantic parenthood. Keep an existing
 		// validated parent; a missing parent still uses the explicit ordinary review.
-		const proposal: PlacementProposal = !generated && !areaGeometry && existingParent ? { paths: [existingParent] } : areaGeometry ? { paths: [expected.document.locationPath, ...divisions] } : this.proposal(expected, file, point);
+		const kept = existingParent ? await this.keptParent(expected, file, objectId) : null;
+		const proposal: PlacementProposal = kept ? { paths: [kept] } : !generated && !areaGeometry && existingParent ? { paths: [existingParent] } : areaGeometry ? { paths: [expected.document.locationPath, ...divisions] } : this.proposal(expected, file, point);
 		if (!chosenParent && !areaGeometry && proposal.paths.length !== 1) throw new Error(proposal.reason ?? 'Choose the parent explicitly.');
 		const parentPath = chosenParent ?? (areaGeometry && existingParent && proposal.paths.includes(existingParent) ? existingParent : proposal.paths[0]!);
 		if (!proposal.paths.includes(parentPath)) throw new Error('Choose a disclosed containing parent.');
@@ -220,7 +253,7 @@ export class MapsLoreService {
 		if (existing?.geometry && JSON.stringify(existing.geometry) !== JSON.stringify(areaGeometry ?? { type: 'point', point })) conflicts.push(`Replace the existing ${existing.placementState} placement.`);
 		if (state === 'generated' && !areaGeometry && existingParent && existingParent !== parentPath) throw new Error('Auto-placement cannot change an existing parent. Use intentional manual placement.');
 		const intent = { owner, expected, objectId: existing?.id ?? objectId ?? mapId('object'), file, source, stored, point, state, parentPath, parentToken: parent.token, conflicts,
-			catalogSnapshot: JSON.stringify(current.catalog), ...(areaGeometry ? { geometry: structuredClone(areaGeometry) } : {}) };
+			catalogSnapshot: JSON.stringify(current.catalog), ...(childKind.state === 'valid' ? { kind: String(childKind.value) } : {}), ...(areaGeometry ? { geometry: structuredClone(areaGeometry) } : {}) };
 		if (areaGeometry && generated) placeMapArea(generated, intent.objectId, file.path, areaGeometry, state);
 		return intent;
 	}
@@ -259,7 +292,7 @@ export class MapsLoreService {
 				if (!validScope()) throw new Error('Placement cancelled or scope changed before map save.');
 				// The proposal clones this intent's document and the ordinary source gate
 				// refuses mode changes, so the returned snapshot retains D.
-				return await this.storage.saveRecordLocked(intent.owner, intent.expected, next, validScope) as MapSnapshot<D>;
+				return await this.storage.saveRecordLocked(intent.owner, intent.expected, next, validScope, undefined, { kind: intent.kind, replaces: intent.replaces }) as MapSnapshot<D>;
 			} catch (error) {
 				const failures: string[] = [];
 				try { await this.storage.restoreLocked(intent.expected, attemptedContent); } catch (failure) { failures.push(String(failure)); }
@@ -282,7 +315,7 @@ export class MapsLoreService {
 	/** A new Location note with no map binding, for the Atlas, whose reference is written separately once it is placed or linked. */
 	createLocation(input: SourceIndependentLoreInput, context: () => LoreCreationContext, canProceed: () => boolean): Promise<TFile> { return createLoreInScope(this.app, this.index, input, context, canProceed); }
 	async promote<D extends MapRecord>(owner: MapsOwnerScope, expected: MapSnapshot<D>, objectId: string, input: SourceIndependentLoreInput,
-		context: () => LoreCreationContext, canProceed: () => boolean, newPoint?: MapPoint): Promise<{ file: TFile; snapshot: MapSnapshot<D> | null; repair?: string }> {
+		context: () => LoreCreationContext, canProceed: () => boolean, newPoint?: MapPoint, /** Notes of this place on other maps the author agreed to replace. */ replaces?: ReadonlyMap<string, string>): Promise<{ file: TFile; snapshot: MapSnapshot<D> | null; repair?: string }> {
 		const object = expected.document.objects.find(item => item.id === objectId);
 		const generated = isGeneratedMap(expected.document) ? expected.document : null;
 		const area = !!object && (!!generated && !!areaKind(generated.scale) && object.kind === areaKind(generated.scale) && object.geometry?.type === 'polygon'
@@ -296,6 +329,7 @@ export class MapsLoreService {
 			const intent = area ? await this.prepareArea(owner, expected, file, objectId, object.placementState === 'pinned' ? 'pinned' : 'generated')
 				: await this.prepare(owner, expected, file, point, 'pinned', objectId);
 			if (intent.conflicts.length) throw new Error('The new note has a parent/kind conflict. Review and link the surviving note explicitly.');
+			if (replaces) intent.replaces = replaces;
 			const snapshot = await this.commit<MapRecord>(intent, true, canProceed); if (!snapshot) throw new Error('Binding cancelled after creation.');
 			return { file, snapshot: snapshot as MapSnapshot<D> };
 		} catch (error) { return { file, snapshot: null, repair: `Location created at ${file.path}; its map binding is incomplete. Use Link existing Location on the same feature to repair. ${error instanceof Error ? error.message : 'Binding failed.'}` }; }
@@ -383,7 +417,7 @@ export class MapsLoreService {
 		const parent = held ? await this.stored(owner, held.parentMapId) : null; if (!held || !parent) throw new Error('This map’s geography is not linked to a parent map that can be read.');
 		const saved = await this.storage.propagateChild(owner, parent, leaf, valid); return { snapshot: saved.child, places: saved.places };
 	}
- private async imageAreaChildMap(owner: MapsOwnerScope, expected: MapSnapshot<ImageMapDocument>, objectId: string, create: boolean, seed: string, options: GenerationOptions, canProceed: () => boolean): Promise<MapSnapshot<ImageMapDocument>> {
+ private async imageAreaChildMap(owner: MapsOwnerScope, expected: MapSnapshot<ImageMapDocument>, objectId: string, create: boolean, seed: string, options: GenerationOptions, canProceed: () => boolean, empty?: MapSnapshot): Promise<MapSnapshot<ImageMapDocument>> {
   const current=this.current(), catalog=JSON.stringify(current.catalog), doc=expected.document, object=doc.objects.find(o=>o.id===objectId);
   if(current.owner.status!=='ready'||JSON.stringify(current.owner.owner)!==JSON.stringify(owner))throw new Error('Map owner scope changed.');
   const loaded=await this.storage.loadRecord(owner,doc.mapId);if(loaded.path!==expected.path||loaded.content!==expected.content)throw new Error('Parent map changed. Reload and review.');
@@ -398,17 +432,19 @@ export class MapsLoreService {
   const existing=await this.storage.primaryRecord(owner,file.path);
   if(!valid())throw new Error('Child action cancelled or scope changed.');
   if(!create){if(!existing)throw new Error('No primary map exists for this Location.');return this.storage.bindChild(owner,expected,objectId,existing,valid);}
-  if(existing)throw new Error('This Location already has a primary map. Bind the existing map instead.');
+  if(empty)fillable(existing,empty,scaleForLocation(kind.value));
+  else if(existing)throw new Error('This Location already has a primary map. Bind the existing map instead.');
   const nativeSource=this.storage.imageSourceGuard(owner,doc.image);
   try {
    const boundary=imageAreaChildBoundary(doc,objectId),proof=await readMapImage(this.app.vault,owner,doc.image);
    const input=emptyMap(boundary.scale,{kind:owner.kind,id:owner.id},file.path,seed),config=input.generator.v2!;
+   if(empty)keepIdentity(input,empty);
    config.recipe.extent={widthKm:boundary.transform.childKm[0],heightKm:boundary.transform.childKm[1]};
-   if(config.recipe.scale==='country'||config.recipe.scale==='continent')delete config.recipe.size;
+   if(config.recipe.scale!=='world'&&config.recipe.scale!=='city')delete config.recipe.size;
    config.authoredBoundary={polygons:boundary.polygons,extent:[...boundary.transform.childKm]};
    const proceed=()=>valid()&&proof.current()&&nativeSource.current();if(!proceed())throw new Error('Image changed before child generation.');
    const generated=await generateMap(input,planRegeneration(input,{requested:mapLayerKinds(input),seed}),options);
-   return await this.storage.createChild(owner,expected,objectId,generated,proceed);
+   return await(empty?this.storage.convertImageChild(owner,expected,objectId,empty,generated,proceed):this.storage.createChild(owner,expected,objectId,generated,proceed));
   } finally {nativeSource.release();}
 
  }
@@ -416,7 +452,7 @@ export class MapsLoreService {
 	async childMap(owner: MapsOwnerScope, expected: MapSnapshot, objectId: string, create: boolean, seed: string, options: GenerationOptions, canProceed: () => boolean, city?: CityCreationOptions): Promise<MapSnapshot>;
 	async childMap(owner: MapsOwnerScope, expected: MapSnapshot<ImageMapDocument>, objectId: string, create: boolean, seed: string, options: GenerationOptions, canProceed: () => boolean, city?: CityCreationOptions): Promise<MapSnapshot<ImageMapDocument>>;
 	async childMap(owner: MapsOwnerScope, expectedRecord: MapRecordSnapshot, objectId: string, create: boolean, seed: string, options: GenerationOptions, canProceed: () => boolean, city: CityCreationOptions = {}): Promise<MapRecordSnapshot> {
-		if (isImageMap(expectedRecord.document)) return this.imageAreaChildMap(owner, expectedRecord as MapSnapshot<ImageMapDocument>, objectId, create, seed, options, canProceed);
+		if (isImageMap(expectedRecord.document)) return this.imageAreaChildMap(owner, expectedRecord as MapSnapshot<ImageMapDocument>, objectId, create, seed, options, canProceed, city.replaceEmpty);
 		const expected = expectedRecord as MapSnapshot;
 		const current = this.current(), catalog = JSON.stringify(current.catalog);
 		const loaded = await this.storage.load(owner, expected.document.mapId);
@@ -434,7 +470,8 @@ export class MapsLoreService {
 		const existingRecord = await this.storage.primaryRecord(owner, file.path);
 		if (existingRecord && isImageMap(existingRecord.document) && (!city.replaceImage || existingRecord.path !== city.replaceImage.path || existingRecord.content !== city.replaceImage.content)) throw new Error('This Location has an image primary map. Open it to change its source.');
 		if (city.replaceImage && (!existingRecord || !isImageMap(existingRecord.document) || existingRecord.document.mapId !== city.replaceImage.document.mapId)) throw new Error('The image primary changed before conversion.');
-		if (city.replaceEmpty && (!existingRecord || existingRecord.path !== city.replaceEmpty.path || existingRecord.content !== city.replaceEmpty.content || !isEmptySettlementMap(existingRecord.document))) throw new Error('This map changed before generation. Reload and review; nothing was created.');
+		const landscape = !!city.replaceEmpty && isEmptyLandscapeMap(city.replaceEmpty.document);
+		if (city.replaceEmpty && !landscape && (!existingRecord || existingRecord.path !== city.replaceEmpty.path || existingRecord.content !== city.replaceEmpty.content || !isEmptySettlementMap(existingRecord.document))) throw new Error('This map changed before generation. Reload and review; nothing was created.');
 		const replaced = city.replaceImage ?? city.replaceEmpty;
 		const existing = existingRecord && !isImageMap(existingRecord.document) && !city.replaceEmpty ? existingRecord as MapSnapshot : null;
 		const kind = readGeographyField(source, 'kind');
@@ -443,7 +480,8 @@ export class MapsLoreService {
 		// Kind is Lore's: a map object's own kind never makes a place a City.
 		const isCity = kind.state === 'valid' && kind.value === 'City', isVillage = kind.state === 'valid' && kind.value === 'Village';
 		if (city.replaceImage && (!isCity && !isVillage || isVillage !== (city.replaceImage.document.settlement === 'village'))) throw new Error('Location Kind no longer agrees with this image settlement map. Review Geography before converting it.');
-		if (city.replaceEmpty && (!isCity && !isVillage || isVillage !== isVillageMap(city.replaceEmpty.document))) throw new Error('Location Kind no longer agrees with this map. Review Geography, then open the map again from the Location.');
+		if (landscape) fillable(existingRecord, city.replaceEmpty!, isCity || isVillage ? 'city' : childScale);
+		if (city.replaceEmpty && !landscape && (!isCity && !isVillage || isVillage !== isVillageMap(city.replaceEmpty.document))) throw new Error('Location Kind no longer agrees with this map. Review Geography, then open the map again from the Location.');
 		if (isVillage && readGeographyField(parentSource, 'kind').value !== 'Region') throw new Error('A Village child map needs Region Kind in its parent Location Lore. Review Geography first; nothing was changed.');
 		// A Village map is anchored the same way, on a Village placed as a point there (Village Stage 2).
 		if (isVillage && (expected.document.generator.id !== 'region-v2' || object.geometry?.type !== 'point' || !expected.document.layers.length)) throw new Error('A Village map is generated from a Village placed as a point on a generated Region V2 map. Open the Region map that holds this Village and create its map there.');
@@ -464,6 +502,7 @@ export class MapsLoreService {
 		if (existing) throw new Error('This Location already has a primary map. Bind the existing map instead.');
 		const retainImage = (input: MapDocument) => {
 			if (!replaced) return;
+			if (landscape) { keepIdentity(input, city.replaceEmpty!); return; }
 			const overlays = input.views[0]?.overlays;
 			input.mapId = replaced.document.mapId; input.revision = replaced.document.revision;
 			input.objects.push(...structuredClone(replaced.document.objects));

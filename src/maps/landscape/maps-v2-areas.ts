@@ -5,7 +5,7 @@ import { hash, random } from '../maps-primitives';
 import { smoothstep } from './maps-v2-fields';
 import { inside, meshCorners, signedArea, type PolygonArea, type SimulationMesh } from './maps-v2-mesh';
 import { divisionCapacity, divisionCount, v2Dependencies, v2LayerKey, v2AreaGrowthKey } from './maps-v2-recipe';
-import { naturalDivisions } from './maps-v2-borders';
+import { besideGiven, naturalDivisions } from './maps-v2-borders';
 import { worldDivisions } from './maps-world-areas';
 import { validAreas, polygonsOverlap } from './maps-v2-validation';
 import { supportedChildFrame } from './maps-v2-child-frame';
@@ -123,10 +123,16 @@ export function generatedFeature(doc: MapDocument, objectId: string): boolean {
 	const object = doc.objects.find(o => o.id === objectId);
 	return !!object && areaRole(doc, objectId) === 'semantic' && object.origin === 'generated' && object.placementState === 'generated' && !object.lorePath && !((object.feature === 'forest' || object.feature === 'mountain') && object.name) && !doc.childMaps.some(binding => binding.objectId === objectId);
 }
+/** The part of a forest, range or other natural area of the parent that lies in a child's area, as an anchor of link contract 2. A Lore-linked one is a `location`, as it always was. */
+export const NATURAL_AREA = 'natural-area';
+/** Begins the object ID of an area in which a forest or range of a child map that existed first goes on: `continued-<child map>-<its object there>`. */
+export const CONTINUED_AREA = 'continued-';
+/** The natural areas child maps were handed. */
+const sharedNaturalAreas = (doc: MapDocument): Set<string> => new Set(doc.childMaps.flatMap(b => b.continuity?.mode === 'linked' ? b.continuity.inheritedFeatureRefs.flatMap(r => r.type === NATURAL_AREA && r.source.featureId ? [r.source.featureId] : []) : []));
 /** Removes those areas and their objects; needs no mesh. `preserveForests` also keeps loose Mountain areas, which share
  * Forest's Locations-only lifecycle. Returns how many were removed. */
-export function dropGeneratedFeatures(doc: MapDocument, preserveForests = false): number {
-	const layer = areasLayer(doc), loose = layer ? layer.areas.semantic.map(area => area.objectId).filter(id => generatedFeature(doc, id) && !(preserveForests && ['forest', 'mountain'].includes(doc.objects.find(o => o.id === id)?.feature ?? ''))) : []; if (!layer || !loose.length) return 0;
+export function dropGeneratedFeatures(doc: MapDocument, preserveForests = false, /** The mesh stays: areas child maps were handed stay with it, so that they need no review. */ sameMesh = false): number {
+	const shared = sameMesh ? sharedNaturalAreas(doc) : new Set<string>(), layer = areasLayer(doc), loose = layer ? layer.areas.semantic.map(area => area.objectId).filter(id => generatedFeature(doc, id) && !shared.has(id) && !(preserveForests && ['forest', 'mountain'].includes(doc.objects.find(o => o.id === id)?.feature ?? ''))) : []; if (!layer || !loose.length) return 0;
 	const gone = new Set(loose); layer.areas.semantic = layer.areas.semantic.filter(area => !gone.has(area.objectId)); doc.objects = doc.objects.filter(o => !gone.has(o.id)); layer.revision++;
 	return loose.length;
 }
@@ -259,6 +265,14 @@ export function setAreaCells(doc: MapDocument, edit: AreaEdit): string[] {
 	}
 	return [...changed];
 }
+/** An author's change of areas. Locations and roads read only which land belongs to which administrative area. Where that stays as it was, as when a forest is drawn, reshaped or removed,
+ * whatever was current on the areas stays current. */
+export function editAreas<T>(doc: MapRecord, edit: () => T): T {
+	const read = () => { const layer = isImageMap(doc) ? undefined : areasLayer(doc); return layer && { id: layer.id, revision: layer.revision, division: JSON.stringify([layer.areas.siteCount, layer.areas.owner, layer.areas.administrative]) }; };
+	const before = read(), result = edit(), after = read();
+	if (!isImageMap(doc) && before && after && before.division === after.division) for (const layer of doc.layers) for (const reference of layer.dependsOn) if (reference.layerId === before.id && reference.revision === before.revision) reference.revision = after.revision;
+	return result;
+}
 /** Clears an area's footprint. The object keeps its identity, Lore and child-map bindings and becomes Unplaced; an
  * administrative area's cells return to undivided land. `remove` deletes an object that has nothing bound to it.
  * This needs no mesh, so it also works on a layer that is waiting for a re-fit. */
@@ -358,16 +372,22 @@ export function refitAreas(doc: MapDocument, given: readonly GivenArea[] = []): 
 /** Multi-source growth over the land that no kept area owns. Seeds are spread by farthest-point choice from a seeded
  * start; each division then claims the cheapest unclaimed neighbour, where entering high ground or a cell that carries
  * a large river costs more, so borders tend to settle on ranges and rivers. Land the growth cannot reach (an island)
- * joins the nearest division, which is how a division comes to have several parts. */
-function growDivisions(doc: MapDocument, g: Ground, owner: readonly number[], count: number, key: string): number[][] {
+ * joins the nearest division, which is how a division comes to have several parts. `given` areas (child maps that existed first)
+ * are divisions already: the seeds are spread around them too, so that several divisions share the border of each. */
+function growDivisions(doc: MapDocument, g: Ground, owner: readonly number[], count: number, key: string, given: readonly (readonly number[])[] = []): number[][] {
 	const e = doc.layers.find(l => l.kind === 'elevation')?.simulation, w = doc.layers.find(l => l.kind === 'water')?.simulation, n = g.mesh.sites.length;
 	if (e?.kind !== 'elevation' || w?.kind !== 'drainage' || e.heights.length !== n || w.accumulation.length !== n) throw new Error('Divisions require current elevation and water. Regenerate those layers first.');
 	const recipe = doc.generator.v2!.recipe, aspect = recipe.extent.widthKm / recipe.extent.heightKm, rng = random(key), sites = g.mesh.sites;
 	const free = owner.map((k, i) => k < 0 && g.mask[i]! > 0), cells = free.flatMap((v, i) => v ? [i] : []), touching = edgeNeighbours(g.mesh); if (!cells.length || count < 1) return [];
 	const apart = (a: number, b: number) => Math.hypot((sites[a]![0] - sites[b]![0]) * aspect, sites[a]![1] - sites[b]![1]);
-	const rough = sites.map(() => .8 + rng() * .4), seeds = [cells[Math.floor(rng() * cells.length)]!], nearest = cells.map(i => apart(i, seeds[0]!));
+	const rough = sites.map(() => .8 + rng() * .4), seeds = given.length ? [] : [cells[Math.floor(rng() * cells.length)]!], nearest = cells.map(i => given.length ? Infinity : apart(i, seeds[0]!));
+	const wanted = cells.map(() => 1);
+	for (const area of given) {
+		const held = new Set(area), edge = area.filter(i => touching[i]!.some(j => !held.has(j))), seat = besideGiven(area.length, cells.length / count, aspect / n);
+		cells.forEach((i, k) => { const { far, close } = seat(edge.reduce((least, j) => Math.min(least, apart(i, j)), Infinity)); nearest[k] = Math.min(nearest[k]!, far); wanted[k] = Math.max(wanted[k]!, close); });
+	}
 	while (seeds.length < Math.min(count, cells.length)) {
-		let best = 0; for (let k = 1; k < cells.length; k++) if (nearest[k]! * rough[cells[k]!]! > nearest[best]! * rough[cells[best]!]!) best = k;
+		let best = 0; for (let k = 1; k < cells.length; k++) if (nearest[k]! * rough[cells[k]!]! * wanted[k]! > nearest[best]! * rough[cells[best]!]! * wanted[best]!) best = k;
 		const seed = cells[best]!; seeds.push(seed); cells.forEach((i, k) => { const d = apart(i, seed); if (d < nearest[k]!) nearest[k] = d; });
 	}
 	const top = w.accumulation.reduce((max, a) => a > max ? a : max, 0) || 1;
@@ -395,12 +415,12 @@ function sameGround(a: Ground, b: Ground): boolean {
 }
 /** A Continent's free land divided along its geography: rivers, lakes, watersheds, ranges, voids and the coast decide where
  * two of its areas meet (`maps-v2-borders.ts`). */
-function growNatural(doc: MapDocument, g: Ground, owner: readonly number[], count: number, key: string): number[][] {
+function growNatural(doc: MapDocument, g: Ground, owner: readonly number[], count: number, key: string, given: readonly (readonly number[])[] = []): number[][] {
 	const data = (kind: string) => doc.layers.find(l => l.kind === kind)?.simulation, e = data('elevation'), w = data('water'), r = data('rivers'), c = data('climate'), n = g.mesh.sites.length;
 	if (e?.kind !== 'elevation' || w?.kind !== 'drainage' || r?.kind !== 'rivers' || c?.kind !== 'climate' || e.heights.length !== n || w.receiver.length !== n || r.siteCount !== n || c.moisture.length !== n) throw new Error('Countries and Regions follow the Continent’s relief, water, rivers and climate. Regenerate those layers first.');
-	const recipe = doc.generator.v2!.recipe;
+	const { recipe, inherited } = doc.generator.v2!;
 	return naturalDivisions({ mesh: g.mesh, touching: edgeNeighbours(g.mesh), mask: g.mask, aspect: recipe.extent.widthKm / recipe.extent.heightKm, heights: e.heights, receiver: w.receiver, lakes: w.lakes, rivers: { paths: r.paths, flow: r.flow }, climate: c },
-		owner.map((k, i) => k < 0 && g.mask[i]! > 0), count, key);
+		owner.map((k, i) => k < 0 && g.mask[i]! > 0), count, key, !!inherited && (inherited.contract ?? 1) === 1, given);
 }
 /** A World's free land divided among its Continents (`maps-world-areas.ts`): by landmass, by relief where a landmass is
  * shared, and by nearness for the islands off their coasts. */
@@ -409,10 +429,34 @@ function growContinents(doc: MapDocument, g: Ground, owner: readonly number[], c
 	if (e?.kind !== 'elevation' || e.heights.length !== g.mesh.sites.length) throw new Error('Continents follow the World’s land and relief. Regenerate those layers first.');
 	return worldDivisions({ mesh: g.mesh, touching: edgeNeighbours(g.mesh), heights: e.heights }, owner.map((k, i) => k < 0 && g.mask[i]! > 0), count, key);
 }
-/** Count targets use real cell area, including owned inland lakes; surrounding foreign ground is excluded. */
+/** Which of a map's lakes are large ones: its own, and what it holds of those its parent has (`maps-v2-waters.ts`). */
+export function largeLakes(doc: MapDocument): number[] {
+	const d = doc.layers.find(l => l.kind === 'boundary')?.simulation, w = doc.layers.find(l => l.kind === 'water')?.simulation; if (d?.kind !== 'domain' || w?.kind !== 'drainage') return [];
+	const handed = new Set((doc.generator.v2?.inherited?.anchors ?? []).flatMap(anchor => typeof anchor.attributes?.level === 'number' ? [anchor.ref.id] : [])), own = new Set(d.lake);
+	return w.lakes.flatMap((lake, k) => own.has(lake[0]!) || handed.has(w.lineage?.[k] ?? '') ? [k] : []);
+}
+/** The cells of those lakes. They hold no area of their own: dry land is divided, and then the areas on the shore share the water. */
+function largeWater(doc: MapDocument): Set<number> {
+	const w = doc.layers.find(l => l.kind === 'water')?.simulation; return new Set(w?.kind === 'drainage' ? largeLakes(doc).flatMap(k => w.lakes[k]!) : []);
+}
+/** Gives each cell of a large lake to the grown area whose shore lies nearest over the water, so their borders meet far from land. */
+function shareWater(g: Ground, aspect: number, owner: readonly number[], groups: number[][], water: ReadonlySet<number>): void {
+	const touching = edgeNeighbours(g.mesh), sites = g.mesh.sites, claim = new Map(groups.flatMap((cells, k) => cells.map(i => [i, k] as const))), apart = (a: number, b: number) => Math.hypot((sites[a]![0] - sites[b]![0]) * aspect, sites[a]![1] - sites[b]![1]);
+	const open = new Map<number, { cost: number; k: number }>(), left = new Set([...water].filter(i => owner[i]! < 0 && g.mask[i]! > 0));
+	const reach = (from: number, cost: number, k: number) => { for (const j of touching[from]!) if (left.has(j)) { const next = cost + apart(from, j); if (next < (open.get(j)?.cost ?? Infinity)) open.set(j, { cost: next, k }); } };
+	for (const [i, k] of claim) reach(i, 0, k);
+	while (left.size) {
+		let at = -1, best = { cost: Infinity, k: 0 }; for (const [i, item] of open) if (item.cost < best.cost || item.cost === best.cost && i < at) { at = i; best = item; }
+		// Water no grown area touches, shut in by areas that are kept as they are, joins the nearest one.
+		if (at < 0) { at = left.values().next().value!; const from = at; best = { cost: 0, k: groups.reduce((near, cells, k) => Math.min(...cells.map(i => apart(i, from))) < Math.min(...groups[near]!.map(i => apart(i, from))) ? k : near, 0) }; }
+		open.delete(at); left.delete(at); groups[best.k]!.push(at); reach(at, best.cost, best.k);
+	}
+	for (const cells of groups) cells.sort((a, b) => a - b);
+}
+/** Count targets use real cell area, including owned inland lakes but not a large one; surrounding foreign ground is excluded. */
 export function divisionLandKm2(doc: MapDocument): number {
-	const g = ground(doc), extent = doc.generator.v2!.recipe.extent;
-	return g.mask.reduce((sum, value, i) => sum + (value > 0 ? Math.abs(signedArea(g.mesh.cells[i]!)) : 0), 0) * extent.widthKm * extent.heightKm;
+	const g = ground(doc), extent = doc.generator.v2!.recipe.extent, water = largeWater(doc);
+	return g.mask.reduce((sum, value, i) => sum + (value > 0 && !water.has(i) ? Math.abs(signedArea(g.mesh.cells[i]!)) : 0), 0) * extent.widthKm * extent.heightKm;
 }
 /** Free growth candidates must fit the very same padded physical frame child creation will use.
  * Refine only an incompatible candidate using the scale's existing geographic growth costs. Kept
@@ -516,13 +560,16 @@ export function regenerateAreas(input: MapDocument, out: MapDocument, key: strin
 	// A Region or Country grows only as many divisions as its free land holds at this detail. A Fixed count it cannot hold refuses
 	// instead of quietly making fewer; a Size-aware count is an estimate, so it is held to the capacity.
 	let asked = completeDivision(out) ? Math.max(1, wanted - placed) : wanted - placed;
+	// A large lake is shared among the areas on its shore. Where the free land is nothing but that lake, it is divided as land is.
+	const large = largeWater(out), dry = (i: number) => areas.owner[i]! < 0 && g.mask[i]! > 0 && !large.has(i), shared = large.size > 0 && g.mask.some((_, i) => dry(i)), free = shared ? areas.owner.map((owner, i) => large.has(i) ? 0 : owner) : areas.owner;
 	if (!handed.length && wanted - placed > 0 && (recipe.scale === 'region' || recipe.scale === 'country')) {
-		const capacity = divisionCapacity(g.mask.reduce((sum, value, i) => sum + (value > 0 && areas.owner[i]! < 0 ? 1 : 0), 0));
+		const capacity = divisionCapacity(g.mask.reduce((sum, value, i) => sum + (value > 0 && free[i]! < 0 ? 1 : 0), 0));
 		if (asked > capacity && recipe.divisions !== undefined) { const noun = recipe.scale === 'country' ? 'Regions' : 'divisions';
 			throw new Error(`This map's land holds at most ${capacity} more ${noun} at ${recipe.detail} detail, at least two mesh cells each, and ${asked} were asked for. Raise Detail or lower the count. No output was committed.`); }
 		if (asked > capacity) asked = Math.max(completeDivision(out) ? 1 : 0, capacity);
 	}
-	const grown = handed.length ? [] : (recipe.scale === 'world' ? growContinents : recipe.scale === 'continent' ? growNatural : growDivisions)(out, g, areas.owner, asked, growthKey), taken = new Set(out.objects.map(o => o.id)), stamp = hash(key).toString(16);
+	const grown = handed.length ? [] : (recipe.scale === 'world' ? growContinents : recipe.scale === 'continent' ? growNatural : growDivisions)(out, g, free, asked, growthKey, around.map(area => area.cells)), taken = new Set(out.objects.map(o => o.id)), stamp = hash(key).toString(16);
+	if (shared && grown.length) shareWater(g, recipe.extent.widthKm / recipe.extent.heightKm, areas.owner, grown, large);
 	// What each grown area is. Everywhere but on a Continent that is a Region. A Continent grows its Countries and its direct
 	// Regions as one division of the land that is left and then says which is which: the direct Regions the recipe still asks
 	// for are the areas that stand highest, the ground a Country is least likely to hold; the others are Countries. Land left

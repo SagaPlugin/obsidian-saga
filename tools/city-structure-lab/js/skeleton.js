@@ -202,6 +202,9 @@
     if (!inland) markBridge(B1, B2);
     refreshMult();
     const tributaryBridges = [];
+    // A road that enters on the river comes ashore at its landing (saga-import.js, `sagaRiverside`): `landingAt` is that point.
+    const landings = T.imported ? T.imported.roads.flatMap(r => r.landings || []) : [];
+    const landingAt = p => landings.find(l => Math.hypot(l.a[0] - p[0], l.a[1] - p[1]) < .05)?.b;
     if (T.imported) for (const bridge of L.sagaTributaryCrossings(T, generalApproaches||!!cfg.large,!!cfg.large)) {
       if(cfg.large&&!inland) {
         // Two methods can locate the same inherited bridgehead less than a
@@ -212,6 +215,7 @@
         if(Math.hypot(bridge.a[0]-bridge.b[0],bridge.a[1]-bridge.b[1])<1e-7)continue;
       }
       const a = bridge.a, b = bridge.b;
+      if (landings.some(l => [a, b].some(p => GM.ptSeg(...p, ...l.a, ...l.b).d < 4))) continue;
       const path = astar(T, T.idx(...a), T.idx(...b), land, null, 1);
       const length = path ? path.slice(1).reduce((s, q, k) => s + Math.hypot(T.cx(q) - T.cx(path[k]), T.cy(q) - T.cy(path[k])), 0) : Infinity;
       if ((!cfg.large||T.canDev(T.idx(...a))&&T.canDev(T.idx(...b)))&&length <= Math.hypot(b[0] - a[0], b[1] - a[1]) * 1.3) continue;
@@ -223,6 +227,7 @@
     refreshMult();
     if (!inland) street(B1, B2, { kind: 'primary', bridge: true, episode: 0, route: -1 });
     for (const bridge of tributaryBridges) street(bridge.a, bridge.b, { kind: 'primary', bridge: true, episode: 0, route: -1 });
+    for (const l of landings) { tributaryBridges.push({ ...l, name: 'River landing' }); markBridge(l.a, l.b); }
     if (!T.imported) {
       street(M, B1, { kind: 'primary', episode: 0, route: -1 });
       street(B2, F, { kind: 'primary', episode: 0, route: -1 });
@@ -492,7 +497,7 @@
         for (const road of approaches) {
           if (road.entrances.length > 1) continue;
           const p = road.entrances.length ? road.entrances[0].point : road.points[0], first = Math.hypot(p[0] - road.points[0][0], p[1] - road.points[0][1]) < Math.hypot(p[0] - road.points[road.points.length - 1][0], p[1] - road.points[road.points.length - 1][1]);
-          const tail = first ? road.points[road.points.length - 1] : road.points[0], i = T.idx(...p);
+          const tail = first ? road.points[road.points.length - 1] : road.points[0], i = T.idx(...(landingAt(p) || p));
           if (Math.hypot(tail[0] - T.imported.M[0], tail[1] - T.imported.M[1]) > 60 && Math.hypot(tail[0] - M[0], tail[1] - M[1]) > 60) continue;
           if (i < 0 || land0 !== undefined && T.landComponent[i] !== land0 || !inland && T.bank[i] === S.farBank || Math.hypot(p[0] - M[0], p[1] - M[1]) < cityReach * .9) continue;
           // `arrive`: the bearing from the market at which the road reaches the City's edge (1.1 radii), which a bending road's
@@ -604,7 +609,7 @@
         if(!localMarket)throw new Error('City geography: inherited approach reaches a land component outside the limited developed holdings.');
         const attrs = { kind: road.class === 'primary' ? 'primary' : 'secondary', episode: 0, route: id, ...(generalApproaches ? { inherited: road.id, sourceClass: road.class } : {}) };
         const name = L.compass(p[0] - M[0], p[1] - M[1]) + ' road ' + (id + 1);
-        const far = !inland && T.bank[T.idx(...p)] === S.farBank;
+        const landing = landingAt(p), far = !inland && T.bank[T.idx(...(landing || p))] === S.farBank;
         const bridgeEnd=p=>tributaryBridges.some(b=>Math.hypot(p[0]-b.a[0],p[1]-b.a[1])<.01||Math.hypot(p[0]-b.b[0],p[1]-b.b[1])<.01);
         if (!T.canDev(T.idx(...p))&&!bridgeEnd(p)) throw new Error('Saga City import: inherited road entrance is on excluded ground: ' + road.id);
         // Keep accepted bends and initial physical approach bearing. Terrain routing may
@@ -624,16 +629,21 @@
         if(cfg.large&&bridgeEnd(p)&&!T.canDev(T.idx(...p)))approachLength=0;
         // Fine City ground may exclude part of a coarse Region corridor. Keep
         // its entrance/bearing, then let the existing router avoid that ground.
-        if (inland) for (let d = 0; d <= approachLength; d += 2) {
+        if (landing) approachLength = 0;
+        else if (inland) for (let d = 0; d <= approachLength; d += 2) {
           if (T.canDev(T.idx(p[0] + entrance.direction[0] * sign * d, p[1] + entrance.direction[1] * sign * d))) continue;
           approachLength = d - 4; break;
         }
-        if (inland && !entrance.internal && approachLength < (generalApproaches ? 4 : c)&&!(cfg.large&&bridgeEnd(p))) { if (!lenient) throw new Error('Saga City import: inherited road has no usable inward approach: ' + road.id); approachLength = 0; }
+        if (inland && !landing && !entrance.internal && approachLength < (generalApproaches ? 4 : c)&&!(cfg.large&&bridgeEnd(p))) { if (!lenient) throw new Error('Saga City import: inherited road has no usable inward approach: ' + road.id); approachLength = 0; }
         if (lenient && approachLength > 0) for (let d = 0; d <= approachLength; d += 2) if (!T.canDev(T.idx(p[0] + entrance.direction[0] * sign * d, p[1] + entrance.direction[1] * sign * d))) { approachLength = 0; break; }
-        const lead = [p[0] + entrance.direction[0] * sign * approachLength, p[1] + entrance.direction[1] * sign * approachLength];
-        for (let d = 0; d <= approachLength; d += 2) if (!T.canDev(T.idx(p[0] + entrance.direction[0] * sign * d, p[1] + entrance.direction[1] * sign * d))&&!(cfg.large&&!approachLength&&bridgeEnd(p))) throw new Error('Saga City import: inherited approach direction runs into water or excluded ground: ' + road.id);
+        const lead = landing || [p[0] + entrance.direction[0] * sign * approachLength, p[1] + entrance.direction[1] * sign * approachLength];
+        if (!landing) for (let d = 0; d <= approachLength; d += 2) if (!T.canDev(T.idx(p[0] + entrance.direction[0] * sign * d, p[1] + entrance.direction[1] * sign * d))&&!(cfg.large&&!approachLength&&bridgeEnd(p))) throw new Error('Saga City import: inherited approach direction runs into water or excluded ground: ' + road.id);
         if (approachLength) street(p, lead, attrs);
         waypoints[0] = lead;
+        // Its bridge to the bank is the road's own first stretch, and so is the one it leaves the frame by at its other end.
+        if (landing) { street(p, landing, { ...attrs, bridge: true }); waypoints.splice(1, 1); }
+        const leaving = waypoints.length > 1 && landingAt(waypoints[waypoints.length - 1]);
+        if (leaving) street(leaving, waypoints.pop(), { ...attrs, bridge: true });
         // A feeder follows its inherited line only as far as the City's edge (1.1 accepted radii from the market) or the
         // last buildable point of the bank it entered on, whichever comes first: the Region's line runs on to the City's
         // point, which may lie across water, and following it there sent roads round by whatever crossing existed. From

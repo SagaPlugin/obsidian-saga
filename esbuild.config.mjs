@@ -2,6 +2,7 @@ import esbuild from "esbuild";
 import esbuildSvelte from 'esbuild-svelte';
 import { sveltePreprocess } from 'svelte-preprocess';
 import { buildMapsReadWorker } from './tools/build-maps-read-worker.mjs';
+import { buildMapsFollowWorker } from './tools/build-maps-follow-worker.mjs';
 import { buildRegexSearchWorker } from './tools/build-regex-search-worker.mjs';
 
 const banner =
@@ -43,7 +44,13 @@ await esbuild.build({
 		{ name: 'maps-read-worker', setup(build) {
 			build.onLoad({ filter: /maps-read-worker-source\.ts$/ }, async () => {
 				const worker = await buildMapsReadWorker();
-				return { contents: `export const MAPS_READ_WORKER_SOURCE = ${JSON.stringify(worker.code)};`, loader: 'ts', watchFiles: worker.files };
+				return { contents: `export const MAPS_READ_WORKER_SOURCE = ${JSON.stringify(worker.code)};export const MAPS_CHECK_CODE = ${JSON.stringify(worker.identity)};`, loader: 'ts', watchFiles: worker.files };
+			});
+		} },
+		{ name: 'maps-follow-worker', setup(build) {
+			build.onLoad({ filter: /maps-follow-worker-source\.ts$/ }, async () => {
+				const worker = await buildMapsFollowWorker();
+				return { contents: `export const MAPS_FOLLOW_WORKER_SOURCE = ${JSON.stringify(worker.code)};`, loader: 'ts', watchFiles: worker.files };
 			});
 		} },
 		{ name: 'regex-search-worker', setup(build) {

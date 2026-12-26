@@ -372,6 +372,13 @@ export function urbanInputs(settlement: CitySettlement): unknown[] {
 	return inputs;
 }
 
+/** What a City's streets were laid out for, read back from the inputs their key holds, or null where they say nothing of it. */
+export function urbanNeed(inputs: unknown): { population: number; builtUpKm2: number; suburbs?: CityProfile['suburbs']; farmland?: CityProfile['farmland']; hamlets?: CityProfile['hamlets'] } | null {
+	if (!Array.isArray(inputs) || !Array.isArray(inputs[1]) || typeof inputs[2] !== 'number' || !Array.isArray(inputs[5]) || !Array.isArray(inputs[5][0]) || typeof inputs[5][2] !== 'number') return null;
+	const own = inputs[1] as unknown[], around = inputs[5][0] as unknown[];
+	return { population: inputs[5][2], builtUpKm2: inputs[2], suburbs: own[URBAN_INPUTS.indexOf('suburbs')] as CityProfile['suburbs'], farmland: around[COUNTRYSIDE_INPUTS.indexOf('farmland')] as CityProfile['farmland'], hamlets: around[COUNTRYSIDE_INPUTS.indexOf('hamlets')] as CityProfile['hamlets'] };
+}
+
 function object(v: unknown): v is Record<string, unknown> { return !!v && typeof v === 'object' && !Array.isArray(v); }
 function fail(message: string): never { throw new Error(`Map needs repair: City profile ${message}`); }
 const whole = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;

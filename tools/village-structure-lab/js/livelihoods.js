@@ -78,18 +78,19 @@
   V.LANDING_NOTE = { river: 'A river landing (staithe) on the inherited river serves the boats.', lake: 'A landing on the lake shore serves the boats.',
     harbour: 'A sheltered cove of the coast serves as the harbour.', beach: 'The coast here is open, with no sheltered harbour within reach: boats are drawn up on the beach below the village. No inlet or quay is invented.' };
 
-  // A mine or quarry: on rock the Region maps, else on the steepest workable ground 200–620 m from the core (a local
-  // inference, disclosed). Its compound needs open ground; up to five well-spaced sites are tried for a lane.
-  V.mineSites = function (site, core) {
+  // A mine or quarry: on rock the Region maps, else on the steepest workable ground beyond the houses and up to 620 m from
+  // the core (a local inference, disclosed), the nearer of like sites first, so the village and its work are seen together.
+  // Its compound needs open ground; up to five well-spaced sites are tried for a lane.
+  V.mineSites = function (site, core, least = 200) {
     const { G, F } = site, out = [];
     for (let y = 30; y < F.H - 30; y += 20) for (let x = 30; x < F.W - 30; x += 20) {
-      const r = Math.hypot(x - core.x, y - core.y); if (r < 200 || r > 620) continue;
+      const r = Math.hypot(x - core.x, y - core.y); if (r < least || r > 620) continue;
       const i = site.at(x, y); if (i < 0 || !site.open(i) || G.wet[i] || G.water[i]) continue;
       // Workable: the compound's ground about the site is open (never sheer, wet or water).
       let workable = true; for (let dy = -30; dy <= 30 && workable; dy += 6) for (let dx = -30; dx <= 30 && workable; dx += 6) { if (dx * dx + dy * dy > 900) continue; const j = site.at(x + dx, y + dy); if (j < 0 || !site.open(j) || G.wet[j] || G.water[j]) workable = false; }
       if (!workable) continue;
       let rock = 0; for (let dy = -40; dy <= 40; dy += 20) for (let dx = -40; dx <= 40; dx += 20) { const j = site.at(x + dx, y + dy); if (j >= 0 && G.cover[j] === 2) rock++; }
-      out.push({ x, y, rock: rock > 0, score: rock * 1.5 + 3 * Math.min(1, site.slope[i] / site.S.steep) - r * .002 });
+      out.push({ x, y, rock: rock > 0, score: rock * 1.5 + 3 * Math.min(1, site.slope[i] / site.S.steep) - r * .0055 });
     }
     out.sort((a, b) => b.score - a.score || a.x - b.x || a.y - b.y);
     const chosen = []; for (const s of out) { if (chosen.length >= 5) break; if (chosen.some(c => Math.hypot(c.x - s.x, c.y - s.y) < 90)) continue; chosen.push(s); }
@@ -130,8 +131,16 @@
         q.arc = here; q.sign = sign; arc = here; out.push(q); prev = t; p = q; }
       return out; };
     const a0 = [], a = walk(1); a0.push(...a); const b = walk(-1), raw = [...b.reverse(), start, ...a]; if (raw.length < 6) return null;
-    const pts = GM.chaikin(GM.simplify(raw, 3), 2, false); if (!pts.every((p, k) => !k || V.waterClear(F, pts[k - 1], p, true, hw + 3))) return null;
+    let pts = GM.chaikin(GM.simplify(raw, 3), 2, false); if (!pts.every((p, k) => !k || V.waterClear(F, pts[k - 1], p, true, hw + 3))) return null;
     if (P.holdings.some(h => pts.some((p, k) => k && !V.segmentClear(pts[k - 1], p, h.ring, hw + 1)))) return null;
+    // The shore decides this street's line, so it can meet another way at a shallow angle and run on beside it. The
+    // structural check's own measure finds that stretch; the street keeps its longer part clear of it and joins below.
+    for (let guard = 0; guard < 6; guard++) {
+      const span = V.doubledSpan(P, pts, 'street'); if (!span) break;
+      const L = V.line(pts), a = span[0], b = L.length - span[1]; if (Math.max(a, b) < 60 || guard === 5) return null;
+      const cut = (from, to) => { const p = L.at(from), q = L.at(to); return [[p.x, p.y], ...pts.filter((_, k) => L.cum[k] > from + .5 && L.cum[k] < to - .5), [q.x, q.y]]; };
+      pts = a >= b ? cut(0, a) : cut(span[1], L.length);
+    }
     const route = V.addRoute(P, { class: 'street', points: pts, origin: 'local', waterfront: true }), L = V.line(pts), at = L.nearest(start[0], start[1]);
     // Landward is the side away from the water.
     const m = L.at(at.s), landward = (-m.ty * landing.w[0] + m.tx * landing.w[1]) > 0 ? -1 : 1;
@@ -156,21 +165,19 @@
   V.planMine = function (P) {
     const { site } = P;
     const hw = V.WIDTH.lane / 2;
-    for (const s of V.mineSites(site, P.core)) {
+    // The largest compound any of the sites holds: a mining village's own workings are a landmark, a supporting pit is smaller.
+    const sites = V.mineSites(site, P.core, Math.max(130, Math.min(260, P.demand.coreRadius * .95 + 45)));
+    for (const [w, d] of P.composition.livelihood === 'mining' ? [[92, 70], [72, 56], [54, 44], [42, 36], [31, 27]] : [[60, 48], [46, 38], [36, 32], [31, 27]]) for (const s of sites) {
       // The compound stands on the workable ground about the site, its gate toward the village; the lane runs to the gate.
       const tl = Math.hypot(P.core.x - s.x, P.core.y - s.y) || 1, t = [(P.core.x - s.x) / tl, (P.core.y - s.y) / tl], u = [-t[1], t[0]];
-      let made = null, points = null;
-      for (const [w, d] of [[44, 38], [36, 32], [30, 26]]) {
-        const g = [s.x + t[0] * d / 2, s.y + t[1] * d / 2], ring = [[g[0] + u[0] * w / 2, g[1] + u[1] * w / 2], [g[0] - u[0] * w / 2, g[1] - u[1] * w / 2], [g[0] - u[0] * w / 2 - t[0] * d, g[1] - u[1] * w / 2 - t[1] * d], [g[0] + u[0] * w / 2 - t[0] * d, g[1] + u[1] * w / 2 - t[1] * d]];
-        if (P.routes.some(r => r.points.some((p, k) => k && !V.segmentClear(r.points[k - 1], p, ring, V.halfWidth(r) + 1)))) continue;
-        const cells = V.lotCells(P, ring, { steep: true }); if (!cells) continue;
-        const E = [g[0] + t[0] * (hw + 2.5), g[1] + t[1] * (hw + 2.5)], lane = P.router.route(E, (j) => P.occ[P.router.cellAt(j)] === V.ROUTE, { most: 3000, toward: [P.core.x, P.core.y] });
-        if (!lane || lane.points.length < 2 || V.runsAlong(lane.points, 'lane', P.routes)) continue;
-        const pts = V.snapEnd(lane.points, P.routes, false).reverse();
-        if (!pts.every((p, k) => !k || V.segmentClear(pts[k - 1], p, ring, k === pts.length - 1 ? .3 : hw + 1))) continue;
-        made = { lot: { ring, frontage: 2, depth: d }, cells, w }; points = pts; break;
-      }
-      if (!made) continue;
+      const g = [s.x + t[0] * d / 2, s.y + t[1] * d / 2], ring = [[g[0] + u[0] * w / 2, g[1] + u[1] * w / 2], [g[0] - u[0] * w / 2, g[1] - u[1] * w / 2], [g[0] - u[0] * w / 2 - t[0] * d, g[1] - u[1] * w / 2 - t[1] * d], [g[0] + u[0] * w / 2 - t[0] * d, g[1] + u[1] * w / 2 - t[1] * d]];
+      if (P.routes.some(r => r.points.some((p, k) => k && !V.segmentClear(r.points[k - 1], p, ring, V.halfWidth(r) + 1)))) continue;
+      const cells = V.lotCells(P, ring, { steep: true }); if (!cells) continue;
+      const E = [g[0] + t[0] * (hw + 2.5), g[1] + t[1] * (hw + 2.5)], lane = P.router.route(E, (j) => P.occ[P.router.cellAt(j)] === V.ROUTE, { most: 3000, toward: [P.core.x, P.core.y] });
+      if (!lane || lane.points.length < 2 || V.runsAlong(lane.points, 'lane', P.routes)) continue;
+      const points = V.snapEnd(lane.points, P.routes, false).reverse();
+      if (!points.every((p, k) => !k || V.segmentClear(points[k - 1], p, ring, k === points.length - 1 ? .3 : hw + 1)) || V.doubledSpan(P, points, 'lane')) continue;
+      const made = { lot: { ring, frontage: 2, depth: d }, cells, w };
       const route = V.addRoute(P, { class: 'lane', points, origin: 'local', works: 'mine' });
       const f = V.addFront(P, route, points, [-1, 1], 10); f.homes = 'cottage';
       const h = V.takeLot(P, 'mine', made.lot, made.cells, { front: f, side: 0, s: V.line(points).length, w: made.w, cluster: 'nucleus' });

@@ -1,4 +1,5 @@
-import { DETAIL_SITES, MAX_CONTINENTS, MAX_DIRECT_REGIONS, MAX_LOCATIONS, MAX_WORLD_RANGES, RECIPE_LIMITS, divisionCount, normalizeRecipe, recipeSize, routeDensity, routeDependencies, v2Dependencies, v2LayerKey,
+import { landformLimit, type PlacementLimits } from '../landscape/maps-v2-patches';
+import { DETAIL_SITES, INLAND_WATERS, inlandWaterUsed, MAX_CONTINENTS, MAX_DIRECT_REGIONS, MAX_LOCATIONS, MAX_WORLD_RANGES, RECIPE_LIMITS, divisionCount, frameExtent, normalizeRecipe, PROTECTED_SHARE, recipeSize, routeDensity, routeDependencies, v2Dependencies, v2LayerKey,
 	type CountRange, type GenerationV2, type V2Recipe } from '../landscape/maps-v2-recipe';
 import type { MapDocument, MapLayerKind } from '../maps-model';
 import { applyStandaloneTerrain, standaloneTerrainRows } from '../landscape/maps-settlement-terrain';
@@ -12,7 +13,7 @@ import { applyStandaloneTerrain, standaloneTerrainRows } from '../landscape/maps
 export const RECIPE_SECTIONS = ['general', 'geography', 'terrain', 'counts'] as const;
 export type RecipeSection = typeof RECIPE_SECTIONS[number];
 /** What the map holds fixed, which randomization never changes: a linked or authored extent, and a linked City's ground. */
-export interface RecipeProtection { linked: boolean; boundaryOnly: boolean; }
+export interface RecipeProtection { linked: boolean; boundaryOnly: boolean; /** What existing child maps leave free. */ limits?: PlacementLimits | null; }
 
 /** A small seeded generator (mulberry32). A draft is randomized from a fresh seed; once accepted the values themselves are stored,
  * so generation stays deterministic. Tests pass a fixed seed. */
@@ -35,16 +36,19 @@ export function randomizeRecipe(recipe: V2Recipe, sections: readonly RecipeSecti
 	const fixedExtent = protection.linked || protection.boundaryOnly;
 	if (sections.includes('general')) {
 		if (!fixedExtent && scale !== 'city') {
-			const [low, high] = SIZE_BANDS[scale], limits = RECIPE_LIMITS[scale];
-			const width = Math.max(limits.minKm, Math.min(limits.maxKm, between(random, low, high, scale === 'world' ? 1000 : 10)));
+			const [low, high] = SIZE_BANDS[scale], limits = RECIPE_LIMITS[scale], least = protection.limits?.minimum;
+			const width = Math.max(limits.minKm, least?.widthKm ?? 0, Math.min(limits.maxKm, between(random, low, high, scale === 'world' ? 1000 : 10)));
 			if (next.scale === 'world') next.extent = { widthKm: width, heightKm: width / 2 };
 			else {
-				const height = Math.max(limits.minKm, Math.min(limits.maxKm, Math.round(width * between(random, .6, 1.4, .05) / 10) * 10));
-				if (next.scale === 'country' || next.scale === 'continent') next.size = { widthKm: width, heightKm: height };
-				else next.extent = { widthKm: width, heightKm: height };
+				const height = Math.max(limits.minKm, least?.heightKm ?? 0, Math.min(limits.maxKm, Math.round(width * between(random, .6, 1.4, .05) / 10) * 10));
+				next.size = { widthKm: width, heightKm: height };
 			}
 		}
-		if (scale === 'region' || scale === 'country') c.landform = pick(random, ['landlocked', 'coastal', 'island'] as const);
+		if (scale === 'region' || scale === 'country') {
+			// The two special landforms come up half as often, and never within a drawn outline, which is the territory already.
+			const special = protection.boundaryOnly ? [] : ['peninsula', 'archipelago'] as const;
+			c.landform = pick(random, [...(['landlocked', 'coastal', 'island'] as const).flatMap(form => [form, form]), ...special].filter(form => !landformLimit(protection.limits, form, next)));
+		}
 		if (!standalone && !(scale === 'city' && protection.linked)) p.biome = pick(random, ['balanced', 'grassland', 'forest', 'desert', 'tundra'] as const);
 		if (next.scale === 'world') next.land = between(random, .2, .45, .01);
 	}
@@ -63,6 +67,8 @@ export function randomizeRecipe(recipe: V2Recipe, sections: readonly RecipeSecti
 			next.constraints.mountainRanges = range(random, ranges, 2, scale === 'world' ? MAX_WORLD_RANGES : 6);
 			next.constraints.rivers = range(random, scale === 'region' ? [1, 4] : [2, 6], 5, 24);
 			next.constraints.lakes = range(random, [0, 2], 3, 12);
+			// Most maps have no water this large. A value the map does not use is not shown, and so not drawn either.
+			if (inlandWaterUsed(next, protection.linked)) { const draw = random(); if (draw < .7) delete next.constraints.inlandWater; else next.constraints.inlandWater = INLAND_WATERS[draw < .85 ? 0 : 1]; }
 		}
 		// A World's Continents and a Continent's Countries and direct Regions are how its land is divided: its geography.
 		if (next.scale === 'world') next.divisions = between(random, 3, Math.min(9, MAX_CONTINENTS), 1);
@@ -100,6 +106,7 @@ function recipeValues(recipe: V2Recipe): [string, string][] {
 	if (recipe.scale === 'world') values.push(['Land share', number(recipe.land)]);
 	if (recipe.scale === 'city') { values.push(['Surroundings', recipe.surroundings ? 'Included' : 'Left out']); if (recipe.local) values.push(['River', recipe.local.river ? 'Carved' : 'None'], ['Water flows toward', recipe.local.flow === undefined ? 'Automatic' : `${recipe.local.flow}°`]); }
 	values.push(['Mountain ranges', count(c.mountainRanges)], ['Rivers', count(c.rivers)], ['Lakes', count(c.lakes)]);
+	if (inlandWaterUsed(recipe, false)) values.push(['Inland water', c.inlandWater === 'sea' ? 'Inland sea' : c.inlandWater === 'lake' ? 'Large lake' : 'None']);
 	for (const [key, label] of [['ruggedness', 'Ruggedness'], ['mountainCoverage', 'Mountain coverage'], ['wetness', 'Wetness'], ['riverProminence', 'River prominence'], ['temperature', 'Temperature'], ['moisture', 'Moisture'], ['forest', 'Forest density']] as const)
 		values.push([label, `${preferenceReading(key, p[key], recipe.scale)} (${preferenceUnit(key, recipe.scale).show(p[key])}${preferenceUnit(key, recipe.scale).suffix})`]);
 	values.push(['Ridge direction', `${p.ridgeDirection}° (${preferenceReading('ridgeDirection', p.ridgeDirection, recipe.scale)})`], ['Coast direction', `${p.coastDirection}° (${preferenceReading('coastDirection', p.coastDirection, recipe.scale)})`]);
@@ -143,12 +150,14 @@ export function recipeEffects(doc: MapDocument, recipe: V2Recipe, kinds: readonl
  * the counts it asks for. Estimates are said to be. */
 export function landscapeStatistics(recipe: V2Recipe): [string, string][] {
 	const own = recipeSize(recipe) ?? recipe.extent, sites = DETAIL_SITES[recipe.detail], rows: [string, string][] = [];
+	// A Region's frame follows from its size alone; a Country's and a Continent's also from the outline they get.
+	const extent = recipe.scale === 'region' && recipe.size ? frameExtent(recipe.size, PROTECTED_SHARE) : recipe.extent;
 	const globe = recipe.scale === 'world' && !recipe.planar, radius = recipe.extent.widthKm / (2 * Math.PI);
-	const area = globe ? 4 * Math.PI * radius * radius : recipe.extent.widthKm * recipe.extent.heightKm;
+	const area = globe ? 4 * Math.PI * radius * radius : extent.widthKm * extent.heightKm;
 	if (globe) rows.push(['Globe', `${number(recipe.extent.widthKm)} km round the equator, ${number(recipe.extent.heightKm)} km pole to pole`], ['Surface', `${number(Math.round(area))} km²`], ['Land', `about ${number(Math.round(area * (recipe.scale === 'world' ? recipe.land : 1)))} km²`]);
 	else {
-		if (recipeSize(recipe)) rows.push([recipe.scale === 'continent' ? 'Continent' : 'Country', `${number(own.widthKm)} × ${number(own.heightKm)} km`]);
-		rows.push(['Map frame', `${number(recipe.extent.widthKm)} × ${number(recipe.extent.heightKm)} km${recipeSize(recipe) ? ', derived from the size when the boundary is generated' : ''}`], ['Frame area', `${number(Math.round(area))} km²`]);
+		if (recipeSize(recipe)) rows.push([word(recipe.scale), `${number(own.widthKm)} × ${number(own.heightKm)} km`]);
+		rows.push(['Map frame', `${number(extent.widthKm)} × ${number(extent.heightKm)} km${recipe.scale === 'region' ? recipe.size ? ', which follows from the size' : '' : recipeSize(recipe) ? ', derived from the size when the boundary is generated' : ''}`], ['Frame area', `${number(Math.round(area))} km²`]);
 	}
 	rows.push(['Mesh', `about ${number(sites)} cells at ${word(recipe.detail)} detail`], ['Typical cell', `about ${number(Math.round(Math.sqrt(area / sites) * 10) / 10)} km across`]);
 	if (recipe.scale !== 'city') {
@@ -167,11 +176,11 @@ export function landscapeStatistics(recipe: V2Recipe): [string, string][] {
 export function ridgeDirectionUsed(recipe: V2Recipe, linked: boolean): boolean {
 	return !linked && recipe.scale !== 'world' && recipe.scale !== 'continent' && recipe.constraints.mountainRanges.max > 0;
 }
-/** Whether a recipe's coast direction places a coast: only a Region's or Country's own coastal (or unconstrained) ground. An island has
- * sea all round, a Continent's and a World's coasts are their land's, a linked map's is its parent's, and a standalone settlement's coast
+/** Whether a recipe's coast direction places a coast: only a Region's or Country's own coastal (or unconstrained) ground, and a peninsula, which points there. An island and an
+ * archipelago have sea all round, a Continent's and a World's coasts are their land's, a linked map's is its parent's, and a standalone settlement's coast
  * is set by its Geography choice of where the sea lies. */
 export function coastDirectionUsed(recipe: V2Recipe, linked: boolean): boolean {
-	return !linked && (recipe.scale === 'region' || recipe.scale === 'country') && (recipe.constraints.landform === 'coastal' || recipe.constraints.landform === 'unconstrained');
+	return !linked && (recipe.scale === 'region' || recipe.scale === 'country') && ['coastal', 'peninsula', 'unconstrained'].includes(recipe.constraints.landform);
 }
 const band = (value: number, words: readonly string[]) => words[Math.max(0, Math.min(words.length - 1, Math.floor(value * words.length)))]!;
 /** Frame bearings, as the recipe reads them: 0 east, 90 south. */

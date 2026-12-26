@@ -19,8 +19,10 @@ export interface UrbanPlan { urban: UrbanGeometryV3; municipal: PolygonArea[]; /
 
 /** The accepted ground of a City map as the urban stage reads it, in kilometres from the frame's top-left corner. The
  * countryside a leaf draws around the City reads the same ground (`maps-city-countryside.ts`). */
-export interface Ground {
-	W: number; H: number; profile: CityProfile; stats: CityStatistics; C: Km; arid: boolean; /** Mean distance between the sites of the City's own ground mesh. */ grain: number;
+export interface Ground extends PhysicalGround { profile: CityProfile; stats: CityStatistics; C: Km; }
+/** The accepted physical ground of a settlement map alone, without a City's profile: what a Village's ground cartography reads. */
+export interface PhysicalGround {
+	W: number; H: number; arid: boolean; /** Mean distance between the sites of the City's own ground mesh. */ grain: number;
 	siteAt(x: number, y: number): number; wetSite(site: number): boolean; wet(x: number, y: number): boolean; open(site: number): boolean; friction(site: number): number; height(site: number): number;
 	/** What land use reads of a site (Stage 4.5): its slope against `TERRAIN_SLOPE`, the family of its cover ('' where it has none) and its moisture, 0 to 1. */
 	slope(site: number): number; cover(site: number): string; moisture(site: number): number;
@@ -28,6 +30,10 @@ export interface Ground {
 	label(site: number): string;
 	/** The site's climate temperature, 0 (polar) to 1 (hottest): the ground cartography's snow, palms and acacias follow it. */
 	temperature(site: number): number;
+	/** The land and lakes of a map that holds the sea or a lake, normalised: `wet` asks the same of one point. Absent where all is land. */
+	bodies?: { land: PolygonArea[]; lakes: PolygonArea[] };
+	/** The shores of its lakes alone: a sea shore feeds no green bank. */
+	lakeShores(): Km[][];
 	rivers: { points: Km[]; half: number; stream: boolean }[]; roads: { id: string; points: Km[]; crossings: Km[] }[]; shores: Km[][];
 }
 /** Every stretch of shore of the City's ground: the sides its dry cells share with wet ones, joined end to end. */
@@ -43,10 +49,16 @@ function shorelines(mesh: SimulationMesh, wet: (site: number) => boolean, W: num
 export function groundOf(doc: MapDocument): Ground {
 	const config = doc.generator.v2, settlement = config?.settlement;
 	if (!config || !settlement?.statistics.districts.length) throw new Error('This City has no accepted profile with districts. Accept a City profile before generating its streets and districts.');
+	const ground = physicalGroundOf(doc), { W, H } = ground, km = (p: MapPoint): Km => [p[0] * W, p[1] * H], anchor = config.inherited?.anchors.find(item => item.ref.type === 'city-centre')?.geometry;
+	return { ...ground, profile: settlement.profile, stats: settlement.statistics, C: anchor?.shape === 'point' ? km(anchor.point) : config.localPoint ? km(config.localPoint) : [W / 2, H / 2] };
+}
+/** Reads the physical layers of a settlement map of either kind. Throws where they are missing or stale. */
+export function physicalGroundOf(doc: MapDocument): PhysicalGround {
+	const config = doc.generator.v2; if (!config) throw new Error('This map has no generated ground.');
 	const recipe = config.recipe, held = config.inherited, W = recipe.extent.widthKm, H = recipe.extent.heightKm;
 	const d = simulation(doc, 'boundary', 'domain'), e = simulation(doc, 'elevation', 'elevation'), w = simulation(doc, 'water', 'drainage'), climate = simulation(doc, 'climate', 'climate');
 	const terrainKey = doc.layers.find(layer => layer.kind === 'terrain')?.generatedWith?.key, sites = d.mask.length;
-	if (!terrainKey || e.heights.length !== sites || w.receiver.length !== sites || climate.moisture.length !== sites) throw new Error('This City’s ground is stale. Regenerate its physical layers before its streets and districts.');
+	if (!terrainKey || e.heights.length !== sites || w.receiver.length !== sites || climate.moisture.length !== sites) throw new Error(`This ${config.village ? 'Village' : 'City'}’s ground is stale. Regenerate its physical layers before its streets and districts.`);
 	const fields = terrainFields(d, e, w, climate, recipe, terrainKey, held), locate = cellLocator(d.mesh, W / H), lake = new Set(w.lakes.flat());
 	const wetSite = (i: number) => d.mask[i]! <= 0 || lake.has(i), siteAt = (x: number, y: number) => locate.at([Math.min(1, Math.max(0, x / W)), Math.min(1, Math.max(0, y / H))]), km = (p: MapPoint): Km => [p[0] * W, p[1] * H];
 	const familyOf = (i: number) => REGION_V2_TERRAIN[fields.labels[i] ?? '']?.family;
@@ -54,7 +66,6 @@ export function groundOf(doc: MapDocument): Ground {
 	const open = (i: number) => { const family = familyOf(i); return family !== 'wetland' && family !== 'ice' && fields.labels[i] !== 'sea-cliff'; };
 	const friction = (i: number) => { const slope = fields.slope[i] ?? 0, family = familyOf(i);
 		return 1 + (slope >= TERRAIN_SLOPE.sheer ? 7 : slope >= TERRAIN_SLOPE.steep ? 3.2 : slope >= TERRAIN_SLOPE.hilly ? 1.4 : slope >= TERRAIN_SLOPE.gentle ? .45 : 0) + (family === 'forest' ? .3 : family === 'mountain' ? .8 : fields.labels[i] === 'beach' ? .6 : 0); };
-	const anchor = held?.anchors.find(item => item.ref.type === 'city-centre')?.geometry;
 	const roads = (held?.anchors ?? []).flatMap(item => item.ref.type === 'road' && item.geometry.shape === 'line' && item.geometry.points.length >= 2 ? [{ id: item.ref.id, points: item.geometry.points.map(km), crossings: (item.crossings ?? []).map(crossing => km(crossing.point)) }] : []);
 	const riverLayer = doc.layers.find(layer => layer.kind === 'rivers'), local = !riverLayer?.features.some(f => ['river-major', 'river'].includes(f.kind)), widthAt = local ? riverWidthAt(doc) : null;
 	const network = riverLayer?.simulation;
@@ -63,7 +74,7 @@ export function groundOf(doc: MapDocument): Ground {
 	let damp = 0, land = 0; for (let i = 0; i < sites; i++) if (d.mask[i]! > 0) { damp += climate.moisture[i]!; land++; }
     const expanded = d.mask.some(v=>v<=0)||w.lakes.length>0;
     const physicalLand=expanded?cityLandAreas(doc.layers.find(l=>l.kind==='boundary')!.features):[],physicalLakes=expanded?cityLandAreas(doc.layers.find(l=>l.kind==='water')!.features.filter(f=>['lake','salt-lake'].includes(f.kind))):[];
-	return { W, H, profile: settlement.profile, stats: settlement.statistics, C: anchor?.shape === 'point' ? km(anchor.point) : config.localPoint ? km(config.localPoint) : [W / 2, H / 2], arid: land > 0 && damp / land < .3, grain: Math.sqrt(W * H / sites),
+	return { ...(expanded ? { bodies: { land: physicalLand, lakes: physicalLakes } } : {}), lakeShores: () => shorelines(d.mesh, i => lake.has(i), W, H), W, H, arid: land > 0 && damp / land < .3, grain: Math.sqrt(W * H / sites),
 		siteAt, wetSite, wet: (x, y) => expanded ? !onCityLand([x/W,y/H],physicalLand)||onCityLand([x/W,y/H],physicalLakes) : wetSite(siteAt(x, y)), open, friction, height: i => e.heights[i]!, slope: i => fields.slope[i] ?? 0, cover: i => fields.labels[i] === 'beach' ? 'beach' : familyOf(i) ?? '', label: i => fields.labels[i] ?? '', temperature: i => climate.temperature[i] ?? .5, moisture: i => climate.moisture[i] ?? .5, rivers, roads, shores: expanded?[...physicalLand,...physicalLakes].flatMap(a=>[a.outer,...a.holes].map(r=>r.map(km))):shorelines(d.mesh, wetSite, W, H) };
 }
 

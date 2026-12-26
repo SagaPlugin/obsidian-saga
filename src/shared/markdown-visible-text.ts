@@ -3,8 +3,9 @@ import { existingLinkRegions } from '../lore/linking/lore-link-occurrences';
 import { decodeEntity, htmlTag, isBoundaryElement, scanHtml } from './html-source';
 import { highlightMarkdownParser } from './markdown-highlight';
 
+/** Spaces or tabs after the closing `---` still close the properties, as in Obsidian's own parser. */
 export function splitFrontmatter(text: string): { frontmatter: string; body: string } {
-	const match = /^(?:\uFEFF)?---\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)(?:\r?\n|$)/.exec(text);
+	const match = /^(?:\uFEFF)?---\r?\n(?:[\s\S]*?\r?\n)?(?:---[ \t]*|\.\.\.)(?:\r?\n|$)/.exec(text);
 	return { frontmatter: match?.[0] ?? '', body: text.slice(match?.[0].length ?? 0) };
 }
 

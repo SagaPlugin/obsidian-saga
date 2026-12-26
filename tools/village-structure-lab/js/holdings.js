@@ -12,9 +12,9 @@
   V.LOTS = { church: { w: [44, 44], d: 52 }, manor: { w: [64, 64], d: 70 }, parsonage: { w: [22, 26], d: 0 }, smithy: { w: [17, 17], d: 26 }, inn: { w: [26, 30], d: 0 },
     mill: { w: [26, 26], d: 30 }, farmstead: { w: [24, 42], d: 0 }, cottage: { w: [11, 22], d: 0 }, outlying: { w: [40, 40], d: 56 },
     fisher: { w: [9, 14], d: 0, f: .5 }, workshop: { w: [10, 15], d: 0, f: .65 }, storehouse: { w: [16, 22], d: 30 }, guesthouse: { w: [26, 30], d: 42 },
-    precinct: { w: [120, 120], d: 125 }, woodyard: { w: [34, 40], d: 44 }, fold: { w: [22, 22], d: 22 } };
-  V.HOUSEHOLDS = { farmstead: 1, cottage: 1, manor: 2, parsonage: 1, smithy: 1, inn: 1, mill: 1, church: 0, fisher: 1, workshop: 1, storehouse: 0, guesthouse: 1, precinct: 2, woodyard: 1, fold: 0, landing: 0, mine: 0 };
-  V.HOLDING_KINDS = ['farmstead', 'cottage', 'manor', 'parsonage', 'smithy', 'inn', 'mill', 'church', 'fisher', 'workshop', 'storehouse', 'guesthouse', 'precinct', 'woodyard', 'fold', 'landing', 'mine'];
+    precinct: { w: [120, 120], d: 125 }, woodyard: { w: [34, 40], d: 44 }, fold: { w: [22, 22], d: 22 }, chapel: { w: [25, 25], d: 24 } };
+  V.HOUSEHOLDS = { farmstead: 1, cottage: 1, manor: 2, parsonage: 1, smithy: 1, inn: 1, mill: 1, church: 0, fisher: 1, workshop: 1, storehouse: 0, guesthouse: 1, precinct: 2, woodyard: 1, fold: 0, landing: 0, mine: 0, chapel: 0 };
+  V.HOLDING_KINDS = ['farmstead', 'cottage', 'manor', 'parsonage', 'smithy', 'inn', 'mill', 'church', 'fisher', 'workshop', 'storehouse', 'guesthouse', 'precinct', 'woodyard', 'fold', 'landing', 'mine', 'chapel'];
   // Area limits of a usable holding (m²), where its kind is not an ordinary toft and croft.
   V.LOT_AREA = { precinct: [4000, 24000], mine: [800, 9000], landing: [150, 6000], woodyard: [600, 4000], fold: [150, 1200], manor: [1500, 12000] };
   const VERGE = 2.5;
@@ -184,14 +184,17 @@
     const { site } = P, F = site.F, G = site.G, o = f.hw + (opts.verge ?? VERGE), L = f.line, rays = []; let count = Math.max(2, Math.ceil(w / 3));
     // `opts.fan` turns each ray part way outward from a centre where it already leads away from it, so plots fan out from a
     // cluster's middle; a ray's direction depends only on its place, so neighbours still share their side.
-    for (let k = 0; k <= count; k++) { const s = s0 + w * k / count, p = L.at(s), t = tangentAt(L, s); let n = [-t[1] * side, t[0] * side]; const at = [p.x + n[0] * o, p.y + n[1] * o];
+    // `opts.marks` are places the street edge must pass exactly (gates on a bend), beside the even samples.
+    const stations = Array.from({ length: count + 1 }, (_, k) => s0 + w * k / count);
+    if (opts.marks) { for (const s of opts.marks) if (s > s0 + .05 && s < s0 + w - .05) stations.push(s); stations.sort((a, b) => a - b); for (let k = stations.length - 2; k > 0; k--) if (stations[k] - stations[k - 1] < .02 || stations[k + 1] - stations[k] < .02) stations.splice(k, 1); count = stations.length - 1; }
+    for (let k = 0; k <= count; k++) { const s = stations[k], p = L.at(s), t = tangentAt(L, s); let n = [-t[1] * side, t[0] * side]; const at = [p.x + n[0] * o, p.y + n[1] * o];
       if (opts.fan) { const r = [at[0] - opts.fan.centre[0], at[1] - opts.fan.centre[1]], rl = Math.hypot(r[0], r[1]);
         if (rl > 1 && (n[0] * r[0] + n[1] * r[1]) / rl > .2) { const m = [n[0] + opts.fan.k * r[0] / rl, n[1] + opts.fan.k * r[1] / rl], ml = Math.hypot(m[0], m[1]); n = [m[0] / ml, m[1] / ml]; } }
       rays.push({ o: at, n, ...(opts.depthAt ? { d: opts.depthAt(s, at, n) } : {}) }); }
     // The street edge runs one way along the frontage: a verge sample that falls back behind the last (a kink of the
     // street) is dropped with its ray.
     { const A = rays[0].o, B = rays[count].o, cl = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, u = [(B[0] - A[0]) / cl, (B[1] - A[1]) / cl]; let last = -Infinity;
-      for (let k = 0; k <= count; k++) { const a = (rays[k].o[0] - A[0]) * u[0] + (rays[k].o[1] - A[1]) * u[1]; if (k && k < count && a <= last + .5) rays[k].drop = true; else last = a; }
+      for (let k = 0; k <= count; k++) { const a = (rays[k].o[0] - A[0]) * u[0] + (rays[k].o[1] - A[1]) * u[1]; if (k && k < count && a <= last + (opts.marks ? .01 : .5)) rays[k].drop = true; else last = a; }
       const kept = rays.filter(r => !r.drop); rays.length = 0; rays.push(...kept); }
     count = rays.length - 1;
     const xs = rays.map(r => r.o[0]), ys = rays.map(r => r.o[1]), box = [Math.min(...xs) - d, Math.min(...ys) - d, Math.max(...xs) + d, Math.max(...ys) + d];
@@ -212,7 +215,7 @@
       if (h) { a.len *= h.t * .85; b.len *= h.u * .85; } }
     const sides = Math.min(rays[0].len, rays[count].len), mean = rays.reduce((s, r) => s + r.len, 0) / rays.length, aim = d;
     if (sides < (opts.least ?? Math.max(14, aim * .4)) || mean < (opts.meanLeast ?? aim * .5)) return null;
-    const front = GM.simplify(rays.map(r => r.o), .25), rear = GM.simplify(rays.map(r => [r.o[0] + r.n[0] * r.len, r.o[1] + r.n[1] * r.len]).reverse(), 1.5);
+    const front = GM.simplify(rays.map(r => r.o), opts.marks ? .02 : .25), rear = GM.simplify(rays.map(r => [r.o[0] + r.n[0] * r.len, r.o[1] + r.n[1] * r.len]).reverse(), 1.5);
     const ring = [...front, ...rear];
     return V.simpleRing(ring) && Math.abs(GM.area(ring)) >= 160 ? { ring, frontage: front.length, depth: Math.max(...rays.map(r => r.len)) } : null;
   }
@@ -253,11 +256,6 @@
     if (kind === 'guesthouse') { const g = P.precinct && V.frontMid(P.precinct); return !g || Math.hypot(p[0] - g[0], p[1] - g[1]) < 160; }
     if (kind === 'storehouse' || kind === 'workshop') return f.route.class !== 'track';
     return true;
-  };
-  // The lot a kind takes: frontage range, a fixed depth or 0 for its row's depth (`f` scales it), by the village's style.
-  V.lotSize = function (P, kind) {
-    const base = V.LOTS[kind], scale = P.style?.lots?.[kind];
-    return scale ? { w: [base.w[0] * scale.w, base.w[1] * scale.w], d: base.d, f: (base.f ?? 1) * (scale.f ?? 1) } : base;
   };
 
   // Back lanes: behind each row of five or more crofts, a way along their ends that joins the

@@ -153,7 +153,7 @@ function paintedCourses(mesh: SimulationMesh, group: readonly number[], through:
 	return courses;
 }
 /** What a drawing's Water asks of this ground. Every stage derives the same answer from the drawing, mesh and land, whatever its salts, so a reroll keeps the painted water where it was. Land and Sea come first: only land takes water. */
-export interface DrawnWater { lakes: number[][]; /** Strong lakes stand for all of the recipe's own. */ strongLakes: boolean; courses: DrawnCourse[]; /** The cells of the shapes the courses came from. */ corridor: boolean[]; strongRivers: boolean; /** Gentle rivers are a tendency, and don't outrank the recipe's own. */ firmRivers: boolean; }
+export interface DrawnWater { lakes: number[][]; /** So many of the last lakes are the map's own large ones, not painted: each has its outlet and they stand for none of the recipe's. */ own?: number; /** Strong lakes stand for all of the recipe's own. */ strongLakes: boolean; courses: DrawnCourse[]; /** The cells of the shapes the courses came from. */ corridor: boolean[]; strongRivers: boolean; /** Gentle rivers are a tendency, and don't outrank the recipe's own. */ firmRivers: boolean; }
 export function influenceWater(guide: InfluenceGuide, mesh: SimulationMesh, mask: readonly number[], limits: { lakes: number; rivers: number }, key: string): DrawnWater {
 	const n = mesh.sites.length, inFrame = (i: number) => mask[i]! > 0 && !mesh.boundary[i] && Math.min(...mesh.cells[i]!.flatMap(([x, y]) => [x, 1 - x, y, 1 - y])) >= FRAME_MARGIN;
 	const shore = fbm(`${key}:influence-shore`, 2, 9), wander = fbm(`${key}:influence-wander`, 2, 14), wandering = (i: number) => wander(mesh.sites[i]![0], mesh.sites[i]![1]), lakeCells: number[] = [], riverCells: number[] = [];
@@ -218,7 +218,7 @@ function readNotes(drawing: InfluenceDrawing, recipe: NotedRecipe, fixedOutline:
 	if (grids.land && grids.water && grids.water.some((value, i) => value > 0 && influenceCellBrush(grids.land![i]!)?.tool === sea)) notes.push('Lake and River act only on land, so they have no effect where Sea is painted.');
 	// A map bounded by its coast has its land decided at generation, and on a Continent that may be a small part of the frame: paint can easily lie on what turns out to be ocean.
 	const river = toolIndex('water', 'river'), unsupported = (cells: Uint8Array | undefined, asks: (value: number) => boolean) => { if (!cells) return 0; let on = 0, off = 0; for (let i = 0; i < INFLUENCE_CELLS; i++) if (asks(cells[i]!)) { const own = grids.land ? influenceCellBrush(grids.land[i]!) : null; if (own && own.tool !== sea) on++; else off++; } return on + off ? off / (on + off) : 0; };
-	if (landform === 'island' && Math.max(unsupported(grids.cover, value => value > 0), unsupported(grids.water, value => influenceCellBrush(value)?.tool === river)) > .25) notes.push('River, Forest and Desert act only on land, and have no effect where this map turns out to be sea. Paint Land beneath them to be sure.');
+	if ((landform === 'island' || landform === 'archipelago') && Math.max(unsupported(grids.cover, value => value > 0), unsupported(grids.water, value => influenceCellBrush(value)?.tool === river)) > .25) notes.push('River, Forest and Desert act only on land, and have no effect where this map turns out to be sea. Paint Land beneath them to be sure.');
 	if (recipe.scale === 'world' && grids.land) {
 		// Firm and Strong Land outweigh the recipe's share of land, and say so. The atlas' limits stay: no land on the seam or near a pole.
 		let whole = 0, firm = 0, beyond = false;

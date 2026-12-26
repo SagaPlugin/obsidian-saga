@@ -174,15 +174,16 @@ export class CityTiles {
         });
         return this.fabricInks;
     }
-    private groundInks: GroundInk[] | null = null;
-    /** Ground cartography inks, resolved once from the stylesheet like the fabric's. */
-    private resolveGroundInks(): GroundInk[] {
-        if (this.groundInks)
-            return this.groundInks;
+    private readonly groundInks = new Map<string, GroundInk[]>();
+    /** Ground cartography inks of a layer (a City's or a Village's), resolved once from the stylesheet like the fabric's. */
+    private resolveGroundInks(layer: string): GroundInk[] {
+        const held = this.groundInks.get(layer);
+        if (held)
+            return held;
         const view = this.parent.ownerDocument.defaultView!;
-        this.groundInks = groundInkClasses().map(({ className, width }) => {
+        const made = groundInkClasses().map(({ className, width }) => {
             const sample = this.parent.ownerDocument.createElementNS(NS, 'path');
-            sample.setAttribute('class', `saga-map-feature saga-map-urban ${className}`);
+            sample.setAttribute('class', `saga-map-feature saga-map-${layer} ${className}`);
             sample.setAttribute('d', 'M0,0');
             this.parent.appendChild(sample);
             const css = view.getComputedStyle(sample), shown = css.display !== 'none';
@@ -190,11 +191,12 @@ export class CityTiles {
             sample.remove();
             return ink;
         });
-        return this.groundInks;
+        this.groundInks.set(layer, made);
+        return made;
     }
     private prepare(source: PhysicalPath, d: string): void {
         if (source.ground) {
-            this.resolveGroundInks();
+            this.resolveGroundInks(source.layer);
             this.paint.push({ source, levels: [0, 1, 2], pieces: [{ d: '', box: groundRowBox(source.ground) }], clip: [], ink: { fill: 'none', stroke: 'none', opacity: 1, fillOpacity: 1, strokeOpacity: 1, width: 0, dash: 'none', cap: 'butt', join: 'miter', nonScaling: false, minPx: 0, texture: null, textureAlpha: 0 } });
             return;
         }
@@ -279,13 +281,13 @@ export class CityTiles {
                 continue;
             }
             if (row.source.ground) {
-                const ground = row.source.ground, inks = this.groundInks!;
+                const ground = row.source.ground, inks = this.groundInks.get(row.source.layer)!, margin = job.tile.size * CITY_TILE_LIMITS.gutter / CITY_TILE_LIMITS.pixels, box = [job.tile.x - margin, job.tile.y - margin, job.tile.x + job.tile.size + margin, job.tile.y + job.tile.size + margin] as const;
                 let drawn = false;
                 if (overlaps(row.pieces[0]!.box, job.tile.x, job.tile.y, job.tile.size, job.tile.size * CITY_TILE_LIMITS.gutter / CITY_TILE_LIMITS.pixels)) {
                     if (job.context)
-                        drawn = paintGroundRow(job.context, ground, inks);
+                        drawn = paintGroundRow(job.context, ground, inks, box);
                     else {
-                        const svg = groundRowSvg(ground, CITY_TILE_LIMITS.pixels / job.tile.size * ground.scale[0]), bytes = svg.paths.reduce((sum, p) => sum + 2 * p.d.length, 0), elements = svg.paths.length + 1;
+                        const svg = groundRowSvg(ground, CITY_TILE_LIMITS.pixels / job.tile.size * ground.scale[0], box), bytes = svg.paths.reduce((sum, p) => sum + 2 * p.d.length, 0), elements = svg.paths.length + 1;
                         if (svg.paths.length) {
                             if (this.bytes + bytes > CITY_TILE_LIMITS.bytes || this.retainedElements() + elements > CITY_TILE_LIMITS.elements) {
                                 this.evict(bytes, elements);

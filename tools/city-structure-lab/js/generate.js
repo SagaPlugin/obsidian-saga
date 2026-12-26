@@ -78,7 +78,23 @@
     return out;
   };
 
+  // Beside a river. With one river, streets are planned on raster cells whose centres are dry, and the straight step between
+  // two of them a metre from the bank can cut a bend of the river. The final check refuses that and stays strict. Such a City
+  // is generated again with the planning raster kept clear of the bank, as it is for several channels and large Cities
+  // (`clear`, saga-import.js). Only a City refused at every level gets here, so every City that generates without it stays
+  // exactly as it is.
   L.generateSteps = function* (settings) {
+    const saga = settings.saga, made = yield* generateAdapted(settings);
+    if (!saga?.R || saga.channels || L.sagaConfig(saga).large || !made.diagnostics.some(d => d.id === 'water' && !d.ok)) return made;
+    try {
+      yield 'keeping clear of the river';
+      const clear = yield* generateAdapted({ ...settings, saga: { ...saga, clear: true } });
+      if (clear.diagnostics.every(d => d.ok || d.advisory)) return clear;
+    } catch (error) { if (!conflict(error)) throw error; }
+    return made;
+  };
+
+  function* generateAdapted(settings) {
     if (!settings.saga) return yield* generateAsAsked(settings);
     // A City that is sound as asked but covers less than four fifths of its accepted area on ground with terrain
     // exclusions is a conflict too: level 1 is tried, and kept where it comes closer to the accepted size.
@@ -110,7 +126,7 @@
     if (!first) throw new Error('City generation has no adaptation left to try.');
     if (first.error) throw first.error;
     return first.model;
-  };
+  }
 
   function* generateAsAsked(settings) {
     yield "terrain";
@@ -196,6 +212,7 @@
       model.meta.source.elevationUnits = 'Saga dimensionless height; slope normalized against Saga steep threshold 2.4';
       model.geography.inheritedRoads = structuredClone(settings.saga.roads);
       model.geography.acceptedCityCentre = settings.saga.M.slice();
+      if (T.imported.place) model.generation.notes.push('The City’s place lies on the river. The City was laid out from the nearest usable bank, ' + Math.round(Math.hypot(T.imported.M[0] - T.imported.place[0], T.imported.M[1] - T.imported.place[1])) + ' m away; the place itself is unchanged.');
       model.footprint.targetHa = settings.saga.info.targetAreaHa;
       model.footprint.targetShare = model.footprint.areaHa / model.footprint.targetHa;
       model.generation.demandCalibration = demand;

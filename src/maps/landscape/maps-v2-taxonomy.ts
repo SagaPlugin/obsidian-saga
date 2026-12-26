@@ -46,11 +46,18 @@ export interface TerrainCell {
 }
 export const TERRAIN_SLOPE = { gentle: .55, hilly: 1.1, steep: 2.4, sheer: 4.5 } as const;
 export const TERRAIN_WET = .55;
+/** High ground, or sheer upland, that also stands out of the country around it: what every map calls mountain, whatever its climate. */
+export const mountainous = (height: number, slope: number, relief: number | undefined): boolean => (relief === undefined || relief >= .05) && (height >= .6 || height >= .5 && slope >= TERRAIN_SLOPE.sheer);
+/** The temperature below which ground is permanent ice; from here up to about .08 it lies under snow and can be lived on. Cover accepted before `biome-cover-2` was ice from .06 down. */
+export const ICE_LINE = .01;
+const EARLIER_ICE_LINE = .06;
+/** The vegetation a forest needs in the cold: more the colder it is, so that dry or open ground stays tundra. No tree stands below TREE_LINE. */
+const TREE_LINE = .035, boreal = (temperature: number): number => .53 + Math.max(0, .22 - temperature) * 1.2;
 /** Ordered physical rules: ice, relief, saturated ground, coast, then climate cover. */
-export function classifyLegacyTerrain(cell: TerrainCell): string {
+export function classifyLegacyTerrain(cell: TerrainCell, ice = EARLIER_ICE_LINE): string {
 	const { height: h, temperature: t, moisture: m, slope, vegetation: v } = cell;
-	if (t < .06) return h >= .5 ? 'glacier' : 'ice-field';
-	if ((cell.relativeRelief === undefined || cell.relativeRelief >= .05) && (h >= .6 || h >= .5 && slope >= TERRAIN_SLOPE.sheer)) return t < .2 ? 'alpine' : 'mountain';
+	if (t < ice) return h >= .5 ? 'glacier' : 'ice-field';
+	if (mountainous(h, slope, cell.relativeRelief)) return t < .2 ? 'alpine' : 'mountain';
 	if (slope < TERRAIN_SLOPE.gentle && h < .4) {
 		if (cell.wetness >= TERRAIN_WET) return t < .26 ? 'bog' : cell.coast ? cell.flux >= .08 ? 'delta' : 'salt-marsh' : t >= .62 && v >= .62 ? 'swamp' : 'marsh';
 		if (cell.basin > .004 && m < .24 && t >= .4) return 'salt-flat';
@@ -68,12 +75,13 @@ export function classifyLegacyTerrain(cell: TerrainCell): string {
 	return hot ? 'tropical-forest' : t < .24 ? 'taiga' : t < .36 ? 'conifer-forest' : 'broadleaf-forest';
 }
 /** Compact climate cover. Structural rock, ice and physically bound wet/shore ground
- * retain precedence; open and wooded cover otherwise follows temperature and water supply. */
-export function classifyTerrain(cell: TerrainCell): string {
+ * retain precedence; open and wooded cover otherwise follows temperature and water supply.
+ * `cold` false reads the rules of `biome-cover-1`, under which no forest grew below .22. */
+export function classifyTerrain(cell: TerrainCell, cold = true): string {
 	const { height: h, temperature: t, moisture: m, vegetation: v } = cell;
-	const structural = classifyLegacyTerrain(cell);
+	const structural = classifyLegacyTerrain(cell, cold ? ICE_LINE : EARLIER_ICE_LINE);
 	if (['ice', 'mountain', 'wetland', 'coast'].includes(REGION_V2_TERRAIN[structural]!.family) || structural === 'salt-flat') return structural;
-	if (t < .22) return 'tundra';
+	if (t < .22) return cold && t >= TREE_LINE && h < .46 && m >= .46 && v >= boreal(t) ? 'taiga' : 'tundra';
 	if (h >= .46 && t < .32 && m >= .27) return 'alpine-meadow';
 	const hot = t >= .66;
 	if (m < .19 && t >= .38) return 'desert';
@@ -87,16 +95,17 @@ export function classifyTerrain(cell: TerrainCell): string {
 }
 /** Overlapping eligibility envelopes allow soft cleanup at thresholds while prohibiting
  * ecological contradictions. A small physically justified exception may remain small. */
-export function terrainSupported(label: string, cell: TerrainCell): boolean {
+export function terrainSupported(label: string, cell: TerrainCell, cold = true): boolean {
 	const { temperature: t, moisture: m, vegetation: v } = cell, family = REGION_V2_TERRAIN[label]?.family;
 	if (family === 'mountain') return (cell.relativeRelief ?? 0) >= .05 && cell.height >= .5 && (label !== 'alpine' || t < .23);
-	if (family === 'ice') return t < .085;
-	if (label === 'tundra') return t < .25;
-	if (label === 'alpine-meadow') return t < .35 && cell.height >= .42 && m >= .24;
+	if (family === 'ice') return t < (cold ? ICE_LINE + .015 : .085);
+	if (label === 'tundra') return t < .25 && (!cold || t >= ICE_LINE);
+	if (label === 'alpine-meadow') return t < .35 && (!cold || t >= .2) && cell.height >= .42 && m >= .24;
 	if (label === 'desert') return m < .24 && t >= .35;
 	if (label === 'steppe') return m < .36 && t >= .2 && t < .7;
 	if (label === 'scrubland') return m < .44 && t >= .6;
 	if (label === 'savanna') return t >= .6 && m >= .29 && m < .64;
+	if (cold && label === 'taiga' && t < .22) return t >= TREE_LINE - .01 && cell.height < .48 && m >= .4 && v >= boreal(t) - .05;
 	if (label === 'taiga' || label === 'conifer-forest') return t >= .19 && t < .4 && m >= .4;
 	if (label === 'tropical-rainforest') return t >= .62 && m >= .69 && v >= .61;
 	if (label === 'tropical-forest' || label === 'tropical-seasonal-forest') return t >= .62 && m >= .48 && m < .8 && v >= .55;
@@ -104,7 +113,7 @@ export function terrainSupported(label: string, cell: TerrainCell): boolean {
 	if (label === 'broadleaf-forest') return t >= .32 && t < .7 && m >= .48 && m < .82 && v >= .55;
 	if (label === 'woodland') return t >= .32 && m >= .44 && m < .73 && v >= .47;
 	if (label === 'grassland') return t >= .19 && t < .7 && m >= .26 && v < .66;
-	return classifyTerrain(cell) === label;
+	return classifyTerrain(cell, cold) === label;
 }
 /** Wetlands and salt flats are kept at any size; shores, summits and ice from two cells; other cover needs a real mass. */
 export function terrainMinimum(value: string, cells: number): number {

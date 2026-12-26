@@ -895,7 +895,9 @@ in backups; restoring a file snapshot can leave a comment's passage unavailable.
    page is unavailable or cramped.
 4. To change sites, edit the URL templates under **Settings → Saga → Dictionary
    and thesaurus**. Each must contain `{query}`; use reset to restore a default
-   (Wiktionary and WordHippo).
+   (Wiktionary and WordHippo). From Obsidian 1.16, a site that does not allow other
+   pages to show it stays empty in the sidebar. Use its browser-opening action, or
+   choose another site.
 
 Analysis rail buttons also open these panels. Lookups load the configured website;
 selected query text is sent to it. See [privacy and external access](README.md#privacy-and-external-access).
@@ -1649,6 +1651,10 @@ Back up Saga settings before downgrading to a version without custom calendars.
 4. In the empty map, choose procedural generation, **Import image**, supported Azgaar
    import, or **Use atlas** as appropriate.
 
+Saga checks each map file before it uses it. It remembers the result on your device, so
+after the first time, opening a map in a new session only checks the files that
+changed. After a Saga update that changes these checks, the first opening can take longer again.
+
 Natural features and Sites can be placed on containing maps. Their map action navigates
 to a containing map when known rather than generating a separate map.
 
@@ -1660,9 +1666,76 @@ to a containing map when known rather than generating a separate map.
    or as child maps of placed settlements on a Region.
 3. Use **Layers** for visibility and **Views** for named presentations of the same geography.
 4. Use **Seed** and its lock when comparing changes on the same seed.
-5. Use **Regenerate** for the whole map or an available layer; review effects on
-   existing geography and protected content before applying.
-6. Read **Messages** for stale layers, limitations, or changes needing review.
+5. Use **Regenerate** for the whole map, or its arrow for a new version of one layer. The
+   dialog says what changes, what stays, and what else to know. Your placements stay unless
+   you tick **Also clear my placements**.
+6. Look at **Messages**, the triangle in the toolbar. It turns orange when there is something
+   for you to do, with a button to do it. For stale layers that is **Update stale layers**,
+   which makes them again with the settings they have.
+
+Opening a Location that has no map creates an empty one. If you then choose **Generate Region child map**
+(or Country, or Continent) on its parent map, Saga fills that empty map. Once you have changed
+anything in it, the parent map offers **Bind existing child map** instead, and your map stays as it is.
+
+**Width** and **Height** are the size of the Region, Country or Continent itself, from border to
+border or coast to coast. The map around it is larger. The map's details show both. A Region you
+made in an earlier version keeps its size: **Configure** shows how large its land really is, and
+regenerating keeps to that. With an influence drawing your paint comes first, so either the width
+or the height can come out smaller. Once regenerated, a Region can't be opened in Saga 0.9.2 or earlier.
+
+**Landform** sets how a Region or Country lies to the sea:
+
+- **Landlocked** has no coast.
+- **Coastal** has the sea on the side you choose with **Coast direction**. The seed decides what the coast is
+  like: fairly straight, with coves and lagoons, with headlands, with a gulf, or with sea on a second side too.
+- **Peninsula** has the sea on three sides and other land on the fourth. **Coast direction** says where it points.
+- **Island** is one main island, and **Archipelago** is several islands of different sizes without a mainland.
+- **Unconstrained** leaves the choice to the seed.
+
+**Inland water**, under **Geography**, gives a Region, Country or Continent one large water inside its land, apart from
+the lakes counted above it:
+
+- **Inland sea** has no way out. Rivers end in it.
+- **Large lake** has one river that leaves it and runs to the sea or to the edge of the map.
+
+Each of them is a place on the map, called **Inland sea** or **Large lake** with a number until you link it to a note
+or choose **Rename**. It stands in the middle of the water. The place of a large lake is also on the linked map whose
+area holds that spot, but the place of an inland sea is only on the map the sea belongs to. A World that happens to have
+a sea with land all around gets a place for it too. Cities on a large lake can be ports, as on a coast.
+
+The Regions or Countries around a large lake share it, so their borders meet out on the water. That includes a map you
+placed there yourself. Maps you make from an area
+on the shore show the same water at the same place, and syncing them works as on any other coast.
+
+With a locked seed, a Country or Continent keeps its shape and gains the water. If you use an influence drawing, your
+paint comes first, and Saga tells you when it leaves no room for the water. A linked map shows the waters of its parent map
+instead, but a map you made before its parent keeps its own. An archipelago has no room for one. A map with an inland water can't be opened in Saga 0.9.2 or earlier.
+
+Small coves and lagoons only show at a higher **Detail**. For any other shape, such as a narrow land bridge,
+paint land and sea with an influence drawing. On an archipelago every island has its own roads, because
+generated roads don't cross the sea. A map with a peninsula or an archipelago can't be opened in
+Saga 0.9.2 or earlier. Maps you made earlier keep their shape until you regenerate them.
+
+**Configure** leaves out what cannot work with maps you already have. For example, a Country
+cannot be an archipelago around a
+Region that is too large for one of its islands, and it cannot be smaller than its largest Region. The information button beside the setting tells you which map is the reason.
+
+When you place Regions with a coast in a new Country, the Country's land goes where they leave room for it:
+beyond the land border of a coastal Region or a peninsula, and clear of an island or an archipelago. **Coast direction**
+decides when several coasts would do.
+
+The step where you place existing maps also asks what the sea of a map with a coast is. **Open sea** joins it to the
+sea of the Country or Continent. **Inland sea** closes it, so the Region lies on the shore of a sea with land all around.
+**Large lake** closes it too, with a river that leaves the lake. In a landlocked Country you choose between the last two, and on
+an archipelago or a World it is always open sea. You can change your choice whenever you regenerate the parent map.
+
+The map itself doesn't change. If you chose Large lake, it still shows a sea until you regenerate it, and after that it shows
+the lake. Two maps with different waters need some land between them, and Saga tells you when they are too close. A map where you
+chose Inland sea or Large lake can't be opened in Saga 0.9.2 or earlier.
+
+When you make a parent map for maps you already have, such as a Country for its Regions, **Configure**
+starts with a biome, temperature, and moisture that match them. A World takes only the moisture. These are
+only starting values, so change them as you like. A map you have already generated keeps its settings.
 
 Landscapes at World, Continent, Country, and Region scale are generated with terrain,
 coasts, rivers, lakes, biomes, forests, mountains, and road networks. Generated Cities
@@ -1671,17 +1744,140 @@ streets, building fabric, historical centres, fortifications, and surrounding
 countryside. Generated Villages combine settlement forms and livelihoods, with several
 drawing styles.
 
+Cold maps can have forests and settlements. With a **Forest** biome or ground cover, or with
+enough moisture, conifer forest grows far into the cold, while dry or open ground stays tundra.
+Villages and Cities can stand on snow-covered ground, but not on permanent ice, which covers the
+land at the lowest **Temperature** settings and high ground a little earlier. Maps you made in an
+earlier version keep their forests, tundra, and ice until you regenerate their climate and terrain. If a new map
+shows forest where its older parent map shows tundra, regenerate the terrain of the parent.
+
+Region and Country maps show their climate. In the cold, snow lies on open ground, trees, and
+mountains, more the colder it is. In dry country the mountains take the warm colour of the land.
+The mountains and forests are illustrations that follow the map: ranges stand where the high ground is,
+with rivers in their valleys. You can switch each of them off with **Forest cartography** and
+**Mountain cartography** under **Layers**.
+This is only how the map is drawn, so it also applies to maps you made earlier, without
+regenerating them.
+
+If you give a City or Village without a Region a larger population, it may no longer fit its map.
+When you regenerate it, **Resize the frame** makes the whole map again at the size it now needs.
+It is ticked for you, unless you chose the width and height of the map yourself; untick it to
+keep the size it has. A resized map has new ground, so check your own places afterwards.
+
+#### Village parameters
+
+Each choice changes something you can see on the map:
+
+- **Settlement form** sets the layout. **Planned** has a straight street, back lanes, and
+  even plots; **Linear** is one long street; **Dispersed** has hamlets and outlying farms.
+- **Primary livelihood** and **Supporting activity** decide the work places and how the
+  land is used, such as wide fields, hedged pasture, managed woods, or heath round a mine.
+- **Cluster compactness**, **Village core**, and **Satellite dispersion** set how close
+  together people live. **Development history** decides who has a plot of their own.
+- **Building character** changes roofs, gardens, fences, walls, and outbuildings, but not
+  the roads, plots, or number of homes. It shows best when you zoom in on a few houses.
+- **Surroundings** chooses between a close view among hedged fields and a wider one with
+  large open fields.
+- **Palisade** encloses the whole village or, if it is spread out, its core.
+
+A Village without a Region gets its own roads to the edge of the map, unless it is an
+island.
+
+A line under a setting tells you when another choice limits it, and **Automatic** shows
+what it means for this village.
+
+In a Village map made with an earlier version of Saga, the village itself keeps its look
+until you regenerate the map. The land around it is illustrated right away (see below).
+Regenerating lays the village out again, so its streets and houses will differ. Back up
+the map first if you want to keep it: once regenerated, it can't be opened in Saga 0.9.2
+or earlier.
+
 A map generated as a child of a placed area or settlement keeps continuity with its
-parent: it inherits the parent's land, elevation, rivers, lakes, and linked Locations
-inside its footprint, then adds its own finer detail. Children of imported Azgaar maps
-also inherit states, provinces, named places, and roads.
+parent: it inherits the parent's land, elevation, rivers, lakes, places, and forests
+inside its footprint, then adds its own finer detail. It inherits roads and trails too.
+Children of imported Azgaar maps also inherit states and provinces.
+
+The map of an area gets natural borders and coasts, finer than the ones on the parent
+map. A border can run a little differently than on the parent, but the maps of
+neighbouring areas always fit together.
+
+Mountains, dry land and forests carry over as well. Where the parent map shows a mountain
+range, the new map has one too, running the same way, with finer ridges and valleys. A dry
+area stays dry, with some green along its rivers. The details are the new map's own, so
+smaller patches of forest or grassland can differ.
+
+Rivers carry on from one map to the next. Where a river crosses a border, it leaves one map
+and enters the next at the same place and about as wide. That includes some smaller rivers
+the parent map doesn't show. Lakes keep their place, and a small lake gets a natural shore,
+so its outline can differ from the parent map.
+
+The sea is shallow and deep in the same places on both maps, and on the maps of neighbouring
+areas.
+
+Every place on the parent map is also on the map of its area: cities, villages, sites, and
+natural features, at the same spot. They count towards the number of places you asked for.
+The new map's landscape makes room for them, so a city by a river is still by that river and
+no village ends up in a lake. A place out at sea, such as a wreck, stays on the parent only.
+If the parent shows a city right on a river, the city’s own map builds it on the nearest bank,
+while its place on the parent stays where it is.
+Forests and mountain ranges lie where the parent draws them, and areas you drew yourself come
+along too.
+
+Every road and trail the parent map draws is on the map below it as well, with its class and
+name, whether Saga made it or you drew it. On an imported Azgaar map that goes for every
+scale, from the World down to a Region. Roads end at the same towns, cross the same rivers,
+and go on at the same place on the other side of a border. Where a lake or cliff is in the
+way on the more detailed map, the road goes round it. If there's no way round nearby, it
+stays where the larger map draws it, and its details say **Forced route**.
+
+A primary road you draw on a Region up to its border also appears on the Country, and stays
+where you drew it. A change to a Country's roads reaches its Regions when you save, and on
+other maps a few seconds later.
+
+When you later add, move, or remove a place on the parent map, the map below it follows by
+itself after a few seconds, while you keep working. The same goes for forests, mountain
+ranges, and areas you drew. Saga waits as long as you are editing one of the two maps, and it
+leaves the landscape as it is. What you pinned, named, or linked on that map stays. If
+something is left to do, the map says so and offers **Sync from parent**. You can remove a village,
+site, or natural feature on the map that made it, but not on the maps below. A city that is on
+several maps can only be removed after **Detach geography**.
+
+Maps made in earlier versions stay as they are. Their borders and coasts follow the
+straight edges of the parent map, an area beside a land border can show a sea that
+its parent map doesn't have, deep sea can lie in other places than on the parent, mountains, dry land, trails, and most places can be missing, and a river can end at
+the border. To change that, regenerate the whole map:
+
+- Its landscape is made anew, but its pinned places stay where they are.
+- Back up both the map and its parent map first. Once a child map is created or
+  regenerated as a whole in this version, neither of the two can be opened in Saga 0.9.2
+  or earlier.
+- The border it shares with another map from an earlier version stays straight, so the two
+  keep fitting.
+- If a natural border would leave out a place that has its own map, or one that is on both
+  maps, the map keeps its straight border. The dialog names the place. Move it further
+  inside and regenerate the map again.
+
+If you made a map first and its parent map later, regenerating the first map keeps its
+border and the places where its rivers leave. What lies inside is made anew from its own
+settings.
+
+A parent map made around maps you already have continues what they show at their border.
+A mountain range or large forest the border cuts runs on, and other land fades gradually into the
+parent's own landscape. How far depends on its size: a great desert goes a long way, a small
+wood hardly at all. A lake the border cuts is shown whole. The Regions or Countries around your maps are laid out
+with them in mind, so several of them usually share a border with each. Your first maps are never changed. A parent map from an earlier version
+does this once you regenerate it as a whole, and Saga 0.9.2 or earlier can no longer open it
+after that. Back up both maps first.
 
 Generation never creates or changes Lore notes, and removing or regenerating a map never
 deletes Lore facts. Map-generated population is provisional; the Population you enter for
 a Location remains a separate Lore fact.
 
-City views show illustrated woods, marsh, grass, rock, and sand on open ground by
-default. Toggle **Ground cartography** under **Layers** to hide or show it per view.
+City and Village views show illustrated woods, marsh, grass, rock, sand, and snow by
+default: a City on the open ground in and around it, a Village on all the land to the
+edge of the map. The illustration follows the terrain and climate of the map, and it
+never changes the map itself. Toggle **Ground cartography** under **Layers** to hide or
+show it per view.
 
 ### Navigate, place, and connect Locations
 
@@ -1690,9 +1886,44 @@ default. Toggle **Ground cartography** under **Layers** to hide or show it per v
 3. Use its **Create/Link Location** actions to associate geography with Lore.
 4. Place an unplaced Location explicitly. To move a point, press and hold for half
    a second before dragging; `Shift`-drag always pans, and `Escape` cancels a move.
-5. Use available child-map actions and parent navigation to move between scales.
-6. Review synchronization or border actions when linked geography changes; follow
-   the offered review rather than assuming parent and child maps update each other.
+5. Use available child-map actions and parent navigation to move between scales. A City or
+   Village map belongs to its Region, and also opens from every Country, Continent, and World
+   map that shows the place.
+6. Places and roads reach linked child maps by themselves. A changed landscape or border
+   doesn't, unless you choose it: see **Keep linked maps current** below.
+
+#### Keep linked maps current
+
+**To change the area of a map that has its own map**, edit the area on the parent map and choose
+**Apply and pin**. Leave **Then update Locations here and the map of …** ticked. Saga saves the
+border, updates the generated Locations on the parent map, and gives the other map its new
+border. New ground gets villages, sites, and natural features, and shared forests and ranges
+continue over it. New cities come only from the parent map. The places the map already had stay
+where they are. If the border moves between two mapped areas, both maps are updated.
+
+**After you regenerate one of two linked maps**, choose **Update both maps** in **Messages** or
+under **Linked geography**. The dialog lists the steps in order, such as making the parent map
+again around its child, and what they replace. You confirm once. Each step is saved on its own,
+so if you cancel, the finished steps stay. Back up both maps first if a whole map is made again.
+
+**Sync from parent**, **Take child's changes**, and **Update both maps** keep the map's seed, even
+if it isn't locked, so the result stays as close to the old map as possible. **Regenerate** picks a
+new one unless you lock it.
+
+A place can be on several linked maps, for example a city on a Country and on its Region.
+Its details name the other maps under **Also on**: select one to open it at that place. The
+Locations table marks such places with a small icon.
+
+- **One note.** Linking or unlinking a note on one map does it on every map that shows the
+  place. Nothing moves, and the note's Parent stays as it is.
+- **Different notes.** If another map has another note for the place, Saga asks which one to
+  use on all of them. The other note is kept and only loses this link. If the note is already
+  placed somewhere else on one of the maps, Saga stops and tells you where.
+- **Links from earlier versions.** A note may be linked on one map only. The details say so,
+  and **Link on every map** completes it. **Choose one note** settles two different notes.
+- **One name.** A place with a note is called what the note is called. Without a note, use
+  **Rename**, and every map takes the new name. A village, site, or other point that Saga
+  generated is also pinned, so generating the locations again keeps it.
 
 ### Draw areas and routes
 
@@ -1971,6 +2202,10 @@ keep all results found and explain why fewer names were returned. A project is n
 | Records of interrupted Scrivener imports, and of earlier comments an import removed | `.obsidian/plugins/saga/scrivener-imports/` | Text records managed by Saga |
 | Writing History backups and CSV exports you make | Vault root | JSON and CSV files |
 | Name generator lists, local Atlas map files | The folders you chose on your computer | Your CSV files; downloaded map data |
+
+Saga also remembers on your device which map files it has already checked. This is kept
+in Obsidian's own browser storage, not in your vault. You don't need to back it up:
+if it is missing, Saga checks the files again.
 
 In a Series, the shared Lore and Planning roots are the Series' own, so its Lore,
 Lore History, Knowledge, Lore relationships, and maps are shared by all its books.

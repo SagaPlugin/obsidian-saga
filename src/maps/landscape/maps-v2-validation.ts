@@ -1,6 +1,6 @@
 import type { MapDocument, MapGeometry, MapPoint } from '../maps-model';
 import { inside, signedArea, type PolygonArea } from './maps-v2-mesh';
-import { REGION_V2_LAYERS, REGION_V2_PHYSICAL_LAYERS, v2Dependencies, validateGenerationV2, worldAtlas, type V2Layer } from './maps-v2-recipe';
+import { holdsHandedRoads, REGION_V2_LAYERS, REGION_V2_PHYSICAL_LAYERS, v2Dependencies, validateGenerationV2, worldAtlas, type V2Layer } from './maps-v2-recipe';
 import { WORLD_POLAR_LIMIT, worldLatitude } from './maps-world-projection';
 
 /** Above the largest detail preset (about 20,000 sites), with room for the sampler's overshoot. */
@@ -88,7 +88,7 @@ export function validateV2Document(doc: MapDocument): void {
 	validateGenerationV2(doc.generator.v2);
 	const country = doc.generator.v2.recipe.scale === 'country';
 	check(doc.scale === doc.generator.v2.recipe.scale && doc.generator.id === `${doc.scale}-v2`, 'generator scale mismatch.');
-	for (const layer of doc.layers) check(REGION_V2_LAYERS.includes(layer.kind as typeof REGION_V2_LAYERS[number]) || layer.kind === 'routes' && (doc.scale === 'region' || doc.scale === 'country' || !!doc.generator.v2.imported && (doc.scale === 'continent' || doc.scale === 'world')) || (layer.kind === 'municipal' || layer.kind === 'urban' || layer.kind === 'village') && doc.scale === 'city', 'unsupported layer.');
+	for (const layer of doc.layers) check(REGION_V2_LAYERS.includes(layer.kind as typeof REGION_V2_LAYERS[number]) || layer.kind === 'routes' && (doc.scale === 'region' || doc.scale === 'country' || !!doc.generator.v2.imported && (doc.scale === 'continent' || doc.scale === 'world') || holdsHandedRoads(doc)) || (layer.kind === 'municipal' || layer.kind === 'urban' || layer.kind === 'village') && doc.scale === 'city', 'unsupported layer.');
 	if (!doc.layers.length) return;
 	check(REGION_V2_PHYSICAL_LAYERS.every(k => doc.layers.some(l => l.kind === k)), 'incomplete layer set.');
 	const d = doc.layers.find(l => l.kind === 'boundary')!.simulation;
@@ -107,6 +107,9 @@ export function validateV2Document(doc: MapDocument): void {
 	// the mask it was given as foreign ground (-1), which no cell of a map's own sea has.
 	const outside = d.outside; check(outside === undefined || Array.isArray(outside) && outside.every((i, k) => index(i) && d.mask[i]! <= 0 && (k === 0 || i > outside[k - 1]!))
 		&& (!!doc.generator.v2.inherited || country || outside.every(i => d.mask[i] === -1)), 'invalid outside cells.');
+	// The map's own large lake lies on its land; a border drawn in since can leave part of it abroad.
+	check(d.lake === undefined || Array.isArray(d.lake) && d.lake.length > 0 && d.lake.every((i, k) => index(i) && (d.mask[i]! > 0 || !!outside?.includes(i)) && (k === 0 || i > d.lake![k - 1]!)), 'invalid lake cells.');
+	check(d.shore === undefined || Array.isArray(d.shore) && d.shore.length > 0 && d.shore.every((i, k) => index(i) && (!!d.lake?.includes(i) || !!outside?.includes(i)) && (k === 0 || i > d.shore![k - 1]!)), 'invalid lake cells.');
 	// Lineage names what a feature continues: an inherited anchor on a linked child, a projected one on a map generated around child maps.
 	const lineage = (list: unknown, length: number) => list === undefined || (!!doc.generator.v2!.inherited || !!doc.generator.v2!.protected) && Array.isArray(list) && list.length === length && list.every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]*$/u.test(id));
 	for (const layer of doc.layers) {

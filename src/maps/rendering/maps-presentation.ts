@@ -13,6 +13,7 @@ export interface MapLocationRow {
 	population: string;
 	state: PlacementState;
 	attention?: string;
+	/** It has a name: its note's title, or one a map gave it. Otherwise the title is a kind and number. */ named?: boolean;
 }
 export const mapLabel = (value: string): string => value.replace(/\.md$/u, '').split('/').pop() ?? value;
 export const mapKindLabel = (value: string): string => value ? value[0]!.toUpperCase() + value.slice(1) : 'Not set';
@@ -60,12 +61,13 @@ export function mapCoordinates(object?: MapObject): string {
 }
 
 export function mapLocationRows(doc: Pick<MapDocument, 'objects'>, children: readonly { path: string; title: string }[],
-	read: (path: string) => { title?: string; content?: string; readings?: () => GeographyReadings | undefined }, resolveParent: (link: string, source: string) => string | undefined): MapLocationRow[] {
+	read: (path: string) => { title?: string; content?: string; readings?: () => GeographyReadings | undefined }, resolveParent: (link: string, source: string) => string | undefined,
+	/** What a place without a note here is called where other maps show it too (`placeTitleReader`). */ placeTitle: (objectId: string) => { title: string; named: boolean } | undefined = () => undefined): MapLocationRow[] {
 	const bindings = new Set(doc.objects.flatMap(object => object.lorePath ? [object.lorePath] : []));
-	const rows: MapLocationRow[] = doc.objects.map((object, index) => ({ key: object.id, object, path: object.lorePath,
+	const rows: MapLocationRow[] = doc.objects.map((object, index) => { const shared = object.lorePath ? undefined : placeTitle(object.id); return { key: object.id, object, path: object.lorePath,
 		// An unlinked object shows its own map-owned name; otherwise it is named for what it stands for (a capital, a range), never with a made-up title.
-		title: object.lorePath ? mapLabel(object.lorePath) : object.name ?? `${mapObjectKindLabel(object.feature ?? object.kind)} ${index + 1}`,
-		kind: mapObjectKindLabel(object.kind), parent: '—', population: '—', state: object.placementState, attention: object.needsAttention }));
+		title: object.lorePath ? mapLabel(object.lorePath) : shared?.title ?? object.name ?? `${mapObjectKindLabel(object.feature ?? object.kind)} ${index + 1}`, named: !!object.lorePath || !!object.name || !!shared?.named,
+		kind: mapObjectKindLabel(object.kind), parent: '—', population: '—', state: object.placementState, attention: object.needsAttention }; });
 	for (const child of children) if (!bindings.has(child.path)) rows.push({ key: `location:${child.path}`, path: child.path,
 		title: child.title, kind: 'Not set', parent: '—', population: '—', state: 'unplaced' });
 	for (const row of rows) {

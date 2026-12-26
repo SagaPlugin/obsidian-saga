@@ -4,6 +4,7 @@ import type { RegenerationPlan } from '../generation/maps-regeneration';
 import { hash, random } from '../maps-primitives';
 import { cooperative } from '../landscape/maps-region-v2';
 import { areasCurrent, areasLayer } from '../landscape/maps-v2-areas';
+import { namesWater } from '../landscape/maps-v2-water-names';
 import { ROUTE_CLASSES, routeSourceCurrent, protectedRouteEdge, routeLength, routesLayer, samePoint, type RouteClass, type RouteGraph, type RouteNode } from './maps-routes';
 import { assembleRoutes, RouteNet, ROUTE_REUSE, routeGeometryOnGround, routeGround } from './maps-route-terrain';
 import { routeDependencies, routeDensity, v2LayerKey, type RouteDensity } from '../landscape/maps-v2-recipe';
@@ -127,7 +128,8 @@ export async function buildRoutes(doc: MapDocument, key: string, density: RouteD
 	const candidates: EligibleDestination[] = [];
 	const destinations: Omit<Destination, 'vertex'>[] = [];
 	for (const object of doc.objects) {
-		if (object.geometry?.type !== 'point') continue;
+		// The place of an inland sea or a large lake names the water; no road leads there.
+		if (object.geometry?.type !== 'point' || namesWater(object)) continue;
 		const lore = object.lorePath ? options.routes?.lore?.(object.lorePath) : undefined, named = (lore?.kind ?? object.kind).toLowerCase().replace(/\s+/gu, '-');
 		const kind: DestinationKind | null = named === 'city' ? 'city' : named === 'village' || named === 'settlement' ? 'village' : named === 'site' ? 'site' : named === 'natural-feature' ? 'feature' : null;
 		const linked = !!object.lorePath; if (!kind || kind === 'site' && rules.sites === 'linked' && !linked || kind === 'feature' && (rules.features === 'none' || rules.features === 'linked' && !linked)) continue;

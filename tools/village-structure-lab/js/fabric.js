@@ -56,22 +56,30 @@
 
   const emptyFabric = () => ({ buildings: [], crofts: [], yards: [], gardens: [], beds: [], hedges: [], walls: [], trees: [], strips: [], racks: [], stacks: [], boats: [], spoil: [], ponds: [], orchards: [], rough: [], roofShade:[],roofLines:[],chimneys:[],gates:[],
       buildingShadow:[],roofLight:[],roofCourses:[],fieldFurrows:[],fieldEdges:[],woodTrees:[],treeCrowns:[[],[],[]],treeLight:[],treeShadow:[],hedgeLeaf:[],palisade:[],palisadePosts:[],palisadeGates:[] });
+  // The drawing revision a newly generated layer stores beside its other fabric inputs. A layer without one was accepted
+  // before the parameter review: every `revision` branch below is skipped for it, so it is drawn exactly as it was.
+  V.FABRIC_REVISION = 2;
+  const characterOf = (options={}) => (options.revision??1)>=2?{tier:{modest:0,comfortable:1,wealthy:2}[options.prosperity??'modest']}:null;
   V.deriveFabric = function(structure,seed,options) {const steps=V.deriveFabricSteps(structure,seed,options);let item;do item=steps.next();while(!item.done);return item.value;};
   // Statistics reuse the actual ordinary packing without roofs, grain, props or
   // ground detail. Per-unit yielding keeps this optional reader cancellable.
   V.buildingCountsSteps = function* (structure,seed,options={}) {
-    const counts={},detailSeed=options.salt?C.hash(seed,options.salt,V.nameKey('visual-detail')):seed;
+    const counts={},detailSeed=options.salt?C.hash(seed,options.salt,V.nameKey('visual-detail')):seed,character=characterOf(options);
     const count=out=>{for(const b of out.buildings)counts[b.role]=(counts[b.role]||0)+1;};
-    for(const h of structure.holdings){const out=emptyFabric();holding(out,h,seed,detailSeed);count(out);yield;}
+    for(const h of structure.holdings){const out=character?Object.assign(emptyFabric(),characterFabric()):emptyFabric();holding(out,h,seed,detailSeed,character);count(out);yield;}
     for(const s of structure.sites??[]){counts.house=(counts.house||0)+s.buildings.length;yield;}
     for(const u of structure.landUse)if(u.use==='market')for(const area of u.areas){const out=emptyFabric();place(out,u,area,detailSeed);count(out);yield;}
     return counts;
   };
   V.deriveFabricSteps = function* (structure, seed, options={}) {
     // Work detail: net racks, timber stacks, boats drawn up, spoil heaps, ponds.
-    const out = emptyFabric();
+    const out = emptyFabric(), character=characterOf(options);
+    if(character)Object.assign(out,characterFabric());
     const detailSeed=options.salt?C.hash(seed,options.salt,V.nameKey('visual-detail')):seed;
-    for (const h of structure.holdings) { holding(out, h, seed,detailSeed); yield; }
+    // A reader that draws the land's own ground cartography (Saga, maps-village-ground.ts) asks for the fabric without the
+    // loose marks that stands for: `options.land === false`. Every draw is positional, so nothing else changes.
+    const land=options.land!==false;
+    for (const h of structure.holdings) { holding(out, h, seed,detailSeed,character); yield; }
     // Plotless housing has structural footprints and shared access, not private plots.
     // Readers colour these exact reservations; they never pack new houses or gardens.
     for (const s of structure.sites ?? []) {
@@ -82,25 +90,32 @@
         out.buildings.push({ holding: null, site: s.id, role: 'house', ring, ridge, roof: R() < .8 ? 'thatch' : 'shingle' });
       }
       if (s.court) out.yards.push(s.court);
+      if (s.court&&character) sharedYard(out,s,detailSeed,character);
       yield;
     }
     for (const u of structure.landUse) if (u.use === 'arable') for (const area of u.areas) {strips(out, area, u.dir, detailSeed);yield;}
     // A few field trees along the edge of the common and in the meadow; coppice stools; the hedges of pastoral closes.
-    for (const u of structure.landUse) if (u.use === 'common' || u.use === 'meadow') for (const area of u.areas) {scatter(out, area, detailSeed, u.use === 'meadow' ? 1 / 6500 : 1 / 4200);yield;}
-    for (const u of structure.landUse) if (u.use === 'coppice') for (const area of u.areas) {scatter(out, area, detailSeed, 1 / 900, 60, [1.4, 2.2]);yield;}
+    if (land) for (const u of structure.landUse) if (u.use === 'common' || u.use === 'meadow') for (const area of u.areas) {scatter(out, area, detailSeed, u.use === 'meadow' ? 1 / 6500 : 1 / 4200);yield;}
+    if (land) for (const u of structure.landUse) if (u.use === 'coppice') for (const area of u.areas) {if(character)yield* scatterSteps(out, area, detailSeed, 1 / 210, 1500, [1.3, 2.5]);else scatter(out, area, detailSeed, 1 / 900, 60, [1.4, 2.2]);yield;}
+    if(character)yield* workedGround(out,structure,detailSeed,land);
     // Woodland crowns belong to accepted woodland, never to the settlement's
     // free-space allocator. Dense edge canopies replace an empty flat wood tint.
-    for (const u of structure.landUse) if (u.use === 'wood') for (const area of u.areas) {scatter({trees:out.woodTrees}, area, detailSeed, 1 / 250, 1600, [3.2,5.2]);yield;}
+    if (land) for (const u of structure.landUse) if (u.use === 'wood') for (const area of u.areas) {scatter({trees:out.woodTrees}, area, detailSeed, 1 / 250, 1600, [3.2,5.2]);yield;}
     for (const u of structure.landUse) if (u.use === 'pasture') for (const area of u.areas) out.hedges.push([...area.outer, area.outer[0]].map(p => p.slice()));
     for (const u of structure.landUse) if (u.use === 'green' || u.use === 'market') for (const area of u.areas) place(out, u, area, detailSeed);
     // Presentation stays inside accepted occupancy. Material/detail draws never
     // change the building packing used by the structural usability check.
     let completed=0;
     for(const b of out.buildings){
-      const c=centroid(b.ring),D=V.localRng(detailSeed,'fabric-detail',c[0]+3,c[1]+3),wealth={modest:.12,comfortable:.46,wealthy:.8}[options.prosperity??'modest'];
+      const c=centroid(b.ring),D=V.localRng(detailSeed,'fabric-detail',c[0]+3,c[1]+3),wealth={modest:character?.06:.12,comfortable:.46,wealthy:.8}[options.prosperity??'modest'];
       const shadow=['church','tower','hall','range'].includes(b.role)?2.8:1.5;
       out.buildingShadow.push(b.ring.map(p=>[p[0]+shadow,p[1]+shadow*.8]));
       if(['house','longhouse','inn','guesthouse'].includes(b.role))b.roof=D()<wealth?(D()<.7?'tile':'shingle'):'thatch';
+      // Better-off villages roof their outbuildings, and some of their houses, in tile and stone slate as well.
+      if(character?.tier&&['house','longhouse','inn','guesthouse','barn','byre','shed','stable'].includes(b.role)){
+        const E=V.localRng(detailSeed,'fabric-detail',c[0]+61,c[1]-61),home=['house','longhouse','inn','guesthouse'].includes(b.role);
+        if(home?b.roof==='shingle'&&E()<[0,.45,.75][character.tier]:E()<[0,.3,.72][character.tier])b.roof=E()<[0,.8,.62][character.tier]?'tile':'stone';
+      }
       if(b.ridge&&b.ring.length===4){
         const [a,d]=b.ridge,r=b.ring;
         const facets=[];
@@ -136,16 +151,20 @@
       const {ring,gates}=structure.palisade,L=V.line([...ring,ring[0]]),gaps=gates.map(g=>({s:L.nearest(...g.point).s,half:g.width/2}));
       const blocked=s=>gaps.some(g=>Math.min(Math.abs(s-g.s),L.length-Math.abs(s-g.s))<g.half);
       let run=[];
-      for(let s=0;s<=L.length;s+=.8){const p=L.at(s);if(blocked(s)){if(run.length>1)out.palisade.push(run);run=[];continue;}run.push([p.x,p.y]);if(Math.floor(s/.8)%2===0)out.palisadePosts.push([[p.x-p.ty*.75,p.y+p.tx*.75],[p.x+p.ty*.75,p.y-p.tx*.75]]);}
+      if(!character)for(let s=0;s<=L.length;s+=.8){const p=L.at(s);if(blocked(s)){if(run.length>1)out.palisade.push(run);run=[];continue;}run.push([p.x,p.y]);if(Math.floor(s/.8)%2===0)out.palisadePosts.push([[p.x-p.ty*.75,p.y+p.tx*.75],[p.x+p.ty*.75,p.y-p.tx*.75]]);}
       if(run.length>1)out.palisade.push(run);
+      if(character)yield* palisadeWorks(out,structure,detailSeed);else
       for(const g of gaps)for(const end of [-1,1]){const p=L.at((g.s+end*g.half+L.length)%L.length),r=.9;out.palisadeGates.push([[p.x-r,p.y-r],[p.x+r,p.y-r],[p.x+r,p.y+r],[p.x-r,p.y+r]]);}
     }
     // A bent property frame can fold an optional ground mark. Omit non-simple
     // decorative rings without changing the accepted occupancy or household count.
-    for(const key of ['crofts','yards','gardens','orchards','rough','ponds','spoil','stacks','boats']){const kept=[];for(const r of out[key]){if(r.length>=3&&V.simpleRing(r))kept.push(r);if(++completed%32===0)yield;}out[key]=kept;}
+    for(const key of ['crofts','yards','gardens','orchards','rough','ponds','spoil','stacks','boats',...(character?['parterres','gardenWalks','paving']:[])]){const kept=[];for(const r of out[key]){if(r.length>=3&&V.simpleRing(r))kept.push(r);if(++completed%32===0)yield;}out[key]=kept;}
     // Additional Illustrated ink never feeds packing, land allocation or structural
     // checks. Independent positional draws preserve all existing fabric and styles.
-    yield* illustrate(out, structure, detailSeed);
+    yield* illustrate(out, structure, detailSeed, land);
+    // A worn path belongs on a common or green large enough to cross. On a scrap of one its two straight legs read as a
+    // stray mark; elsewhere it bends as feet would take it.
+    if(character)out.commonPath=out.commonPath.filter(p=>structure.landUse.some(u=>(u.use==='common'||u.use==='green')&&u.areas.some(a=>V.areaOf(a)>9000&&GM.pip(...p[1],a.outer)))&&Math.hypot(p[0][0]-p[2][0],p[0][1]-p[2][1])>70).map(p=>GM.chaikin(p,3,false));
     return out;
   };
 
@@ -171,7 +190,7 @@
   function tufts(out,x,y,D,size=1,count=3){
     for(let j=0;j<count;j++){const u=x+D.range(-2,2)*size,v=y+D.range(-1.5,1.5)*size,h=D.range(.4,1)*size;out.push([[u-h*.5,v+h*.2],[u,v-h],[u+h*.3,v-h*.3]]);}
   }
-  function* illustrate(out,S,seed){
+  function* illustrate(out,S,seed,land){
     Object.assign(out,{hedgeCrowns:[[],[],[]],hedgeLight:[],hedgeGrain:[],hedgeBoughs:[],hedgeShadow:[],landWash:[[],[],[]],landGrass:[],landBloom:[],landScrub:[],cropMarks:[],yardGreen:[],yardWear:[],yardGrass:[],yardShrub:[],yardStone:[],yardPath:[],gardenSoil:[],gardenLeaf:[],workDetail:[],workLight:[],verge:[],vergeGrass:[],commonPath:[],pondGrowth:[],pondReed:[]});
     const noise=C.noise(C.hash(seed,8241)),seen=new Set();let n=0,marks=0;
     // Canonical boundary segments suppress duplicate foliage on shared parcel
@@ -205,6 +224,7 @@
     // Open is the clearing's underpaint: give it no marks over other land uses.
     const units=S.landUse.filter(u=>!['open','market'].includes(u.use)),boxes=units.flatMap(u=>u.areas.map(a=>({u,a,b:bounds(a.outer)}))),boxArea=boxes.reduce((s,{b})=>s+(b.x1-b.x0)*(b.y1-b.y0),0),spacing=Math.max(13,Math.sqrt(boxArea/12000));
     for(const {u,a}of boxes){
+      if(!land&&!['arable','heath','green'].includes(u.use))continue;
       for(const {x,y,D}of samples(a,spacing,seed,791)){
         const g=noise(x/55,y/55),wood=u.use==='wood'||u.use==='coppice',crop=u.use==='arable',r=D.range(2.5,7)*(wood?1.2:1);
         if(fits(a,x,y,r)&&D()<.5){
@@ -265,7 +285,7 @@
     const occupied=[...S.holdings,...(S.sites??[])].map(h=>({outer:h.ring,holes:[]}));
     const index=new Map(),cell=40,put=(a)=>{const b=bounds(a.outer);for(let y=Math.floor(b.y0/cell);y<=Math.floor(b.y1/cell);y++)for(let x=Math.floor(b.x0/cell);x<=Math.floor(b.x1/cell);x++){const key=x+','+y;if(!index.has(key))index.set(key,[]);index.get(key).push(a);}};occupied.forEach(put);
     const clearing=S.landUse.filter(u=>u.use==='open').flatMap(u=>u.areas),openBoxArea=clearing.reduce((s,a)=>{const b=bounds(a.outer);return s+(b.x1-b.x0)*(b.y1-b.y0);},0),openStep=Math.max(14,Math.sqrt(openBoxArea/6000));
-    for(const a of clearing)for(const {x,y,D}of samples(a,openStep,seed,792)){
+    if(land)for(const a of clearing)for(const {x,y,D}of samples(a,openStep,seed,792)){
       const r=D.range(1.5,3.5),near=index.get(Math.floor(x/cell)+','+Math.floor(y/cell))??[];
       if(fits(a,x,y,r)&&!near.some(h=>GM.pip(x,y,h.outer)||GM.distPoly(x,y,h.outer)<r)&&!boxes.some(({a,b})=>x>=b.x0-r&&x<=b.x1+r&&y>=b.y0-r&&y<=b.y1+r&&(GM.pip(x,y,a.outer)||GM.distPoly(x,y,a.outer)<r)&&!a.holes.some(h=>GM.pip(x,y,h)&&GM.distPoly(x,y,h)>r))){
         out.landWash[noise(x/55,y/55)>.5?1:2].push(foliage(x,y,r,D,.6));tufts(out.landGrass,x,y,D,.4,5);
@@ -401,10 +421,68 @@
   // A band of the lot between `b0` and `b1` metres in, from `a` along for `length` metres, following the edge's bends.
   function rect(F, a, b0, length, into) { const places = along(a, a + length); return [...places.map(x => F.at(x, b0)), ...places.reverse().map(x => F.at(x, b0 + into))]; }
 
-  function holding(out, h, seed,detailSeed=seed) {
+  const characterFabric = () => ({ fences: [], paving: [], parterres: [], gardenWalks: [], flowers: [], wells: [], pits: [], trams: [], heathWash: [[], []], coupes: [[], []], palisadeDitch: [], palisadeDeep: [], palisadeBank: [], palisadeSlope: [], palisadeHatch: [], palisadeShade: [], palisadeWalk: [], palisadePlank: [], palisadeStakes: [[], []], palisadeTips: [], palisadeRail: [], gateShadow: [], gateRoof: [], gateRoofDark: [], gateLines: [], gatePosts: [] });
+  // The palisade as one structure, seen from above: a ditch dug along the outer foot of the bank it was thrown up into, the
+  // row of stakes on the bank's crest and a plank walk behind them. Every part is a band of the same line, so their edges
+  // meet, and all run down together to the ground at an opening. A road passes there beneath a roofed gatehouse that joins
+  // the two ends; a field track through a pair of leaves; an opening too wide for one roof between two gate towers.
+  function* palisadeWorks(out, structure, seed) {
+    const { ring, gates } = structure.palisade, L = V.line([...ring, ring[0]]), total = L.length, mod = s => (s % total + total) % total, routes = new Map((structure.routes ?? []).map(r => [r.id, r]));
+    const raw = (s) => { const p = L.at(mod(s)), a = L.at(mod(s - 1.6)), b = L.at(mod(s + 1.6)), l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return { x: p.x, y: p.y, tx: (b.x - a.x) / l, ty: (b.y - a.y) / l }; };
+    const first = raw(total * .01), inward = GM.pip(first.x - first.ty * .5, first.y + first.tx * .5, ring) ? 1 : -1, at = (s, o) => { const f = raw(s); return [f.x - f.ty * inward * o, f.y + f.tx * inward * o]; };
+    // Openings, joined where so little wall would stand between them that they are one.
+    const open = []; for (const g of gates.map(g => ({ s: L.nearest(...g.point).s, half: g.width / 2, cls: routes.get(g.route)?.class ?? 'road' })).sort((p, q) => p.s - q.s)) { const last = open.at(-1); if (last && g.s - g.half - last.to < 6) { last.to = Math.max(last.to, g.s + g.half); last.classes.push(g.cls); } else open.push({ from: g.s - g.half, to: g.s + g.half, classes: [g.cls] }); }
+    if (open.length > 1 && open[0].from + total - open.at(-1).to < 6) { const tail = open.pop(); open[0].from = tail.from - total; open[0].classes.push(...tail.classes); }
+    const runs = open.length ? open.map((g, k) => [g.to, k + 1 < open.length ? open[k + 1].from : open[0].from + total]) : [[0, total]], ease = v => { v = 1 - Math.max(0, Math.min(1, v)); return Math.sqrt(1 - v * v); };
+    for (const [a, b] of runs) {
+      const long = b - a; if (long < 1.5) continue; const n = Math.max(2, Math.ceil(long / 1.8)), stations = [...new Set([...Array.from({ length: n + 1 }, (_, k) => a + long * k / n), ...[.12, .45, 1, 2.6].flatMap(v => v < long / 2 ? [a + v, b - v] : [])])].sort((p, q) => p - q), D = V.localRng(seed, 'fabric-detail', ...at(a, 0));
+      const end = (s, reach) => open.length ? ease(Math.min(s - a, b - s) / reach) : 1;
+      // A band of the line between two offsets, drawn in toward `core` and closed at its ends.
+      const band = (o1, o2, core, reach, least = .06) => { const w = s => least + (1 - least) * end(s, reach); return [...stations.map(s => at(s, core + (o1 - core) * w(s))), ...stations.slice().reverse().map(s => at(s, core + (o2 - core) * w(s)))]; };
+      out.palisadeDitch.push(band(-6.1, -2.5, -4.1, 2.6)); out.palisadeDeep.push(band(-5.1, -3.5, -4.2, 3.6)); out.palisadeBank.push(band(-2.6, 3.1, 0, 3.4, .3)); out.palisadeSlope.push(band(-2.6, -.2, -.4, 3.4, .3));
+      out.palisade.push(stations.map(s => at(s, 0))); out.palisadeShade.push(stations.map(s => { const p = at(s, 0); return [p[0] + .8, p[1] + .7]; }));
+      if (long > 7) { out.palisadeWalk.push(band(.55, 1.85, 1.2, 2, .75)); out.palisadeRail.push(stations.map(s => at(s, .5))); for (let s = a + .5; s < b - .3; s += .95) out.palisadePlank.push([at(s, .6), at(s, 1.8)]); }
+      let k = 0; for (let s = a + .35; s < b - .2; s += .76, k++) { const p = at(s, D.range(-.06, .06)), r = D.range(.37, .45); out.palisadeStakes[D() < .5 ? 0 : 1].push(circle(p, r, 8)); out.palisadeTips.push(circle([p[0] - .1, p[1] - .12], r * .42, 6)); if (k % 48 === 47) yield; }
+      // Short strokes down both faces of the bank, and up the far side of the ditch.
+      for (let s = a + 2.5; s < b - 2.5; s += D.range(1, 1.9)) { const c = D(); out.palisadeHatch.push(c < .55 ? [at(s, -.75), at(s + D.range(-.2, .2), -.75 - D.range(.7, 1.5))] : c < .8 ? [at(s, 2.1), at(s + D.range(-.2, .2), 2.1 + D.range(.4, .8))] : [at(s, -5.2), at(s + D.range(-.2, .2), -5.2 - D.range(.4, .8))]); }
+      // Ladders up to the walk.
+      for (let s = a + 14 + D.range(0, 12); s < b - 8; s += D.range(34, 52)) { for (const e of [-.32, .32]) out.gateLines.push([at(s + e, 1.75), at(s + e, 3.7)]); for (let o = 2.1; o < 3.6; o += .42) out.palisadePlank.push([at(s - .32, o), at(s + .32, o)]); }
+      yield;
+    }
+    for (const g of open) {
+      const A = at(g.from, 0), B = at(g.to, 0), wide = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, t = [(B[0] - A[0]) / wide, (B[1] - A[1]) / wide], mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], c = raw((g.from + g.to) / 2), side = (-t[1] * -c.ty + t[0] * c.tx) * inward > 0 ? 1 : -1, m = [-t[1] * side, t[0] * side];
+      const place = (u, o) => [mid[0] + t[0] * u + m[0] * o, mid[1] + t[1] * u + m[1] * o], box = (u0, u1, o0, o1) => [place(u0, o0), place(u1, o0), place(u1, o1), place(u0, o1)];
+      // A roof over `u0`–`u1`: two slopes meeting on a ridge along the wall, the one away from the light in shade.
+      const roof = (u0, u1, o0, o1) => { const r = (o0 + o1) / 2, dark = m[0] + m[1] > 0; out.gateShadow.push(box(u0, u1, o0, o1).map(p => [p[0] + 1.7, p[1] + 1.4])); out.gateRoof.push(box(u0, u1, o0, o1)); out.gateRoofDark.push(dark ? box(u0, u1, r, o1) : box(u0, u1, o0, r)); out.gateLines.push([place(u0, r), place(u1, r)]);
+        for (let u = u0 + .8; u < u1 - .3; u += .8) out.palisadePlank.push([place(u, o0 + .15), place(u, o1 - .15)]); };
+      const post = (u, o, r = .5) => out.gatePosts.push(box(u - r, u + r, o - r, o + r)), h = wide / 2;
+      if (g.classes.every(c => c === 'track') && wide < 9) {
+        for (const e of [-1, 1]) { post(e * (h + .2), 0, .6); const hinge = place(e * h, .2), tip = place(e * h * .28, h * .8), brace = place(e * h * .5, h * .25); out.gateLines.push([hinge, tip]); out.palisadePlank.push([place(e * h, 0), brace]); }
+      } else if (wide <= 14) {
+        for (const e of [-1, 1]) for (const o of [-2.3, 2.9]) post(e * (h + 1.2), o);
+        roof(-h - 1.7, h + 1.7, -1.9, 2.5);
+      } else {
+        out.palisadeWalk.push(box(-h, h, -.55, .85)); for (let u = -h + .5; u < h; u += .95) out.palisadePlank.push([place(u, -.5), place(u, .8)]);
+        for (const e of [-1, 1]) { for (const a of [-1.9, 1.9]) for (const o of [-2.1, 2.3]) post(e * (h + 1) + a, o, .42); roof(e * (h + 1) - 1.8, e * (h + 1) + 1.8, -2, 2.2); }
+      }
+      yield;
+    }
+  }
+  const DOMESTIC = new Set(['cottage', 'farmstead', 'fisher', 'parsonage', 'workshop', 'smithy', 'inn', 'guesthouse', 'woodyard', 'manor']);
+  // `character` (how well off the village is) shapes what each household does with its plot. The household buildings are
+  // laid first from their own stream and never move, so capacity and the usability check are the same for every choice.
+  function holding(out, h, seed,detailSeed=seed,character=null) {
     const [cx, cy] = centroid(h.ring), R = V.localRng(seed, 'fabric', cx, cy), D = V.localRng(detailSeed, 'fabric-detail', cx, cy), F = frameOf(h), { w, d } = F;
     const thatch = (p) => R() < p ? 'thatch' : R() < .6 ? 'shingle' : 'tile';
     if (h.kind === 'church') return church(out, h, R, D);
+    if (h.kind === 'chapel') return chapel(out, h, R, D);
+    if (character) {
+      const T = V.localRng(detailSeed, 'fabric-detail', cx + 51, cy - 51);
+      h = Object.create(h, { own: { value: out.buildings.length }, T: { value: T },
+        tier: { value: DOMESTIC.has(h.kind) ? character.tier === 2 ? T() < .72 ? 2 : 1 : character.tier === 1 ? T() < .82 ? 1 : 0 : 0 : 0 } });
+      if (h.tier) frontEdge(out, h, F, T);
+      if (h.kind === 'mine') return workings(out, h, F, R, D);
+    }
     // Boundaries: crofts are hedged where they meet each other and the fields; a manor, a precinct and a fold walled;
     // a landing and a mine are open working ground.
     if (h.kind === 'manor' || h.kind === 'precinct' || h.kind === 'fold') out.walls.push([...h.ring, h.ring[0]].map(p => p.slice()));
@@ -576,9 +654,21 @@
   const REAR = { cottage: [['patch', .3], ['orchard', .15], ['croft', .15], ['rough', .2], ['yard', .1], ['none', .1]],
     compound: [['paddock', .35], ['orchard', .25], ['yard', .25], ['rough', .15]], strip: [['croft', .45], ['paddock', .25], ['orchard', .2], ['rough', .1]],
     fisher: [['work', .5], ['patch', .3], ['none', .2]] };
+  // A comfortable household works a full kitchen garden or an orchard; a wealthy one lays out a formal garden.
+  const REAR_BY_TIER = [null, { full: [['none', 1]], cottage: [['kitchen', .5], ['orchard', .27], ['patch', .13], ['croft', .1]], compound: [['kitchen', .34], ['orchard', .33], ['paddock', .25], ['yard', .08]],
+    strip: [['kitchen', .28], ['orchard', .34], ['croft', .25], ['paddock', .13]], fisher: [['work', .45], ['kitchen', .42], ['patch', .13]] },
+  { full: [['none', 1]], cottage: [['formal', .6], ['orchard', .24], ['kitchen', .16]], compound: [['formal', .5], ['orchard', .3], ['kitchen', .2]], strip: [['formal', .46], ['orchard', .34], ['croft', .2]], fisher: [['formal', .36], ['work', .34], ['kitchen', .3]] }];
   function rear(out, h, F, b0, D, kind) {
+    if (h.tier) {
+      b0 = annex(out, h, F, b0);
+      // The garden starts behind the last building of the plot, or beside nothing at all where none is left behind it.
+      const front = V.line(V.frontLine(h)); let last = b0; for (let k = h.own; k < out.buildings.length; k++) for (const p of out.buildings[k].ring) last = Math.max(last, front.nearest(p[0], p[1]).d + 1);
+      if (F.d - last >= 5) b0 = last; else kind = 'full';
+    }
     const rem = F.d - b0; if (rem < 4) return;
-    let r = D(), choice = 'none'; for (const [c, p] of REAR[kind]) { if (r < p) { choice = c; break; } r -= p; }
+    let r = D(), choice = 'none'; for (const [c, p] of (h.tier ? REAR_BY_TIER[h.tier] : REAR)[kind]) { if (r < p) { choice = c; break; } r -= p; }
+    if (choice === 'formal' && !formal(out, h, F, b0, Math.min(F.d - 1.5, b0 + rem))) choice = 'kitchen';
+    if (choice === 'kitchen') { const deep = Math.min(rem - 1.5, 15); garden(out, F, h, b0 + .5, b0 + deep, D); if (rem - deep > 7) croftTrees(out, F, h, b0 + deep + 2, F.d - 2, D, 6, true); return; }
     if (choice === 'croft' && rem < 18) choice = 'patch';
     const b1 = Math.min(F.d - 1.5, b0 + rem), full = (b) => rect(F, 1.2, b0, F.w - 2.4, b - b0);
     if (choice === 'patch') { const wide = F.w * D.range(.35, .75), a = D() < .5 ? 1.4 : F.w - 1.4 - wide, deep = Math.min(rem - 1.5, D.range(5, 11)), plot = rect(F, a, b0 + .5, wide, deep);
@@ -591,6 +681,95 @@
     else if (choice === 'croft') { croft(out, h, F, b0); croftTrees(out, F, h, b0, b1 - 1, D, 3); }
     else if (choice === 'yard') out.yards.push(full(Math.min(b1, b0 + 12)));
     else if (choice === 'work') { const y1 = Math.min(b1, b0 + 10); out.yards.push(full(y1)); for (let y = b0 + 2; y < y1 - 1; y += 3) out.racks.push(along(2, F.w - 2).map(x => F.at(x, y))); }
+  }
+  // What a building added after the household's own must keep to: inside the plot, clear of every other building there.
+  function clearOf(out, h, ring, pad = .8) {
+    if (!inside(h.ring, ring) || ring.some(p => GM.distPoly(p[0], p[1], h.ring) < .7)) return false;
+    for (let k = h.own; k < out.buildings.length; k++) { const o = out.buildings[k].ring; if (V.ringsOverlap(ring, o, .02) || ring.some(p => GM.distPoly(p[0], p[1], o) < pad) || o.some(p => GM.distPoly(p[0], p[1], ring) < pad)) return false; }
+    return true;
+  }
+  // The street edge of a better-kept plot: a paled fence with its gate, or for the wealthy a masonry wall.
+  function frontEdge(out, h, F, T) {
+    if (F.w < 9 || !['cottage', 'farmstead', 'parsonage', 'fisher', 'manor'].includes(h.kind)) return;
+    const gate = F.w * .5, half = h.kind === 'farmstead' || h.kind === 'manor' ? 2.4 : 1.5, wall = h.tier === 2 && T() < .85;
+    for (const [a, b] of [[.35, gate - half], [gate + half, F.w - .35]]) { const run = along(a, b).map(x => F.at(x, .4)); if (b - a > 1.5 && run.every(p => GM.distPoly(p[0], p[1], h.ring) < 1.2)) (wall ? out.walls : out.fences).push(run); }
+  }
+  // An outbuilding more than a modest household keeps: a cart shed, granary or stable against a side of the plot.
+  function annex(out, h, F, b0) {
+    const T = h.T; if (T() > [0, .45, .8][h.tier] || F.w < 12) return b0;
+    const from = out.buildings.length, long = h.kind === 'farmstead' ? T.range(9, 13) : T.range(5.5, 7.5), wide = h.kind === 'farmstead' ? T.range(5, 6) : T.range(3.8, 4.6), left = T() < .5;
+    for (const side of [left, !left]) for (const b of [b0 + .5, b0 - 5, b0 - 10]) {
+      const a = side ? 1.3 : F.w - 1.3 - long; if (b < 7 || b + wide > F.d - 1 || a < 1) continue;
+      const U = F.local(a + long / 2), ring = [U(a, b), U(a + long, b), U(a + long, b + wide), U(a, b + wide)]; if (!clearOf(out, h, ring)) continue;
+      building(out, F, h, h.kind === 'farmstead' ? 'stable' : 'shed', a, b, long, wide, 'thatch');
+      return out.buildings.length > from ? Math.max(b0, b + wide + 1) : b0;
+    }
+    return b0;
+  }
+  // A formal garden: gravel walks crossing between clipped quarters, round a well or sundial, with flowers in the beds.
+  function formal(out, h, F, b0, b1) {
+    const wide = Math.min(F.w - 3, 24), deep = Math.min(b1 - b0 - .6, 18), a0 = (F.w - wide) / 2, T = h.T; if (wide < 9 || deep < 8) return false;
+    const plot = rect(F, a0, b0 + .4, wide, deep); if (!inside(h.ring, plot) || !V.simpleRing(plot)) return false;
+    for (let k = h.own; k < out.buildings.length; k++) if (V.ringsOverlap(plot, out.buildings[k].ring, .02)) return false;
+    out.gardenWalks.push(plot);
+    const cols = wide > 17 && deep < 13 ? 3 : 2, rows = deep > 15 && wide < 13 ? 3 : 2, walk = 1.15, qw = (wide - walk * (cols + 1)) / cols, qd = (deep - walk * (rows + 1)) / rows;
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+      const a = a0 + walk + i * (qw + walk), b = b0 + .4 + walk + j * (qd + walk); out.parterres.push(rect(F, a, b, qw, qd));
+      for (let m = 0; m < Math.min(12, qw * qd / 2.2); m++) { const p = F.at(a + T.range(.5, qw - .5), b + T.range(.5, qd - .5)); out.flowers.push([p, [p[0] + .2, p[1] + .1]]); }
+    }
+    if (cols === 2 && rows === 2) out.wells.push(circle(F.at(F.w / 2, b0 + .4 + deep / 2), .85));
+    const back = b0 + deep + 2; if (b1 - back > 5) croftTrees(out, F, h, back, b1 - 1, h.T, 6, true);
+    return true;
+  }
+  const circle = (p, r, n = 10) => Array.from({ length: n }, (_, k) => [p[0] + Math.cos(k * 2 * Math.PI / n) * r, p[1] + Math.sin(k * 2 * Math.PI / n) * r]);
+  // A shared yard gains a well, and in a wealthy village paving.
+  function sharedYard(out, s, seed, character) {
+    if (!character.tier) return; const c = centroid(s.court), T = V.localRng(seed, 'fabric-detail', c[0] + 77, c[1] - 77);
+    if (character.tier === 2) out.paving.push(s.court.map(p => p.slice()));
+    const p = [c[0] + T.range(-1.2, 1.2), c[1] + T.range(-1, 1)], ring = circle(p, .9);
+    if (ring.every(q => GM.pip(q[0], q[1], s.court)) && s.access.every(path => V.line(path).nearest(...p).d > 1.1)) out.wells.push(ring);
+  }
+  const lump = (x, y, r, D, flat = .8) => Array.from({ length: 11 }, (_, m) => { const a = m * 2 * Math.PI / 11, q = r * D.range(.78, 1.14); return [x + Math.cos(a) * q, y + Math.sin(a) * q * flat]; });
+  // A mine's own ground: headframes over their shafts, sheds and a smithy by the gate, barrow ways out to the spoil heaps.
+  function workings(out, h, F, R, D) {
+    const { w, d } = F, area = w * d, heads = area > 4500 ? 3 : area > 2200 ? 2 : 1;
+    out.yards.push(rect(F, 1, 1, w - 2, Math.max(6, d * .6)));
+    building(out, F, h, 'shed', 2.5, 2.5, Math.min(w * .3, R.range(10, 14)), R.range(5, 6.5), 'shingle');
+    building(out, F, h, 'forge', w - 11, 2.5, R.range(6, 8), R.range(5.5, 7), 'stone');
+    if (area > 2200) building(out, F, h, 'store', 2.5, d * .34, R.range(6.5, 8), R.range(10, 13), 'shingle');
+    for (let k = 0; k < heads; k++) { const a = w * (k + 1) / (heads + 1) + (heads > 1 ? w * .05 : 0), b = d * (.34 + .1 * (k % 2)); if (!building(out, F, h, 'headframe', a - 3, b, 6, 6, 'shingle')) continue;
+      const shaft = F.at(a, b + 8.8); out.pits.push(circle(shaft, 1.7)); out.trams.push([F.at(a, b + 10.5), F.at(a + D.range(-4, 4), d * .74)]); }
+    const heaps = Math.max(3, Math.round(w / 13));
+    for (let k = 0; k < heaps; k++) { const p = F.at(w * (k + .5) / heaps + D.range(-2, 2), d * D.range(.76, .86)), pts = lump(p[0], p[1], Math.min(d * .13, D.range(5, 9)), D); if (inside(h.ring, pts)) out.spoil.push(pts); }
+  }
+  // Round the mine: old pits and their heaps scattered over the heath. Then the patchy ground of heath, and coppice in
+  // coupes, some lately cut. Every mark lies wholly inside the accepted use and clear of ways and occupied ground.
+  function* workedGround(out, S, seed, land) {
+    const heath = S.landUse.filter(u => u.use === 'heath').flatMap(u => u.areas), coppice = S.landUse.filter(u => u.use === 'coppice').flatMap(u => u.areas), ways = (S.routes ?? []).map(r => ({ L: V.line(r.points), hw: V.halfWidth(r) }));
+    for (const h of S.holdings) if (h.kind === 'mine') {
+      const c = V.ringPoint(h.ring), D = V.localRng(seed, 'fabric-detail', c[0] + 91, c[1] - 91), most = Math.abs(GM.area(h.ring)) > 2600 ? 20 : 8, placed = [];
+      for (let k = 0; k < 160 && placed.length < most; k++) { const a = D.range(0, Math.PI * 2), q = D.range(34, 165), x = c[0] + Math.cos(a) * q, y = c[1] + Math.sin(a) * q, r = D.range(3.4, 6.6);
+        if (!heath.some(u => fits(u, x, y, r + 2)) || placed.some(p => Math.hypot(p[0] - x, p[1] - y) < p[2] + r + 4) || GM.distPoly(x, y, h.ring) < r + 3 || ways.some(o => o.L.nearest(x, y).d < o.hw + r + 2)) continue;
+        placed.push([x, y, r]); out.spoil.push(lump(x, y, r, D, .9)); out.pits.push(circle([x + r * .12, y + r * .08], r * .36)); }
+      yield;
+    }
+    const patches = function* (areas, step, key, tones, sizes) { let n = 0; for (const a of areas) for (const { x, y, D } of samples(a, step, seed, key)) { const r = D.range(...sizes), t = D(); if (t < .62 && fits(a, x, y, r)) tones[t < .31 ? 0 : 1].push(foliage(x, y, r, D, D.range(.55, .9), D.range(0, Math.PI))); if (++n % 32 === 0) yield; } };
+    const span = areas => Math.sqrt(areas.reduce((s, a) => { const b = bounds(a.outer); return s + (b.x1 - b.x0) * (b.y1 - b.y0); }, 0) / 2600);
+    yield* patches(heath, Math.max(17, span(heath)), 611, out.heathWash, [6, 13]);
+    if (land) yield* patches(coppice, Math.max(34, span(coppice)), 617, out.coupes, [13, 26]);
+    for (const a of heath) { yield* scatterSteps(out, a, seed, 1 / 620, 700, [.7, 1.5]); yield; }
+  }
+  // A wayside chapel in its small walled yard: nave and lower choir standing east–west, a bell-cote and a few trees.
+  function chapel(out, h, R, D) {
+    out.walls.push([...h.ring, h.ring[0]].map(p => p.slice()));
+    const [cx, cy] = V.ringPoint(h.ring);
+    for (const scale of [1, .85, .7]) {
+      const nave = 9.5 * scale, wide = 5.6 * scale, choir = 4.2 * scale, x0 = cx - (nave + choir) / 2, box = (x, y, a, b) => [[x, y], [x + a, y], [x + a, y + b], [x, y + b]], parts = [['church', box(x0, cy - wide / 2, nave, wide)], ['chancel', box(x0 + nave, cy - wide * .38, choir, wide * .76)]];
+      if (!parts.every(([, r]) => r.every(p => GM.pip(p[0], p[1], h.ring) && GM.distPoly(p[0], p[1], h.ring) > 1.6))) continue;
+      for (const [role, r] of parts) out.buildings.push({ holding: h.id, role, ring: r, ridge: [[r[0][0], (r[0][1] + r[3][1]) / 2], [r[1][0], (r[1][1] + r[2][1]) / 2]], roof: 'stone' });
+      for (let k = 0; k < 4; k++) { const a = D.range(0, 2 * Math.PI), q = D.range(7, 11), p = [cx + Math.cos(a) * q, cy + Math.sin(a) * q * .8]; if (GM.pip(p[0], p[1], h.ring) && GM.distPoly(p[0], p[1], h.ring) > 1.8) out.trees.push([p[0], p[1], D.range(1.8, 2.6)]); }
+      return;
+    }
   }
   // A kitchen garden: a plot behind the house with its beds across it.
   function garden(out, F, h, b0, b1, D) {
@@ -645,10 +824,12 @@
       for (let k = 0; k + 1 < xs.length; k += 2) if (xs[k + 1] - xs[k] > 6) out.strips.push([back(xs[k] + 1.2, y), back(xs[k + 1] - 1.2, y)]);
     }
   }
-  function scatter(out, area, seed, density, most = 40, size = [2.6, 4]) {
+  function scatter(...args) { const steps = scatterSteps(...args); while (!steps.next().done); }
+  function* scatterSteps(out, area, seed, density, most = 40, size = [2.6, 4]) {
     const [cx, cy] = centroid(area.outer), D = V.localRng(seed, 'fabric-detail', cx + 1, cy + 1), count = Math.min(most, Math.floor(V.areaOf(area) * density));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of area.outer) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     for (let k = 0, tries = 0; k < count && tries < count * 6; tries++) {
+      if (tries % 48 === 47) yield;
       const p = [D.range(x0, x1), D.range(y0, y1)];
       if (GM.pip(p[0], p[1], area.outer) && !area.holes.some(h => GM.pip(p[0], p[1], h)) && GM.distPoly(p[0], p[1], area.outer) > 4) { out.trees.push([p[0], p[1], D.range(size[0], size[1])]); k++; }
     }

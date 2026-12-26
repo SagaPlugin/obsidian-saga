@@ -42,10 +42,10 @@ export interface VillageRecord {
 	localPoint?: MapPoint;
 }
 export type VillageArea = { outer: MapPoint[]; holes: MapPoint[][] };
-export const VILLAGE_HOLDING_KINDS = ['farmstead', 'cottage', 'manor', 'parsonage', 'smithy', 'inn', 'mill', 'church', 'fisher', 'workshop', 'storehouse', 'guesthouse', 'precinct', 'woodyard', 'fold', 'landing', 'mine'] as const;
+export const VILLAGE_HOLDING_KINDS = ['farmstead', 'cottage', 'manor', 'parsonage', 'smithy', 'inn', 'mill', 'church', 'fisher', 'workshop', 'storehouse', 'guesthouse', 'precinct', 'woodyard', 'fold', 'landing', 'mine', 'chapel'] as const;
 export const VILLAGE_ROUTE_CLASSES = ['road', 'street', 'lane', 'drove', 'track'] as const;
-export const VILLAGE_LAND_USES = ['open', 'arable', 'meadow', 'common', 'wood', 'green', 'pasture', 'coppice', 'market'] as const;
-export const VILLAGE_LANDMARKS = ['church', 'manor', 'mill', 'green', 'precinct', 'landing', 'mine', 'market', 'bridge'] as const;
+export const VILLAGE_LAND_USES = ['open', 'arable', 'meadow', 'common', 'wood', 'green', 'pasture', 'coppice', 'market', 'heath'] as const;
+export const VILLAGE_LANDMARKS = ['church', 'manor', 'mill', 'green', 'precinct', 'landing', 'mine', 'market', 'bridge', 'chapel'] as const;
 export const VILLAGE_CLUSTER_KINDS = ['nucleus', 'hamlet', 'farmstead'] as const;
 export interface VillageCluster { id: string; kind: typeof VILLAGE_CLUSTER_KINDS[number]; centre: MapPoint; holdings: string[]; sites: string[]; outline: VillageArea[]; }
 /** A holding's `ring` is a simple polygon whose first `frontage` corners are its street edge, along the section it fronts. */
@@ -73,7 +73,9 @@ export interface VillageLayer {
 	/** `supporting` is the request's supporting activity; `secondary` the activity of a mixed village's second cluster. */
 	composition: { form: VillageForm; livelihood: VillageLivelihood; supporting: Exclude<VillageLivelihood, 'mixed'> | null; secondary: Exclude<VillageLivelihood, 'mixed'> | null };
 	capability: 'supported' | 'limited'; disclosures: string[]; shortfalls: string[];
-	fabric: { prosperity: 'modest' | 'comfortable' | 'wealthy'; salt: number };
+	/** `revision` is the drawing the layer was generated with. Absent on a layer accepted by Saga 0.9.2 or earlier, which keeps
+	 * the drawing it was accepted with until the Village is regenerated; nothing adds it to an existing layer. */
+	fabric: { prosperity: 'modest' | 'comfortable' | 'wealthy'; salt: number; revision?: 2 };
 	structure: VillageStructure;
 }
 
@@ -219,7 +221,7 @@ export function validateVillage(doc: MapDocument, registerId: (id: unknown) => v
 	if (layer.features.length || layer.simulation !== undefined || layer.areas !== undefined || layer.routes !== undefined || layer.partition !== undefined || layer.urban !== undefined || layer.municipal !== undefined) fail('layer shares its geometry with another kind.');
 	const value = v as Record<string, unknown>, frame = value.frame, extent = config!.recipe.extent;
 	const fabric = value.fabric;
-	if (!record(fabric) || !exact(fabric, ['prosperity', 'salt']) || !(VILLAGE_CHOICES.prosperity as readonly unknown[]).includes(fabric.prosperity)
+	if (!record(fabric) || !exact(fabric, ['prosperity', 'salt'], ['revision']) || fabric.revision !== undefined && fabric.revision !== 2 || !(VILLAGE_CHOICES.prosperity as readonly unknown[]).includes(fabric.prosperity)
 		|| !Number.isSafeInteger(fabric.salt) || Number(fabric.salt) < 0 || Number(fabric.salt) > 0xffffffff) fail('layer has invalid fabric inputs.');
 	if (!Array.isArray(frame) || frame.length !== 2 || Math.abs(Number(frame[0]) - extent.widthKm * 1000) > .5 || Math.abs(Number(frame[1]) - extent.heightKm * 1000) > .5) fail('layer frame does not match the map.');
 	const [W, H] = frame as [number, number];
@@ -287,7 +289,9 @@ export function validateVillage(doc: MapDocument, registerId: (id: unknown) => v
 		if (!Array.isArray(wall.members) || !wall.members.length || wall.members.length > MOST.units || new Set(wall.members).size !== wall.members.length || !wall.members.every(id => holdings.has(id) || sites.has(id))) fail('structure has invalid palisade members.');
 		const coreMembers = new Set(wall.members), occupants = [...S.holdings, ...S.sites];
 		const defended = occupants.filter(h => coreMembers.has(h.id)).reduce((n, h) => n + h.households, 0);
-		if (!defended || defended < occupants.reduce((n, h) => n + h.households, 0) * .55) fail('palisade members do not represent the inhabited core.');
+		// Most of the village, or for a village spread over several places at least a third of those living at its core.
+		const nucleus = new Set(S.clusters.filter(c => c.kind === 'nucleus').map(c => c.id)), core = occupants.filter(h => nucleus.has(h.cluster)), people = (list: readonly { households: number }[]) => list.reduce((n, h) => n + h.households, 0);
+		if (!defended || defended < people(occupants) * .55 && people(core.filter(h => coreMembers.has(h.id))) < people(core) * .33) fail('palisade members do not represent the inhabited core.');
 		for (const gate of wall.gates) {
 			if (!record(gate) || !exact(gate, ['route', 'point', 'width']) || !routes.has(gate.route) || !point(gate.point)
 				|| !Number.isFinite(gate.width) || gate.width < 3 || gate.width > 30) fail('structure has an invalid palisade gate.');

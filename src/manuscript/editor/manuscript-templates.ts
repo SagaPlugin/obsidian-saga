@@ -22,13 +22,24 @@ function templatesInstance(app: App): TemplatesInstance | null {
 		? instance as TemplatesInstance : null;
 }
 
-/** The two operations native insertion performs, applied as one ordinary transaction at the captured target. */
+/**
+ * The editor members native insertion uses, with its one edit applied as an ordinary transaction at the captured
+ * target. Up to Obsidian 1.15.1 it reads the cursor and replaces the selection. From 1.16 it first reads the whole
+ * text to find properties, so that a template never lands above them.
+ */
 function sceneEditor(view: EditorView, from: number, to: number, onDone: () => void): Editor {
 	const position = (offset: number): EditorPosition => {
 		const line = view.state.doc.lineAt(offset);
 		return { line: line.number - 1, ch: offset - line.from };
 	};
+	const offset = (at: EditorPosition): number => view.state.doc.line(at.line + 1).from + at.ch;
 	const editor = {
+		// A scene body has no properties. Prose between two scene-break lines can look like them, so none are offered.
+		getValue: () => '',
+		posToOffset: offset,
+		offsetToPos: position,
+		listSelections: () => [{ anchor: position(from), head: position(to) }],
+		somethingSelected: () => from !== to,
 		getCursor: (which?: string) => position(which === 'to' || which === 'head' ? to : from),
 		replaceSelection(text: string) {
 			// A scene body has no properties; native insertion drops them for non-Markdown editors too.

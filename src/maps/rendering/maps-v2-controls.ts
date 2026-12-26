@@ -1,5 +1,6 @@
-import { ROUTE_DENSITIES, routeDensity, DEFAULT_LOCATION_COUNTS, MAX_WORLD_RANGES, MAX_DIRECT_REGIONS, maxDivisions, divisionCount, MAX_LOCATIONS, RECIPE_LIMITS, REGION_DETAILS, WORLD_LAND, type V2Recipe as RegionRecipe } from '../landscape/maps-v2-recipe';
+import { inlandWaterUsed, LANDFORMS, type Landform, ROUTE_DENSITIES, routeDensity, DEFAULT_LOCATION_COUNTS, MAX_WORLD_RANGES, MAX_DIRECT_REGIONS, maxDivisions, divisionCount, MAX_LOCATIONS, RECIPE_LIMITS, recipeSize, REGION_DETAILS, WORLD_LAND, type V2Recipe as RegionRecipe } from '../landscape/maps-v2-recipe';
 import { cityCapabilities, type CityCapabilityInput } from '../city/engine/maps-city-lab-profile';
+import { landformLimit, type PlacementLimits } from '../landscape/maps-v2-patches';
 import { applyStandaloneTerrain, standaloneTerrainRows } from '../landscape/maps-settlement-terrain';
 import { card, informationIcon } from '../configuration/maps-configuration-modal';
 import { coastDirectionUsed, preferenceReading, preferenceUnit, ridgeDirectionUsed, type PreferenceKey } from '../configuration/maps-configuration';
@@ -11,23 +12,27 @@ export interface RecipeControlOptions {
 	listen(el: HTMLElement, type: 'input' | 'change', run: () => void): void;
 	/** A linked child's extent is its parent area's ground. */ linked?: boolean;
 	capabilityInput?: CityCapabilityInput; village?: boolean; /** An authored image-area boundary fixes the territory and its size. */ boundaryOnly?: boolean;
+	/** The size of the map's own land, shown where a parent area or an authored boundary fixes it. */ land?: { widthKm: number; heightKm: number };
+	/** What the child maps this map is generated around leave free. */ limits?: PlacementLimits | null;
 }
 export interface RecipeSectionView { id: 'general' | 'geography' | 'terrain' | 'counts'; label: string; icon: string; render(el: HTMLElement): void; }
 
 /** The recipe's sections of the Map configuration dialog. All sections edit one draft; drafts never mutate accepted documents. */
 export function recipeSections(recipe: RegionRecipe, options: RecipeControlOptions): RecipeSectionView[] {
-	const { busy, linked = false, capabilityInput, village = false, boundaryOnly = false } = options, listen = (el: HTMLElement, type: 'input' | 'change', run: () => void) => options.listen(el, type, run);
+	const { busy, linked = false, capabilityInput, village = false, boundaryOnly = false } = options, listen = (el: HTMLElement, type: 'input' | 'change', run: () => void) => options.listen(el, type, run), held = options.limits, least = linked || boundaryOnly ? undefined : held?.minimum;
 	const draft = structuredClone(recipe), limits = RECIPE_LIMITS[recipe.scale], country = recipe.scale === 'country', continent = recipe.scale === 'continent', world = recipe.scale === 'world', city = recipe.scale === 'city'; draft.locations = { ...DEFAULT_LOCATION_COUNTS, ...draft.locations };
-	// A Country's or a Continent's Width and Height are its own; the frame around it is derived when its boundary is generated.
+	// A Region's, a Country's or a Continent's Width and Height are its own; the frame around it is derived when its boundary is generated.
 	// A linked child's extent is the ground its parent area covers and is never given a size of its own.
-	const sized = (r: RegionRecipe) => r.scale === 'region' || r.scale === 'world' || r.scale === 'city' || (linked || boundaryOnly) && !r.size ? r.extent : r.size ??= { ...r.extent };
-	const asked = sized(draft), fixedExtent = linked || boundaryOnly;
+	const sized = (r: RegionRecipe) => r.scale === 'world' || r.scale === 'city' || (linked || boundaryOnly) && !r.size ? r.extent : r.size ??= { ...r.extent };
+	const fixedExtent = linked || boundaryOnly, asked = fixedExtent && options.land ? options.land : sized(draft);
 	const capability = city ? cityCapabilities(capabilityInput ?? {}) : null;
 	// A standalone settlement (Step 7A) owns its ground: its compact terrain choices stand in for the shared landform and water rows.
 	const standalone = draft.scale === 'city' && !linked && !!draft.local;
 	let status: HTMLElement | null = null;
 	const refreshCapability = () => { if (status) status.setText(cityCapabilities({ ...capabilityInput, extent: draft.extent, lakes: draft.constraints.lakes.max, ...(!linked ? { landform: draft.constraints.landform } : {}), ...(standalone ? { standalone: true } : {}) }).issues.join(' ')); };
-	const changed = (redraw = false) => { refreshCapability(); options.update(structuredClone(draft), redraw); };
+	/** Rules out a landform again when the size changes: a larger map has room for more. */
+	let refreshLandforms = () => {};
+	const changed = (redraw = false) => { refreshCapability(); refreshLandforms(); options.update(structuredClone(draft), redraw); };
 	const row = (parent: HTMLElement, label: string, help?: string) => {
 		const line = parent.createDiv('saga-maps-config-row'), name = line.createDiv('saga-maps-config-label'); name.createSpan({ text: label.replace(/ \(required\)$/u, '') });
 		if (help) informationIcon(name, label.replace(/ \(required\)$/u, ''), help, line);
@@ -59,11 +64,13 @@ export function recipeSections(recipe: RegionRecipe, options: RecipeControlOptio
 		listen(exact, 'input', () => { const v = exact.value === '' ? NaN : Number(exact.value); if (Number.isFinite(v)) slider.value = String(v); set(draft, v); changed(); });
 		return slider;
 	};
+	const landformIssue = (form: string) => capability?.optionIssue('landform', form) || (boundaryOnly && (form === 'peninsula' || form === 'archipelago') ? 'A drawn outline is this map’s territory already.' : null) || landformLimit(held, form as Landform, draft);
+	const optionName = (value: string, issue: string | null) => value.charAt(0).toUpperCase() + value.slice(1).replace(/-/gu, ' ') + (issue ? ' (unavailable)' : '');
 	const choice = (parent: HTMLElement, label: string, value: string, choices: readonly string[], set: (next: RegionRecipe, value: string) => void, help?: string, redraw = false, host?: HTMLElement) => {
 		const select = (host ?? row(parent, label, help)).createEl('select', { cls: 'dropdown', attr: { 'aria-label': label, 'data-maps-focus': `v2:${label}` } });
 		for (const v of choices) {
-			const issue = label === 'Landform (required)' ? capability?.optionIssue('landform', v) : label.startsWith('Lakes ') ? capability?.optionIssue('lakes', Number(v)) : null;
-			const option = select.createEl('option', { value: v, text: v.charAt(0).toUpperCase() + v.slice(1).replace(/-/gu, ' ') + (issue ? ' (unavailable)' : '') }); if (issue) { option.disabled = true; option.title = issue; } }
+			const issue = label === 'Landform (required)' ? landformIssue(v) : label.startsWith('Lakes ') ? capability?.optionIssue('lakes', Number(v)) ?? null : null;
+			const option = select.createEl('option', { value: v, text: optionName(v, issue) }); if (issue) { option.disabled = true; option.title = issue; } }
 		select.value = value; select.disabled = busy;
 		listen(select, 'change', () => { set(draft, select.value); changed(redraw); });
 		return select;
@@ -109,17 +116,18 @@ export function recipeSections(recipe: RegionRecipe, options: RecipeControlOptio
 		const body = card(el, { title: 'Map size & environment', icon: 'settings', description: city ? 'The frame, its detail and the ground it holds.' : `Set the ${recipe.scale}’s size, detail, landform and dominant biome.`, help: scaleNote() });
 		if (city) { status = body.createDiv({ cls: 'saga-maps-config-issue', attr: { role: 'status' } }); refreshCapability(); }
 		// A World is a globe on a 2:1 atlas: its one size is its circumference, and the meridian from pole to pole is half of it.
-		if (world) numeric(body, 'Circumference (km)', asked.widthKm, limits.minKm * 2, limits.maxKm, 500, (r, v) => { r.extent = { widthKm: v, heightKm: v / 2 }; }, false, 'The World’s length round its equator. The atlas is twice as wide as it is high, from pole to pole.');
+		if (world) numeric(body, 'Circumference (km)', asked.widthKm, Math.max(limits.minKm * 2, least?.widthKm ?? 0), limits.maxKm, 500, (r, v) => { r.extent = { widthKm: v, heightKm: v / 2 }; }, false, `The World’s length round its equator. The atlas is twice as wide as it is high, from pole to pole.${least ? ` ${least.width}` : ''}`);
 		else {
-			numeric(body, 'Width (km)', asked.widthKm, limits.minKm, city ? Math.min(limits.maxKm, asked.heightKm * 4, Math.floor(capability!.maxCells / Math.ceil(asked.heightKm * 100)) / 100) : limits.maxKm, city ? .1 : 10, (r, v) => { sized(r).widthKm = v; }, fixedExtent);
-			numeric(body, 'Height (km)', asked.heightKm, limits.minKm, city ? Math.min(limits.maxKm, asked.widthKm * 4, Math.floor(capability!.maxCells / Math.ceil(asked.widthKm * 100)) / 100) : limits.maxKm, city ? .1 : 10, (r, v) => { sized(r).heightKm = v; }, fixedExtent);
+			numeric(body, 'Width (km)', asked.widthKm, Math.max(limits.minKm, least?.widthKm ?? 0), city ? Math.min(limits.maxKm, asked.heightKm * 4, Math.floor(capability!.maxCells / Math.ceil(asked.heightKm * 100)) / 100) : limits.maxKm, city ? .1 : 10, (r, v) => { sized(r).widthKm = v; }, fixedExtent, least?.width);
+			numeric(body, 'Height (km)', asked.heightKm, Math.max(limits.minKm, least?.heightKm ?? 0), city ? Math.min(limits.maxKm, asked.widthKm * 4, Math.floor(capability!.maxCells / Math.ceil(asked.widthKm * 100)) / 100) : limits.maxKm, city ? .1 : 10, (r, v) => { sized(r).heightKm = v; }, fixedExtent, least?.height);
 		}
 		choice(body, 'Detail', recipe.detail, REGION_DETAILS, (r, v) => { r.detail = v as RegionRecipe['detail']; }, 'How fine the hidden mesh is: Draft about 1,500 cells up to Ultra about 20,000. Finer detail takes longer to generate and draw.');
 		// A Continent is always bounded by its coast, and a World's land by its ocean, so neither has a landform to choose.
 		// A linked City's coast is its Region's; a detached one chooses how its own ground lies.
 		// The landform decides whether Coast direction applies, so a change redraws the sections.
-		if ((boundaryOnly || !continent) && !world && !(city && linked) && !standalone) choice(body, 'Landform (required)', recipe.constraints.landform, ['landlocked', 'coastal', 'island', 'unconstrained'], (r, v) => { r.constraints.landform = v as RegionRecipe['constraints']['landform']; },
-			country && !boundaryOnly ? 'How the Country’s border lies: landlocked cuts continuous terrain, coastal lets part of the border be coast, island makes the coast the border.' : 'Whether the map’s ground reaches a sea: inland, along one coast, as an island, or as the ground decides.', true);
+		if ((boundaryOnly || !continent) && !world && !(city && linked) && !standalone) { const select = choice(body, 'Landform (required)', recipe.constraints.landform, city || continent ? ['landlocked', 'coastal', 'island', 'unconstrained'] : LANDFORMS, (r, v) => { r.constraints.landform = v as RegionRecipe['constraints']['landform']; },
+			[country && !boundaryOnly ? 'How the Country’s border lies: landlocked cuts continuous terrain, coastal lets part of the border be coast, island makes the coast the border.' : 'Whether the map’s ground reaches a sea: inland, along a coast, as an island, or as the seed decides.', ...(city || continent || boundaryOnly ? [] : ['A peninsula has the sea on three sides, and an archipelago is several islands without a mainland.']), ...LANDFORMS.flatMap(form => landformLimit(held, form, draft) ?? [])].join(' '), true);
+			refreshLandforms = () => { for (const option of Array.from(select.children) as HTMLOptionElement[]) { const issue = landformIssue(option.value); option.disabled = !!issue; option.title = issue ?? ''; option.setText(optionName(option.value, issue)); } }; }
 		// The biome sets the region's character, so it sits beside the landform instead of among the fine-tuning sliders.
 		if (!standalone) choice(body, 'Biome', recipe.preferences.biome, ['balanced', 'grassland', 'forest', 'desert', 'tundra'], (r, v) => { r.preferences.biome = v as RegionRecipe['preferences']['biome']; }, 'The dominant cover. The climate preferences shape the result within it.');
 		if (draft.scale === 'world') numeric(body, 'Land share', draft.land, WORLD_LAND.min, WORLD_LAND.max, .01, (r, v) => { if (r.scale === 'world') r.land = v; }, false, 'How much of the globe’s true area is land.');
@@ -142,6 +150,8 @@ export function recipeSections(recipe: RegionRecipe, options: RecipeControlOptio
 			help: city ? 'Rivers adds minor drainage streams; it never creates a principal river. Added lakes are unavailable on a linked City.' : linked ? 'This map is linked to an area of its parent map: its coast, relief, ranges, rivers and lakes come from the parent, and these ranges apply only to what this map adds.' : 'Generation keeps within these counts. An influence drawing can claim some of them.' });
 		if (!city) countRange(body, 'Mountain ranges', 'mountainRanges', world ? MAX_WORLD_RANGES : 6);
 		countRange(body, 'Rivers', 'rivers', 24); countRange(body, 'Lakes', 'lakes', 12);
+		if (inlandWaterUsed(draft, linked)) choice(body, 'Inland water', draft.constraints.inlandWater === 'sea' ? 'inland sea' : draft.constraints.inlandWater === 'lake' ? 'large lake' : 'none', ['none', 'inland sea', 'large lake'], (r, v) => { if (v === 'none') delete r.constraints.inlandWater; else r.constraints.inlandWater = v === 'inland sea' ? 'sea' : 'lake'; },
+			`One large water inside the ${recipe.scale}, apart from the lakes counted above. Rivers end in an inland sea. A large lake has a river that leaves it.`);
 		// How a World's or a Continent's land is divided is its geography, not a count of places on it.
 		if (world || continent) {
 			const parts = card(el, { title: 'Divisions', icon: 'layout-grid', description: world ? 'The Continents the World’s land is divided among.' : 'The Countries and direct Regions the Continent’s land is divided among.',
@@ -153,7 +163,7 @@ export function recipeSections(recipe: RegionRecipe, options: RecipeControlOptio
 	const divisions = (body: HTMLElement) => {
 		if (country || continent) choice(body, 'Division counts', draft.divisions === undefined ? 'size-aware' : 'fixed', ['size-aware', 'fixed'], (r, v) => {
 			if (v === 'size-aware') delete r.divisions;
-			else { const size = r.scale === 'country' || r.scale === 'continent' ? r.size ?? r.extent : r.extent; r.divisions = divisionCount(r, size.widthKm * size.heightKm) - (r.scale === 'continent' ? r.regions : 0); }
+			else { const size = recipeSize(r) ?? r.extent; r.divisions = divisionCount(r, size.widthKm * size.heightKm) - (r.scale === 'continent' ? r.regions : 0); }
 		}, country ? 'Size-aware: about one Region per 42,500 km² of owned land, as many as the land holds at this Detail. Fixed sets a count.' : 'Size-aware: about one Country per 240,000 km² of land, including direct Regions. Fixed sets a count.', true);
 		if ((!country && !continent) || draft.divisions !== undefined) (world ? countSlider : exactCount)(body, world ? 'Continents' : continent ? 'Countries' : country ? 'Regions' : 'Divisions', draft.divisions ?? 0, limits.minDivisions, maxDivisions(draft.scale), 1, (r, v) => { r.divisions = v; }, false, country || draft.scale === 'region' ? 'Each division takes at least two cells of the hidden mesh, so finer Detail holds more. Generation refuses a count the land cannot hold instead of making fewer.' : undefined);
 		// A Continent also holds Regions directly, with no Country between: land that belongs to no Country.
@@ -169,7 +179,7 @@ export function recipeSections(recipe: RegionRecipe, options: RecipeControlOptio
 		slider(water, 'Wetness', 'wetness', 'How much rain falls: wetter ground holds more lakes and feeds more rivers; drier ground leaves basins that end inland.');
 		slider(water, 'River prominence', 'riverProminence', 'How readily streams become rivers: more prominent rivers start smaller and run longer.');
 		// Only shown where the map places its own coast along one side: a coastal (or undecided) Region or Country.
-		if (coastDirectionUsed(draft, linked)) slider(water, 'Coast direction', 'coastDirection', 'Which side of the map the sea lies on; the land lies opposite.');
+		if (coastDirectionUsed(draft, linked)) slider(water, 'Coast direction', 'coastDirection', draft.constraints.landform === 'peninsula' ? 'Which way the peninsula points; its other land lies opposite.' : 'Which side of the map the sea lies on; the land lies opposite.');
 		const cover = card(el, { title: 'Climate & cover', icon: 'trees', description: 'The overall climate and natural cover.', help: world ? 'Temperature warms or cools the whole globe.' : continent ? 'Temperature sets the latitude of the Continent’s middle; its height in kilometres decides how many climate belts it spans.' : undefined });
 		slider(cover, 'Temperature', 'temperature', continent ? 'Where the Continent lies between the equator and the poles: warmer places its middle nearer the equator.' : 'How warm the climate is, within the dominant biome.');
 		slider(cover, 'Moisture', 'moisture', 'How humid the climate is, within the dominant biome.');
@@ -191,6 +201,7 @@ export function recipeSections(recipe: RegionRecipe, options: RecipeControlOptio
 	function scaleNote(): string | undefined {
 		if (boundaryOnly) return 'This map keeps the exact authored boundary and calibrated size from its image-map area. Terrain and climate are generated here; no parent geography is inherited. Landform chooses local landlocked, coastal or island geography within that territory.';
 		if (linked && !city) return 'This map is linked to an area of its parent map. Its extent, footprint, coast, relief, ranges, rivers and lakes come from the parent.';
+		if (draft.scale === 'region') return 'Width and Height are the Region’s own, coast to coast or border to border; the map frame around it is larger and follows from them. With an influence drawing the paint comes first, so one of the two can come out smaller.';
 		if (country) return 'Width and Height are the Country’s own, coast to coast or border to border; the map frame around it is larger and follows from them. A larger Country keeps only larger rivers, terrain masses and places. About half the natural features become named areas.';
 		if (continent) return 'Width and Height are the Continent’s own land, coast to coast; the map frame of ocean around it is larger and follows from them. Its land is divided completely among Countries and direct Regions. Only the great rivers, broad terrain masses and major places are kept.';
 		if (world) return 'Distances are true north to south everywhere and east to west at the equator: towards the poles the atlas stretches the land, so use Measure for distances. Its land is divided completely among Continents; the ocean belongs to none. Only the greatest rivers, ranges and named features are kept, and no towns.';

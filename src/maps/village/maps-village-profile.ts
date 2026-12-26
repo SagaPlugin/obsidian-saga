@@ -51,7 +51,9 @@ export function planVillageResize(parent: MapDocument, child: MapDocument, recor
 }
 export function villageProfileContext(doc: Pick<MapDocument, 'generator' | 'layers'>, population: number): VillageSuggestionContext {
 	const env = cityEnvironment(doc), forest = doc.generator.v2?.recipe.preferences.forest ?? 0;
-	return { population, roads: env.roads > 0, forest: forest > .55, rugged: env.relief === 'hilly' || env.relief === 'mountain', water: env.coast || env.lake || env.river !== 'none' };
+	// A Village without a parent surveys its own roads to the frame (`V.ownApproaches`); an island has nowhere for them to go.
+	const own = !doc.generator.v2?.inherited && doc.generator.v2?.recipe.constraints.landform !== 'island';
+	return { population, roads: env.roads > 0 || own, forest: forest > .55, rugged: env.relief === 'hilly' || env.relief === 'mountain', water: env.coast || env.lake || env.river !== 'none' };
 }
 /** Locks/roll are author provenance, excluded from generation keys. A suggestion
  * never modifies a lock or the authoritative population reading. */

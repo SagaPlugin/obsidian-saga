@@ -1,6 +1,6 @@
 import { TFile, TFolder, type Vault } from 'obsidian';
 import { configuredPathContains } from '../../core/projects';
-import { emptyMap, isEmptySettlementMap, importedGroundChanged, sameMapData, serializeMap, serializeMapRecord, type MapDocument, type MapPoint, type MapScale } from '../maps-model';
+import { emptyMap, isEmptyLandscapeMap, isEmptySettlementMap, importedGroundChanged, sameMapData, serializeMap, serializeMapRecord, type MapDocument, type MapPoint, type MapScale } from '../maps-model';
 import { isGeneratedMap, isImageMap, validImageFilename, type ImageMapDocument, type MapImageAsset, type MapRecord } from '../image/maps-image-model';
 import { imageAssetPath, imageByteProof, managedImagesFolder, readMapImage, type PreparedMapImage } from '../image/maps-image-assets';
 import { mapId } from '../maps-model';
@@ -11,26 +11,36 @@ import { azgaarTargetRefusal } from '../azgaar/maps-azgaar';
 import { dormantConfig, type InfluenceGrids } from '../influence/maps-influence';
 import { influenceRefusal, withInfluence } from '../influence/maps-influence-eligibility';
 import { IMPORTED_REFUSAL } from '../landscape/maps-v2-recipe';
-import { inside } from '../landscape/maps-v2-mesh';
+import { inside, type PolygonArea } from '../landscape/maps-v2-mesh';
+import { acceptedOutline, holdsPoint } from '../landscape/maps-v2-outlines';
 import { recordCountryPointChanges } from '../generation/maps-regeneration';
 import { routesLayer } from '../routes/maps-routes';
 import { regionRouteCandidates } from '../routes/maps-route-continuity';
 import { reconcileRouteLocations } from '../routes/maps-route-updates';
 import type { MapsOwnerScope } from './maps-owner';
-import { bindChildMap, hierarchyMaps, inspectHierarchy, type HierarchyMap } from '../maps-hierarchy';
+import { bindChildMap, hierarchyMaps, inspectHierarchy, sharedPlaceReader, type HierarchyMap } from '../maps-hierarchy';
 import type { SpatialMap } from '../rendering/maps-projection';
-import { connectedLocationIds, inheritedLocationId, continuityBreaks, establishContinuity, setContinuity, isRouteAnchor, type ContinuityStatus } from '../landscape/maps-continuity';
+import { areaFootprint } from '../landscape/maps-v2-areas';
+import { connectedLocationIds, contractOf, footprintHash, inheritedLocationId, continuityBreaks, establishContinuity, setContinuity, sharedAreaIds, isRouteAnchor, type ContinuityStatus } from '../landscape/maps-continuity';
 import { continuityStatus, parentAnchors } from '../landscape/maps-v2-inheritance';
 import { projectionInputsChanged, withProjection } from '../city/rendering/maps-city-projection';
 import { borderOnly, linkStatus } from '../landscape/maps-v2-protection';
-import { locationChain, locationNeighbours, planLocationSynchronization, linkReview, planDetach, planPropagation, planRelease, planRouteSynchronization, type LinkReview, type LocationReadContext } from '../landscape/maps-v2-sync';
+import { connectedChanges, locationChain, locationNeighbours, planLocationSynchronization, planPlaceSynchronization, linkReview, planDetach, planPropagation, planRelease, planRouteSynchronization, planSharedPlaces, nameChanges, noteChanges, noteRefusal, type LinkReview, type LocationReadContext, type NoteChange, type PlaceRef } from '../landscape/maps-v2-sync';
 import { freezeRead, summarize, summarizeStored, type AtlasSummary, type MapSummary } from './maps-storage-summary';
 import { MapsReadWorkers } from '../workers/maps-read-workers';
+import type { FollowResult } from '../workers/maps-follow-work';
+import type { MapsChecks } from './maps-checks';
+import { MapsDrawings } from '../rendering/maps-drawing-cache';
 export interface MapSnapshot<D extends StoredMap = MapDocument> { path: string; content: string; document: D; stale: boolean; }
+/** A proposal of a paired save, validated and written out before the first write: a private copy with exactly its text, so neither is made twice. */
+interface PreparedMap { readonly document: MapDocument; readonly content: string; }
+const prepareMap = (doc: MapDocument, revision: number): PreparedMap => { const document = structuredClone(doc); document.revision = revision; return { document, content: serializeMap(document) }; };
 export type MapRecordSnapshot = MapSnapshot<MapRecord>;
 export type AtlasSnapshot = MapSnapshot<AtlasDocument>;
 type StoredSnapshot = MapRecordSnapshot | AtlasSnapshot;
 const isAtlasSnapshot = (snapshot: StoredSnapshot): snapshot is AtlasSnapshot => isAtlasMap(snapshot.document);
+/** One map that shows a place, the note the place has there, and why it cannot take the one asked about. */
+export interface SharedNote extends PlaceRef { locationPath: string; lorePath?: string; refusal?: string; }
 /** What an Atlas contributes to the owner catalog. It joins no hierarchy, spatial or primary list: those describe maps of a Location. */
 export type { AtlasSummary } from './maps-storage-summary';
 export interface AtlasLocationInfo { mapId: string; id: string; primary: boolean; focus: AtlasFocus | null; }
@@ -39,7 +49,11 @@ export interface MapsInventory<D extends MapRecord = MapDocument> { readonly map
 export interface MapsChange { reason: 'external' | 'write' | 'rename' | 'configuration' | 'synchronize'; paths: readonly string[]; folders?: readonly string[];
 	removed?: { mapId: string; locationPath: string; scale: MapScale; village: boolean };
 	/** Stale/write safety is immediate; participating leaves wait for the chain's final notification to rebuild. */
-	deferPresentation?: boolean; }
+	deferPresentation?: boolean;
+	/** One of the notices while a background sync writes its pair. Its final notice, or an ordinary one if it is undone, follows at once. */ following?: true;
+	/** That final notice: the child took what its parent hands down, and of the parent only its record of the link changed, from the text `before`. */ followed?: { parentMapId: string; childMapId: string; childPath: string; before: string }; }
+/** A pair as the background worker made it from exactly these stored texts. */
+export interface FollowedPair { objectId: string; parent: { mapId: string; path: string; before: string; after: FollowResult['parent'] }; child: { mapId: string; path: string; before: string; after: FollowResult['child'] }; status: ContinuityStatus; around: boolean }
 export function mapsChangeAffectsOwner(change: MapsChange | undefined, owner: Pick<MapsOwnerScope, 'folder'>): boolean {
 	return !change || [...change.paths, ...(change.folders ?? [])].some(path => configuredPathContains(path, owner.folder) || configuredPathContains(owner.folder, path));
 }
@@ -69,7 +83,9 @@ interface ParsedSnapshot {
 	weight?: number;
 	mapId?: string;
 }
-interface SummaryRead { file: TFile; mtime: number; size: number; task: Promise<MapSummary | AtlasSummary>; compactOnly?: boolean; }
+interface SummaryRead { file: TFile; mtime: number; size: number; task: Promise<MapSummary | AtlasSummary>; compactOnly?: boolean;
+	/** Taken from an earlier session and not yet compared with the file's own content. */
+	remembered?: boolean; }
 function atlasOwnerRefusal(atlas: Pick<AtlasSummary, 'owner' | 'locations'>, owner: MapsOwnerScope): string | null {
 	return atlas.owner.kind !== owner.kind || atlas.owner.id !== owner.id || atlas.locations.some(item => !configuredPathContains(owner.loreRoot, item.lorePath)) ? 'Atlas owner or Location is outside this effective owner scope.' : null;
 }
@@ -86,6 +102,8 @@ function atlasIssues(atlases: readonly Pick<AtlasSummary, 'path' | 'mapId' | 'lo
 /** One plugin-owned store. Leaves hold revision snapshots, never independently writable buffers. */
 /** A V1 map of any scale taking the V2 generator of its own scale. */
 const upgradesToV2 = (before: MapDocument, after: MapDocument) => after.scale === before.scale && before.generator.id === `saga-${before.scale}` && after.generator.id === `${before.scale}-v2`;
+/** Whether a map names another one: as its child, or physically as its parent, its child or the ground it was generated around. */
+const namesMap = (map: MapSummary, id: string) => map.mapId !== id && (map.hierarchy.childMaps.some(binding => binding.childMapId === id) || map.links.others.includes(id));
 export class MapsStorage {
 	private loaded = new Map<string, MapRecordSnapshot>();
 	private parsed = new Map<string, ParsedSnapshot>();
@@ -95,6 +113,9 @@ export class MapsStorage {
 	private listeners = new Set<(change?: MapsChange) => void>();
 	private disposed = false;
 	private readonly readers = new MapsReadWorkers();
+	private readonly drawings = new MapsDrawings();
+	/** Maps whose content did not say what an earlier session remembered of them. */
+	private contradicted = 0;
 	private transitioning = false;
 	private transitionTouches = new Set<string>();
 	private scopeEpochs = new Map<string, number>();
@@ -104,22 +125,26 @@ export class MapsStorage {
 	private statusReads = new Map<string, { folder: string; generation: number; task: Promise<GeographyStatus> }>();
 	private statusGeneration = 0;
 	private changeEpochs = new Map<string, number>();
+	/** Answers of links with the exact reads of both maps they were made from. A change of the owner ends `continuityReads`; an answer whose two files were not touched by it is taken from here, without expanding both maps again. */
+	private continuityAnswers = new Map<string, { parent: SummaryRead; childId: string | undefined; child: SummaryRead | undefined; answer: { status: ContinuityStatus; around: boolean } }>();
 	private continuityReads = new Map<string, { folder: string; task: Promise<{ status: ContinuityStatus; around: boolean }> }>();
 	private synchronizingLocations = false;
-	constructor(private vault: Vault, private discard: (file: TFile | TFolder) => Promise<void> = file => vault.trash(file, true)) {}
+	private following = false;
+	constructor(private vault: Vault, private discard: (file: TFile | TFolder) => Promise<void> = file => vault.trash(file, true), private checks: MapsChecks | null = null) {}
 	subscribe(listener: (change?: MapsChange) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
 	private emit(change?: MapsChange): void {
-		if (change && this.synchronizingLocations) change = { ...change, deferPresentation: true };
+		if (change && (this.synchronizingLocations || this.following)) change = { ...change, deferPresentation: true, ...(this.following ? { following: true as const } : {}) };
 		this.statusGeneration++;
 		for (const [folder, epoch] of this.changeEpochs) if (mapsChangeAffectsOwner(change, { folder })) this.changeEpochs.set(folder, epoch + 1);
 		for (const [key, status] of this.geographyStatus) if (mapsChangeAffectsOwner(change, status)) this.geographyStatus.delete(key);
 		for (const [key, read] of this.continuityReads) if (mapsChangeAffectsOwner(change, read)) this.continuityReads.delete(key);
 		for (const listener of this.listeners) listener(change);
 	}
-	dispose(): void { this.disposed = true; this.readers.dispose(); this.listeners.clear(); this.loaded.clear(); this.parsed.clear(); this.catalog.clear(); this.references.clear(); this.scopeEpochs.clear(); this.changeEpochs.clear(); this.snapshotEpochs = new WeakMap(); this.readProofs = new WeakMap(); this.geographyStatus.clear(); this.statusReads.clear(); this.continuityReads.clear(); }
+	dispose(): void { this.disposed = true; this.continuityAnswers.clear(); this.readers.dispose(); this.drawings.dispose(); this.checks?.dispose(); this.listeners.clear(); this.loaded.clear(); this.parsed.clear(); this.catalog.clear(); this.references.clear(); this.scopeEpochs.clear(); this.changeEpochs.clear(); this.snapshotEpochs = new WeakMap(); this.readProofs = new WeakMap(); this.geographyStatus.clear(); this.statusReads.clear(); this.continuityReads.clear(); }
 	retain(id: string): void { this.references.set(id, (this.references.get(id) ?? 0) + 1); }
 	release(id: string): void { const count = (this.references.get(id) ?? 1) - 1; if (count > 0) this.references.set(id, count); else { this.references.delete(id); this.loaded.delete(id); this.trimParsed(); } }
 	changed(path: string): void {
+		this.checks?.changed(path);
 		if (this.transitioning) this.transitionTouches.add(path);
 		const relevant = [...this.catalog.keys()].some(key => configuredPathContains(path, key) || path.slice(0, path.lastIndexOf('/')) === key.slice(0, key.lastIndexOf('/')))
 			|| [...this.continuityReads.values()].some(read => mapsChangeAffectsOwner({ reason: 'external', paths: [path] }, read))
@@ -144,6 +169,7 @@ export class MapsStorage {
 		const file = this.vault.getAbstractFileByPath(snapshot.path);
 		this.snapshotEpochs.set(snapshot, source && this.snapshotEpochs.get(source) || { folder, epoch: this.scopeEpochs.get(folder) ?? 0, ...(file instanceof TFile ? { file } : {}) });
 		const read = source && this.readProofs.get(source); if (read) this.readProofs.set(snapshot, read);
+		if (!isAtlasSnapshot(snapshot) && isGeneratedMap(snapshot.document)) this.drawings.link(snapshot.document, snapshot.content);
 		return snapshot;
 	}
 	/** Preserve transient configuration freshness when making an editable copy; no persisted fields. */
@@ -207,7 +233,7 @@ export class MapsStorage {
 			const content = await this.vault.read(file), document = parseStoredMap(content);
 			const snapshot: StoredSnapshot = this.stampSnapshot({ path, content, document, stale: this.disposed || this.parsed.get(path) !== record || file.path !== path
 				|| this.vault.getAbstractFileByPath(path) !== file || file.stat.mtime !== record.mtime || file.stat.size !== record.size } as StoredSnapshot);
-			this.readProofs.set(snapshot, summary); return snapshot;
+			this.readProofs.set(snapshot, summary.remembered && !snapshot.stale ? await this.confirmRemembered(path, summary, snapshot) : summary); return snapshot;
 		}) };
 		if (!this.disposed) this.parsed.set(path, record);
 		const compact = this.catalog.get(path);
@@ -215,6 +241,7 @@ export class MapsStorage {
 		const summary: SummaryRead = compact?.compactOnly && compact.file === file && compact.mtime === record.mtime && compact.size === record.size
 			? compact : { file, mtime: record.mtime, size: record.size, task: record.task.then(summarizeStored) };
 		if (!this.disposed) this.catalog.set(path, summary);
+		if (summary !== compact) this.rememberRead(path, summary);
 		// Summary failures remain visible as invalid siblings until the bytes/identity/event changes.
 		void summary.task.catch(() => {});
 		// Neither a failed read nor a result overtaken by an event/stat change may become reusable.
@@ -225,11 +252,32 @@ export class MapsStorage {
 				if (this.catalog.get(path) === summary) this.catalog.delete(path);
 			}
 			this.trimParsed();
-		}, () => { if (this.parsed.get(path) === record) this.parsed.delete(path); });
+		}, () => {
+			if (this.parsed.get(path) === record) this.parsed.delete(path);
+			// The file fails the check that an earlier session remembered: from now on it blocks as any invalid map does.
+			if (summary.remembered && !this.disposed && this.catalog.get(path) === summary) {
+				const failed: SummaryRead = { file, mtime: record.mtime, size: record.size, task: record.task.then(summarizeStored) };
+				this.contradicted++; this.catalog.set(path, failed); this.rememberRead(path, failed); this.emit({ reason: 'external', paths: [path] });
+			}
+		});
 		// A catalog read exposes only its frozen compact summary. Walking/freeze of
 		// millions of sibling coordinates was wasted cold-open work. Full readers
 		// still freeze the same validated snapshot before any geometry can escape.
 		return summaryOnly ? record.task : record.task.then(freezeRead);
+	}
+	/** A map that opens is checked in full, and what an earlier session remembered of it must say the same. If it does not, the file was changed
+	 * unseen with the same size and date: its own content replaces the entry, and whoever read the old one is told. */
+	private async confirmRemembered(path: string, read: SummaryRead, snapshot: StoredSnapshot): Promise<SummaryRead> {
+		const fresh = summarizeStored(snapshot); if (sameMapData(fresh, await read.task)) { read.remembered = false; return read; }
+		const renewed: SummaryRead = { file: read.file, mtime: read.mtime, size: read.size, compactOnly: true, task: Promise.resolve(fresh) };
+		if (!this.disposed && this.catalog.get(path) === read) { this.contradicted++; this.catalog.set(path, renewed); this.rememberRead(path, renewed); this.emit({ reason: 'external', paths: [path] }); }
+		return renewed;
+	}
+	/** Keeps a completed full check for the next session; a failed one is never kept. */
+	private rememberRead(path: string, read: SummaryRead): void {
+		if (!this.checks) return;
+		const current = () => !this.disposed && this.catalog.get(path) === read && this.vault.getAbstractFileByPath(path) === read.file && read.file.path === path && read.file.stat.mtime === read.mtime && read.file.stat.size === read.size;
+		void read.task.then(summary => { if (current()) this.checks?.remember(path, read.mtime, read.size, summary); }, () => { if (current()) this.checks?.forget(path); });
 	}
 	/** A file the catalog has already listed as a map. Only an Atlas reader takes the wider result. */
 	private readRecord(file: TFile): Promise<MapRecordSnapshot> {
@@ -239,6 +287,11 @@ export class MapsStorage {
 		if (this.disposed) return this.readSnapshot(file).then(summarizeStored);
 		const known = this.catalog.get(file.path);
 		if (known?.file === file && known.mtime === file.stat.mtime && known.size === file.stat.size) return known.task;
+		const remembered = this.checks?.recall(file.path, file.stat.mtime, file.stat.size);
+		if (remembered) {
+			const read: SummaryRead = { file, mtime: file.stat.mtime, size: file.stat.size, compactOnly: true, remembered: true, task: Promise.resolve(freezeRead(remembered)) };
+			this.catalog.set(file.path, read); return read.task;
+		}
 		if (this.readers.usable) {
 			const path = file.path;
 			const read: SummaryRead = { file, mtime: file.stat.mtime, size: file.stat.size, compactOnly: true, task: Promise.resolve().then(async () => {
@@ -247,7 +300,7 @@ export class MapsStorage {
 					throw new Error('Map changed during read. Reload and review.');
 				return summary;
 			}) };
-			this.catalog.set(path, read); void read.task.catch(() => {}); return read.task;
+			this.catalog.set(path, read); this.rememberRead(path, read); void read.task.catch(() => {}); return read.task;
 		}
 		void this.readSnapshot(file, true).catch(() => {});
 		return this.catalog.get(file.path)!.task;
@@ -255,6 +308,7 @@ export class MapsStorage {
 	/** Fully validated compact catalog. No geometry, original JSON, or writable authority survives here. */
 	async summaryInventory(owner: MapsOwnerScope): Promise<{ maps: readonly MapSummary[]; atlas: AtlasSummary | null; issues: MapsInventory['issues'] }> {
 		if (this.disposed) throw new Error('Maps is closed.');
+		if (this.checks && !this.checks.loaded(owner.folder)) { await this.checks.load(owner.folder); if (this.disposed) throw new Error('Maps is closed.'); }
 		this.readers.retain();
 		try {
 			const folder = this.folder(owner), files = [...(folder?.children ?? [])], maps: MapSummary[] = [], atlases: AtlasSummary[] = [], issues: { path: string; message: string }[] = [];
@@ -271,6 +325,7 @@ export class MapsStorage {
 		const collect = async () => { while (next < files.length) { if (this.disposed) throw new Error('Maps is closed.'); const index = next++; entries[index] = await readEntry(files[index]!); } };
 		// Two readers pull the next file as soon as either finishes; results retain folder order.
 		await Promise.all(Array.from({ length: Math.min(batchSize, files.length) }, collect));
+		this.checks?.settle(owner.folder);
 		for (const item of entries) {
 			const { file } = item;
 			if (file instanceof TFolder && file.name === 'Images') continue;
@@ -314,11 +369,14 @@ export class MapsStorage {
 		}
 		/** Full geometry only for the requested live inputs, after the same complete owner validation. */
 	async records(owner: MapsOwnerScope, ids: ReadonlySet<string>): Promise<MapsInventory<MapRecord>> {
-		const inventory = await this.summaryInventory(owner), maps: MapRecordSnapshot[] = [];
+		const known = this.contradicted, inventory = await this.summaryInventory(owner), maps: MapRecordSnapshot[] = [];
 		for (const summary of inventory.maps) if (ids.has(summary.mapId)) {
 			const file = this.vault.getAbstractFileByPath(summary.path);
 			if (!(file instanceof TFile)) throw new Error('Map moved during read. Reload and review.');
-				const snapshot = await this.readRecord(file);
+				let snapshot: MapRecordSnapshot;
+				// The owner was checked with an entry this file's content does not bear out: check it again with what the file says.
+				try { snapshot = await this.readRecord(file); } catch (error) { if (known !== this.contradicted) return this.records(owner, ids); throw error; }
+				if (known !== this.contradicted) return this.records(owner, ids);
 				if (snapshot.stale) throw new Error('Map changed during read. Reload and review.');
 				maps.push(snapshot);
 		}
@@ -336,6 +394,8 @@ export class MapsStorage {
 		try { await this.vault.process(file, transform); }
 		finally { this.changed(path); if (file.path !== path) this.changed(file.path); }
 	}
+	/** Every map of the owner whole. In a folder with many large maps that is more than Obsidian's window can hold, so no action may use it:
+	 * they take the light catalog, and `records` for the maps they concern. It stays as the reference the tests compare those with. */
 	async recordInventory(owner: MapsOwnerScope): Promise<MapsInventory<MapRecord>> {
 		const folder = this.folder(owner), maps: MapRecordSnapshot[] = [], atlases: Pick<AtlasSummary, 'path' | 'mapId' | 'locations'>[] = [], issues: { path: string; message: string }[] = [];
 				const observations: { path: string; file: TFile; read: SummaryRead | undefined }[] = [];
@@ -586,16 +646,30 @@ export class MapsStorage {
 	/** A binding's continuity state against both accepted documents. Derived on demand and never written; one read per
 	 * binding between store changes. */
 	continuityInfo(owner: MapsOwnerScope, parentMapId: string, objectId: string): Promise<ContinuityStatus> { return this.continuityRead(owner, parentMapId, objectId).then(read => read.status); }
+	private statusTurns: Promise<void> = Promise.resolve();
+	/** Links are read one per turn, a frame apart: a map that has just opened is drawn, and input answered, before and between them. Both maps are read after the turn has come, so a status is always of what is stored then. */
+	private statusTurn(): Promise<void> { return this.statusTurns = this.statusTurns.then(() => new Promise<void>(resolve => { window.setTimeout(resolve, 16); })); }
 	/** The same with whether the parent map was generated around the child map, which decides who renews the link. */
 	continuityRead(owner: MapsOwnerScope, parentMapId: string, objectId: string): Promise<{ status: ContinuityStatus; around: boolean }> {
 		const key = JSON.stringify([owner, parentMapId, objectId]), known = this.continuityReads.get(key); if (known) return known.task;
 		const task = (async (): Promise<{ status: ContinuityStatus; around: boolean }> => {
+			await this.statusTurn();
 			const catalog = await this.summaryInventory(owner), ids = new Set([parentMapId]);
 			const childId = catalog.maps.find(map => map.mapId === parentMapId)?.hierarchy.childMaps.find(binding => binding.objectId === objectId)?.childMapId;
 			if (childId) ids.add(childId);
-			const maps = (await this.documents(owner, ids)).maps, parent = maps.find(map => map.document.mapId === parentMapId)?.document;
+			// The catalog has just compared each file with its read, and replaces that read whenever file, stat or an event says it changed.
+			const readOf = (mapId: string | undefined) => { const path = catalog.maps.find(map => map.mapId === mapId)?.path; return path === undefined ? undefined : this.catalog.get(path); }, held = this.continuityAnswers.get(key);
+			if (held && !catalog.issues.length && held.childId === childId && held.parent === readOf(parentMapId) && held.child === readOf(childId)) return held.answer;
+			this.continuityAnswers.delete(key);
+			const maps = (await this.documents(owner, ids)).maps, above = maps.find(map => map.document.mapId === parentMapId), below = maps.find(map => map.document.mapId === childId), parent = above?.document;
 			if (!parent) return { status: { state: 'review', reasons: [{ reason: 'footprint-missing' }] }, around: false };
-			return { status: linkStatus(parent, objectId, maps.find(map => map.document.mapId === childId)?.document ?? null), around: !!parent.generator.v2?.protected?.some(block => block.objectId === objectId && block.childMapId === childId) };
+			const answer = { status: linkStatus(parent, objectId, below?.document ?? null), around: !!parent.generator.v2?.protected?.some(block => block.objectId === objectId && block.childMapId === childId) };
+			const proof = this.readProofs.get(above), childProof = below && this.readProofs.get(below);
+			if (!this.disposed && proof && this.readCurrent(above) && (!childId || childProof && this.readCurrent(below))) {
+				if (this.continuityAnswers.size >= 256) this.continuityAnswers.delete(this.continuityAnswers.keys().next().value!);
+				this.continuityAnswers.set(key, { parent: proof, childId, child: childProof, answer });
+			}
+			return answer;
 		})();
 		this.continuityReads.set(key, { folder: owner.folder, task }); return task;
 	}
@@ -688,13 +762,32 @@ export class MapsStorage {
 		return this.exclusive(() => this.saveImageLocked(owner, expected, proposed, canProceed));
 	}
 	/** Existing multi-file Lore transactions already own the serialized queue. */
-	async saveRecordLocked(owner: MapsOwnerScope, expected: MapRecordSnapshot, proposed: MapRecord, canProceed: () => boolean, transactionGuard?: () => boolean): Promise<MapRecordSnapshot> {
+	async saveRecordLocked(owner: MapsOwnerScope, expected: MapRecordSnapshot, proposed: MapRecord, canProceed: () => boolean, transactionGuard?: () => boolean, note?: Pick<NoteChange, 'kind' | 'replaces'>): Promise<MapRecordSnapshot> {
 		if (isImageMap(proposed)) {
 			if (!isImageMap(expected.document)) throw new Error('Ordinary Lore placement cannot change map source.');
 			return this.saveImageLocked(owner, expected as MapSnapshot<ImageMapDocument>, proposed, canProceed, transactionGuard);
 		}
 		if (isImageMap(expected.document)) throw new Error('Ordinary Lore placement cannot change map source.');
-		return this.saveConnectedLocked(owner, expected as MapSnapshot, proposed, transactionGuard ? () => canProceed() && transactionGuard() : canProceed);
+		return this.saveConnectedLocked(owner, expected as MapSnapshot, proposed, transactionGuard ? () => canProceed() && transactionGuard() : canProceed, note);
+	}
+	/** What an action that replaces the source or the ground of a map asks first: the map as it is stored now, and why `rule` refuses it.
+	 * The light catalog says which maps name this one, and only those are read whole, one after another and in the order of the folder, until one
+	 * refuses. All maps of an owner at once can take more memory than Obsidian's window has. */
+	async sourceAudit(owner: MapsOwnerScope, selected: MapRecord, rule: (selected: MapRecord, maps: readonly MapRecord[]) => string | null): Promise<{ catalog: { readonly maps: readonly MapSummary[]; readonly issues: MapsInventory['issues'] }; current: MapRecordSnapshot | undefined; refusal: string | null }> {
+		const id = selected.mapId, current = (await this.records(owner, new Set([id]))).maps[0], catalog = await this.summaryInventory(owner), naming = catalog.maps.filter(map => namesMap(map, id));
+		// As a load does: a leaf's map that was just read and is unchanged counts as current, also when that leaf had not loaded it itself.
+		if (current && !catalog.issues.length && this.references.has(id) && this.readCurrent(current)) this.loaded.set(id, { ...current });
+		let refusal = rule(selected, []); if (catalog.issues.length || refusal) return { catalog, current, refusal };
+		for (const map of catalog.maps) if (map.mapId === id || naming.includes(map)) {
+			const document = map.mapId === id ? current?.document : (await this.records(owner, new Set([map.mapId]))).maps[0]?.document;
+			if (!document) throw new Error('Maps changed while they were read. Reload and review.');
+			refusal = rule(selected, [document]); if (refusal) return { catalog, current, refusal };
+		}
+		if (!naming.length) return { catalog, current, refusal };
+		// Reading those took time: the answer holds only if the same maps still name this one, in the same way.
+		const last = await this.summaryInventory(owner);
+		if (!last.issues.length && !sameMapData(last.maps.filter(map => namesMap(map, id)), naming)) throw new Error('Maps changed while they were read. Reload and review.');
+		return { catalog: last, current, refusal };
 	}
 	/** Deliberate source conversion/replacement only; ordinary saves cannot cross
 	 * this gate. Event assignments and old assets are never rewritten or deleted. */
@@ -704,18 +797,18 @@ export class MapsStorage {
 			const currentSource = () => canProceed() && (!source || source.current());
 			try {
 				const audit = async () => {
-					const inventory = await this.recordInventory(owner), current = inventory.maps.find(s => s.document.mapId === expected.document.mapId);
-					if (inventory.issues.length || !current || !this.readCurrent(current) || current.path !== expected.path || current.content !== expected.content || !this.scopeCurrent(expected)) throw new Error('Maps changed or inventory needs repair. Reload and review the conversion.');
-					const refusal = imageConversionRefusal(expected.document, inventory.maps.map(s => s.document)); if (refusal) throw new Error(refusal);
+					const { catalog, current, refusal } = await this.sourceAudit(owner, expected.document, imageConversionRefusal);
+					if (catalog.issues.length || !current || !this.readCurrent(current) || current.path !== expected.path || current.content !== expected.content || !this.scopeCurrent(expected)) throw new Error('Maps changed or inventory needs repair. Reload and review the conversion.');
+					if (refusal) throw new Error(refusal);
 					if (proposed.mapId !== expected.document.mapId || proposed.locationPath !== expected.document.locationPath || proposed.scale !== expected.document.scale
 						|| !sameMapData(proposed.owner, expected.document.owner)) throw new Error('Source conversion must preserve primary map identity.');
 					if (!isImageMap(proposed) && proposed.scale === 'city') throw new Error('A procedural City or Village requires its ordinary guarded Region-anchor creation flow.');
-					return { inventory, current };
+					return { catalog, current };
 				};
 				await audit(); serializeMapRecord(proposed);
 				const accept = async (assetCurrent: () => boolean = () => true) => {
-					const { inventory, current } = await audit(), document = structuredClone(proposed); document.revision = expected.document.revision + 1;
-					return this.commitRecord(owner, expected, current, document, this.inventoryGuard(inventory), () => currentSource() && assetCurrent(), undefined, true);
+					const { catalog, current } = await audit(), document = structuredClone(proposed); document.revision = expected.document.revision + 1;
+					return this.commitRecord(owner, expected, current, document, this.inventoryGuard(catalog), () => currentSource() && assetCurrent(), undefined, true);
 				};
 				if (prepared) {
 					if (!isImageMap(proposed) || !sameMapData({ ...proposed.image, id: prepared.asset.id }, prepared.asset)) throw new Error('The replacement asset does not match its reviewed source.');
@@ -945,69 +1038,90 @@ export class MapsStorage {
 	/** Explicit map removal owns all necessary detach/unlink edits. The Lore, managed image and surviving geography stay intact. */
 	removeMap(owner: MapsOwnerScope, expected: MapRecordSnapshot, canProceed: () => boolean): Promise<void> {
 		return this.exclusive(async () => {
-			const inventory = await this.recordInventory(owner), current = inventory.maps.find(s => s.document.mapId === expected.document.mapId);
-			if (inventory.issues.length || !current || current.path !== expected.path || current.content !== expected.content || !this.scopeCurrent(expected)) throw new Error('Maps changed or need repair. Reload and review removal.');
-			const id = expected.document.mapId, tasks: { before: MapRecordSnapshot; after: string }[] = [];
-			for (const before of inventory.maps) {
-				if (before.document.mapId === id) continue;
-				if (!before.document.childMaps.some(b => b.childMapId === id) && (isImageMap(before.document) || before.document.generator.v2?.inherited?.parentMapId !== id)) continue;
-				let next = structuredClone(before.document), touched = false;
-				for (const binding of [...next.childMaps]) if (binding.childMapId === id) {
-					if (!isImageMap(next) && binding.continuity?.mode === 'linked') next = planDetach(next, binding.objectId, null).parent;
-					next.childMaps = next.childMaps.filter(b => b.objectId !== binding.objectId); touched = true;
-				}
-				if (!isImageMap(next) && next.generator.v2?.inherited?.parentMapId === id) { next = planRelease(next); touched = true; }
-				if (touched) { next.revision = before.document.revision + 1; tasks.push({ before, after: serializeMapRecord(next) }); }
-			}
-			const atlas = await this.atlas(owner), records: readonly StoredSnapshot[] = atlas ? [...inventory.maps, atlas] : inventory.maps;
-			const files = records.map(s => ({ snapshot: s, file: this.vault.getAbstractFileByPath(s.path) })), folder = this.folder(owner), entries = [...(folder?.children ?? [])];
-			const attempted: typeof tasks = []; let deleting = false, accepted = false;
-			const check = async () => {
-				if (!canProceed() || this.disposed || !this.scopeCurrent(expected) || this.folder(owner) !== folder || folder?.children.length !== entries.length || entries.some(f => !folder?.children.includes(f))) throw new Error('Map removal cancelled or owner contents changed.');
-				for (const { snapshot, file } of files) {
-					const bytes = attempted.find(t => t.before.path === snapshot.path)?.after ?? snapshot.content;
-					if (!(file instanceof TFile) || this.vault.getAbstractFileByPath(snapshot.path) !== file || await this.vault.read(file) !== bytes) throw new Error('A map changed during removal. Reload and review.');
-				}
-			};
-			this.synchronizingLocations = true;
+			const id = expected.document.mapId, current = (await this.records(owner, new Set([id]))).maps[0], catalog = await this.summaryInventory(owner);
+			if (catalog.issues.length || !current || current.path !== expected.path || current.content !== expected.content || !this.scopeCurrent(expected)) throw new Error('Maps changed or need repair. Reload and review removal.');
+			// Only the maps that name this one can need an edit. They are read whole one after another, and of each only its text is kept.
+			const naming = catalog.maps.filter(map => namesMap(map, id)), others = catalog.maps.filter(map => map.mapId !== id && !naming.includes(map)).map(map => map.path), untouched = this.filesGuard(others);
 			try {
-				await check();
-				for (const task of tasks) {
-					await check(); const file = this.vault.getAbstractFileByPath(task.before.path); if (!(file instanceof TFile)) throw new Error('A linked map disappeared.');
-					attempted.push(task);
-					await this.processMap(file, observed => { if (!canProceed() || this.disposed || observed !== task.before.content) throw new Error('Linked map changed or removal cancelled.'); return task.after; });
+				const tasks: { before: Pick<MapRecordSnapshot, 'path' | 'content'>; after: string }[] = [], files: { path: string; content: string; file: unknown }[] = [];
+				const hold = ({ path, content }: Pick<StoredSnapshot, 'path' | 'content'>) => { files.push({ path, content, file: this.vault.getAbstractFileByPath(path) }); }; hold(current);
+				for (const summary of naming) {
+					const read = await this.records(owner, new Set([summary.mapId])), before = read.maps[0];
+					if (read.issues.length || !before) throw new Error('Maps changed or need repair. Reload and review removal.');
+					hold(before);
+					let next = structuredClone(before.document), touched = false;
+					for (const binding of [...next.childMaps]) if (binding.childMapId === id) {
+						if (!isImageMap(next) && binding.continuity?.mode === 'linked') next = planDetach(next, binding.objectId, null).parent;
+						next.childMaps = next.childMaps.filter(b => b.objectId !== binding.objectId); touched = true;
+					}
+					if (!isImageMap(next) && next.generator.v2?.inherited?.parentMapId === id) { next = planRelease(next); touched = true; }
+					if (touched) { next.revision = before.document.revision + 1; tasks.push({ before: { path: before.path, content: before.content }, after: serializeMapRecord(next) }); }
 				}
-				await check(); const file = this.vault.getAbstractFileByPath(expected.path); if (!(file instanceof TFile)) throw new Error('Map disappeared.');
-				deleting = true; await this.discard(file);
-				if (this.vault.getAbstractFileByPath(expected.path) || !canProceed() || this.disposed) throw new Error('Map removal did not finish or was cancelled before acceptance.');
-				accepted = true;
-			} catch (error) {
-				const failures: string[] = [];
-				if (deleting && !this.vault.getAbstractFileByPath(expected.path)) {
-					try { await this.vault.create(expected.path, expected.content); } catch (failure) { failures.push(String(failure)); }
+				const atlas = await this.atlas(owner); if (atlas) hold(atlas);
+				const folder = this.folder(owner), entries = [...(folder?.children ?? [])];
+				const attempted: typeof tasks = []; let deleting = false, accepted = false;
+				const check = async () => {
+					if (!canProceed() || this.disposed || !this.scopeCurrent(expected) || !untouched.current() || this.folder(owner) !== folder || folder?.children.length !== entries.length || entries.some(f => !folder?.children.includes(f))) throw new Error('Map removal cancelled or owner contents changed.');
+					for (const { path, content, file } of files) {
+						const bytes = attempted.find(t => t.before.path === path)?.after ?? content;
+						if (!(file instanceof TFile) || this.vault.getAbstractFileByPath(path) !== file || await this.vault.read(file) !== bytes) throw new Error('A map changed during removal. Reload and review.');
+					}
+				};
+				/** No other map may name the removed one, whatever the catalog holds: the text of each file is asked once more, one after another and without keeping it. */
+				const unnamed = async () => {
+					const quoted = JSON.stringify(id), link = new RegExp(`"(?:child|parent)MapId"\\s*:\\s*${quoted.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&')}`, 'u');
+					for (const path of others) {
+						const file = this.vault.getAbstractFileByPath(path), content = file instanceof TFile ? await this.vault.read(file) : null;
+						if (content === null || content.includes(quoted) && link.test(content)) { this.changed(path); throw new Error('A map changed during removal. Reload and review.'); }
+					}
+				};
+				this.synchronizingLocations = true;
+				try {
+					await check();
+					for (const task of tasks) {
+						await check(); const file = this.vault.getAbstractFileByPath(task.before.path); if (!(file instanceof TFile)) throw new Error('A linked map disappeared.');
+						attempted.push(task);
+						await this.processMap(file, observed => { if (!canProceed() || this.disposed || observed !== task.before.content) throw new Error('Linked map changed or removal cancelled.'); return task.after; });
+					}
+					await unnamed(); await check(); const file = this.vault.getAbstractFileByPath(expected.path); if (!(file instanceof TFile)) throw new Error('Map disappeared.');
+					deleting = true; await this.discard(file);
+					if (this.vault.getAbstractFileByPath(expected.path) || !canProceed() || this.disposed) throw new Error('Map removal did not finish or was cancelled before acceptance.');
+					accepted = true;
+				} catch (error) {
+					const failures: string[] = [];
+					if (deleting && !this.vault.getAbstractFileByPath(expected.path)) {
+						try { await this.vault.create(expected.path, expected.content); } catch (failure) { failures.push(String(failure)); }
+					}
+					else if (deleting) {
+						const file = this.vault.getAbstractFileByPath(expected.path);
+						if (!(file instanceof TFile) || file !== files.find(f => f.path === expected.path)?.file || await this.vault.read(file) !== expected.content) failures.push('The removed map was replaced or edited during failure; that later file was preserved.');
+					}
+					for (const task of [...attempted].reverse()) {
+						try { await this.restoreLocked(task.before, task.after); } catch (failure) { failures.push(String(failure)); }
+					}
+					for (const { path } of files) this.changed(path);
+					if (failures.length) {
+						const documents = await Promise.all([{ path: expected.path, before: expected.content, attempted: null }, ...attempted.map(t => ({ path: t.before.path, before: t.before.content, attempted: t.after }))].map(async record => {
+							const file = this.vault.getAbstractFileByPath(record.path); return { ...record, observed: file instanceof TFile ? await this.vault.read(file).catch(() => 'Unreadable after rollback') : null };
+						}));
+						await this.repairRecord(owner, { action: 'Remove map rollback', documents, failures }); throw new AggregateError([error, ...failures], 'Map removal failed; rollback needs repair. Later edits were preserved.');
+					}
+					throw error;
+				} finally {
+					this.synchronizingLocations = false;
+					if (!accepted) this.emit({ reason: 'synchronize', paths: catalog.maps.map(map => map.path) });
 				}
-				else if (deleting) {
-					const file = this.vault.getAbstractFileByPath(expected.path);
-					if (!(file instanceof TFile) || file !== files.find(f => f.snapshot.path === expected.path)?.file || await this.vault.read(file) !== expected.content) failures.push('The removed map was replaced or edited during failure; that later file was preserved.');
-				}
-				for (const task of [...attempted].reverse()) {
-					try { await this.restoreLocked(task.before, task.after); } catch (failure) { failures.push(String(failure)); }
-				}
-				for (const s of inventory.maps) this.changed(s.path);
-				if (failures.length) {
-					const documents = await Promise.all([{ path: expected.path, before: expected.content, attempted: null }, ...attempted.map(t => ({ path: t.before.path, before: t.before.content, attempted: t.after }))].map(async record => {
-						const file = this.vault.getAbstractFileByPath(record.path); return { ...record, observed: file instanceof TFile ? await this.vault.read(file).catch(() => 'Unreadable after rollback') : null };
-					}));
-					await this.repairRecord(owner, { action: 'Remove map rollback', documents, failures }); throw new AggregateError([error, ...failures], 'Map removal failed; rollback needs repair. Later edits were preserved.');
-				}
-				throw error;
-			} finally {
-				this.synchronizingLocations = false;
-				if (!accepted) this.emit({ reason: 'synchronize', paths: inventory.maps.map(s => s.path) });
-			}
-			const paths = [expected.path, ...tasks.map(t => t.before.path)]; for (const path of paths) this.changed(path);
-			this.loaded.delete(id); this.emit({ reason: 'synchronize', paths, removed: { mapId: id, locationPath: expected.document.locationPath, scale: expected.document.scale, village: isImageMap(expected.document) ? expected.document.settlement === 'village' : !!expected.document.generator.v2?.village } });
+				const paths = [expected.path, ...tasks.map(t => t.before.path)]; for (const path of paths) this.changed(path);
+				this.loaded.delete(id); this.emit({ reason: 'synchronize', paths, removed: { mapId: id, locationPath: expected.document.locationPath, scale: expected.document.scale, village: isImageMap(expected.document) ? expected.document.settlement === 'village' : !!expected.document.generator.v2?.village } });
+			} finally { untouched.release(); }
 		});
+	}
+	/** Holds while none of these files is replaced, edited or reported as changed. Writes to other files of the folder leave it standing, unlike `inventoryGuard`. */
+	private filesGuard(paths: readonly string[]): { current: () => boolean; release: () => void } {
+		const held = paths.map(path => { const file = this.vault.getAbstractFileByPath(path), previous = this.changeEpochs.get(path), epoch = previous ?? 0; this.changeEpochs.set(path, epoch);
+			return { path, file, previous, epoch, mtime: file instanceof TFile ? file.stat.mtime : -1, size: file instanceof TFile ? file.stat.size : -1 }; });
+		return { current: () => !this.disposed && held.every(({ path, file, epoch, mtime, size }) => this.changeEpochs.get(path) === epoch && file instanceof TFile && this.vault.getAbstractFileByPath(path) === file && file.path === path && file.stat.mtime === mtime && file.stat.size === size),
+			release: () => { for (const { path, previous } of held) if (previous === undefined) this.changeEpochs.delete(path); } };
 	}
 	private inventoryGuard(inventory: { readonly maps: readonly { readonly path: string }[] }): () => boolean {
 		const folders = [...new Set(inventory.maps.map(snapshot => snapshot.path.slice(0, snapshot.path.lastIndexOf('/'))))].map(path => {
@@ -1105,34 +1219,37 @@ export class MapsStorage {
 	/** A linked child regenerated from its parent area's current geography, and the record that says so on the parent, as one
 	 * transaction: the child's inherited block may change only here. A parent that changed meanwhile refuses before anything
 	 * is written; a parent save that fails restores the exact child bytes. */
-	/** A City or Village primary given its first procedural source on its Region, as one transaction with the Region's binding: an image
-	 * primary converted, or an empty one (`isEmptySettlementMap`) generated. Its identity is kept; a failed step restores both files. */
-	async convertImageChild(owner: MapsOwnerScope, parent: MapSnapshot, objectId: string, expected: MapRecordSnapshot, proposed: MapDocument, canProceed: () => boolean,
-		link?: (bound: MapDocument, child: MapDocument) => MapDocument): Promise<MapSnapshot> {
+	/** A primary given its first procedural source as a child map, as one transaction with its parent's binding: a City's or Village's image
+	 * converted, or an empty map of any child scale (`isEmptySettlementMap`, `isEmptyLandscapeMap`) generated. A settlement is always linked to
+	 * its Region; a Region, Country or Continent as `createChild` would make it. Its identity is kept; a failed step restores both files. */
+	async convertImageChild<D extends MapRecord>(owner: MapsOwnerScope, parent: MapSnapshot<D>, objectId: string, expected: MapRecordSnapshot, proposed: MapDocument, canProceed: () => boolean,
+		link?: (bound: D, child: MapDocument) => D): Promise<MapSnapshot<D>> {
 		return this.exclusive(async () => {
-			const image = isImageMap(expected.document) ? expected.document : null;
-			if (!image && !isEmptySettlementMap(expected.document)) throw new Error('Only an image or empty City or Village primary is given a procedural source this way.');
+			const image = isImageMap(expected.document) ? expected.document : null, landscape = isEmptyLandscapeMap(expected.document), held = proposed.generator.v2?.inherited;
+			if (!image && !landscape && !isEmptySettlementMap(expected.document)) throw new Error('Only an empty map, or a City or Village image, is given a procedural source this way.');
 			const source = image ? this.imageSourceGuard(owner, image.image) : { current: () => true, release: () => {} }, currentSource = () => canProceed() && source.current();
 			try {
-				if (proposed.scale !== 'city' || proposed.generator.id !== 'city-v2' || !proposed.generator.v2?.inherited || parent.document.generator.id !== 'region-v2'
-					|| proposed.generator.v2.inherited.parentMapId !== parent.document.mapId || proposed.generator.v2.inherited.parentObjectId !== objectId
-					|| proposed.mapId !== expected.document.mapId || proposed.locationPath !== expected.document.locationPath || !sameMapData(proposed.owner, expected.document.owner) || !link) throw new Error('Settlement source conversion needs its ordinary reviewed Region anchor and primary identity.');
-				const inventory = await this.recordInventory(owner), child = inventory.maps.find(s => s.document.mapId === expected.document.mapId), currentParent = inventory.maps.find(s => s.document.mapId === parent.document.mapId);
-				if (inventory.issues.length || !child || child.content !== expected.content || child.path !== expected.path || !currentParent || currentParent.content !== parent.content || !this.scopeCurrent(expected)) throw new Error('Settlement conversion inputs changed. Reload and review.');
-				const refusal = imageConversionRefusal(expected.document, inventory.maps.map(s => s.document)); if (refusal) throw new Error(refusal);
+				const identity = proposed.mapId === expected.document.mapId && proposed.locationPath === expected.document.locationPath && sameMapData(proposed.owner, expected.document.owner),
+					anchored = !!held && held.parentMapId === parent.document.mapId && held.parentObjectId === objectId && !!link;
+				if (landscape ? !identity || proposed.scale !== expected.document.scale || proposed.generator.id !== `${proposed.scale}-v2` || !proposed.layers.length || (held || link) && !anchored
+					: !identity || !anchored || proposed.scale !== 'city' || proposed.generator.id !== 'city-v2' || isImageMap(parent.document) || parent.document.generator.id !== 'region-v2')
+					throw new Error(landscape ? 'Filling an empty map needs its own identity and the area it was generated for. Nothing was saved.' : 'Settlement source conversion needs its ordinary reviewed Region anchor and primary identity.');
+				const { catalog: owned, current: child, refusal } = await this.sourceAudit(owner, expected.document, imageConversionRefusal), guard = this.inventoryGuard(owned), above = await this.records(owner, new Set([parent.document.mapId])), currentParent = above.maps[0];
+				if (owned.issues.length || above.issues.length || !child || !this.readCurrent(child) || child.content !== expected.content || child.path !== expected.path || !currentParent || currentParent.content !== parent.content || !this.scopeCurrent(expected)) throw new Error('The map or its parent changed. Reload and review; nothing was saved.');
+				if (refusal) throw new Error(refusal);
 				const document = structuredClone(proposed); document.revision = expected.document.revision + 1;
-				const content = serializeMap(document), next = link(bindChildMap(parent.document, objectId, document.mapId), document), parentAttempt = structuredClone(next); parentAttempt.revision = parent.document.revision + 1;
-				const parentContent = serializeMap(parentAttempt); let attempted = false;
+				const content = serializeMap(document), bound = bindChildMap(parent.document, objectId, document.mapId), next = link ? link(bound, document) : bound, parentAttempt = structuredClone(next); parentAttempt.revision = parent.document.revision + 1;
+				const parentContent = serializeMapRecord(parentAttempt); let attempted = false;
 				try {
-					attempted = true; const saved = await this.commitRecord(owner, expected, child, document, this.inventoryGuard(inventory), currentSource, undefined, true);
-					const catalog = await this.summaryInventory(owner), selected = await this.documents(owner, new Set([parent.document.mapId, document.mapId]));
+					attempted = true; const saved = await this.commitRecord(owner, expected, child, document, guard, currentSource, undefined, true);
+					const catalog = await this.summaryInventory(owner), selected = await this.records(owner, new Set([parent.document.mapId, document.mapId]));
 					this.validateChild(owner, selected, parent, objectId, saved, catalog.maps.map(m => m.hierarchy));
-					return await this.saveLocked(owner, parent, next, currentSource);
+					return await (landscape ? this.saveRecordLocked(owner, parent, next, currentSource, this.inventoryGuard(catalog)) : this.saveLocked(owner, parent as MapSnapshot, next as MapDocument, currentSource)) as MapSnapshot<D>;
 				} catch (error) {
 					const failures: string[] = [];
 					try { await this.restoreLocked(parent, parentContent); } catch (failure) { failures.push(String(failure)); }
 					if (attempted) try { await this.restoreLocked(expected, content); } catch (failure) { failures.push(String(failure)); }
-					if (failures.length) { const repair = await this.repairRecord(owner, { action: 'Settlement source conversion', parentPath: parent.path, childPath: expected.path, parentBefore: parent.content, parentAttempted: parentContent, childBefore: expected.content, childAttempted: content, failures }); throw new AggregateError([error, ...failures], `Settlement conversion needs repair: ${repair}. Later edits and image assets were preserved.`); }
+					if (failures.length) { const repair = await this.repairRecord(owner, { action: landscape ? 'Empty map generation' : 'Settlement source conversion', parentPath: parent.path, childPath: expected.path, parentBefore: parent.content, parentAttempted: parentContent, childBefore: expected.content, childAttempted: content, failures }); throw new AggregateError([error, ...failures], `${landscape ? 'Generating this map' : 'Settlement conversion'} needs repair: ${repair}. Later edits and image assets were preserved.`); }
 					throw error;
 				}
 			} finally { source.release(); }
@@ -1223,15 +1340,15 @@ export class MapsStorage {
 		if (!canProceed()) throw new Error(`${action} cancelled or scope changed. Nothing was saved.`);
 		// Route-only continuity can prepare both exact proposals before the first write.
 		const preparedParent = guardPair ? proposedParent(proposedChild ? { ...proposedChild, revision: child!.document.revision + 1 } : null) : null;
-		const attemptedParent = preparedParent ? serializeMap({ ...preparedParent, revision: parent.document.revision + 1 }) : null;
-		if (guardPair && proposedChild) serializeMap({ ...proposedChild, revision: child!.document.revision + 1 });
-		const saved = child && proposedChild ? await this.saveLocked(owner, child, proposedChild, canProceed, false, true) : null;
+		const readyParent = preparedParent ? prepareMap(preparedParent, parent.document.revision + 1) : undefined, attemptedParent = readyParent?.content ?? null;
+		const readyChild = guardPair && proposedChild ? prepareMap(proposedChild, child!.document.revision + 1) : undefined;
+		const saved = child && proposedChild ? await this.saveLocked(owner, child, proposedChild, canProceed, false, true, null, undefined, false, false, readyChild) : null;
 		let parentAttempted = false;
 		try {
 			const guard = guardPair ? this.inventoryGuard({ maps: [parent, ...(saved ? [saved] : [])] }) : undefined;
 			if (guardPair && saved) { const file = this.vault.getAbstractFileByPath(saved.path); if (!(file instanceof TFile) || await this.vault.read(file) !== saved.content || !guard!()) throw new Error('A route participant changed during synchronization.'); }
 			parentAttempted = true;
-			const accepted = await this.saveLocked(owner, parent, preparedParent ?? proposedParent(saved?.document ?? null), canProceed, false, false, detach, guard);
+			const accepted = await this.saveLocked(owner, parent, preparedParent ?? proposedParent(saved?.document ?? null), canProceed, false, false, detach, guard, false, false, readyParent);
 			if (guardPair) for (const snapshot of [accepted, ...(saved ? [saved] : [])]) {
 				const file = this.vault.getAbstractFileByPath(snapshot.path);
 				if (!canProceed() || this.disposed || !(file instanceof TFile) || !this.scopeCurrent(snapshot) || await this.vault.read(file) !== snapshot.content) throw new Error('Route synchronization cancelled or changed before acceptance.');
@@ -1259,10 +1376,11 @@ export class MapsStorage {
 	/** Both documents of a link as the store holds them now, against the snapshots a leaf acted on. A leaf passes its own
 	 * snapshot and the store's for the other map; either one overtaken by another leaf or an external edit refuses here. */
 	private async linkedPair(owner: MapsOwnerScope, action: string, parent: MapSnapshot, objectId: string, child: MapSnapshot | null): Promise<void> {
-		const inventory = await this.inventory(owner); if (inventory.issues.length) throw new Error(`Maps inventory needs repair before ${action}.`);
+		// These two maps alone are read whole, and the catalog answers for the rest. All maps of an owner at once can take more memory than Obsidian's window has: with 258 maps, many of them at Ultra, it crashed here.
+		const childId = parent.document.childMaps.find(binding => binding.objectId === objectId)?.childMapId, inventory = await this.documents(owner, new Set([parent.document.mapId, ...(childId ? [childId] : [])])); if (inventory.issues.length) throw new Error(`Maps inventory needs repair before ${action}.`);
 		const current = (snapshot: MapSnapshot) => { const now = inventory.maps.find(map => map.document.mapId === snapshot.document.mapId); return !!now && now.path === snapshot.path && now.content === snapshot.content; };
 		if (!current(parent)) throw new Error(`The parent map changed. Reload and review before ${action}. Nothing was saved.`);
-		const childId = parent.document.childMaps.find(binding => binding.objectId === objectId)?.childMapId, stored = inventory.maps.find(map => map.document.mapId === childId);
+		const stored = inventory.maps.find(map => map.document.mapId === childId);
 		if (child ? child.document.mapId !== childId || !current(child) : !!stored) throw new Error(`The child map changed or disappeared. Reload and review before ${action}. Nothing was saved.`);
 	}
 	/** **Detach geography**: the one transaction that ends a link. The record on the parent becomes `detached`, the parent's
@@ -1278,8 +1396,8 @@ export class MapsStorage {
 	/** The same for a child whose parent map no longer exists: only its own inherited block can be released. */
 	async releaseChild(owner: MapsOwnerScope, child: MapSnapshot, canProceed: () => boolean): Promise<MapSnapshot> {
 		return this.exclusive(async () => {
-			const inventory = await this.inventory(owner), held = child.document.generator.v2?.inherited;
-			if (held && inventory.maps.some(map => map.document.mapId === held.parentMapId)) throw new Error('This map’s parent map exists. Detach geography ends the link on both maps together.');
+			const catalog = await this.summaryInventory(owner), held = child.document.generator.v2?.inherited;
+			if (held && catalog.maps.some(map => map.mapId === held.parentMapId)) throw new Error('This map’s parent map exists. Detach geography ends the link on both maps together.');
 			if (!canProceed()) throw new Error('Detach geography cancelled or scope changed. Nothing was saved.');
 			return this.saveLocked(owner, child, planRelease(child.document), canProceed, false, true);
 		});
@@ -1307,16 +1425,91 @@ export class MapsStorage {
 		});
 	}
 	/** Route review/adoption uses the same child-first transaction, exact rollback and owner queue. */
-	async synchronizeRoutes(owner: MapsOwnerScope, parent: MapSnapshot, child: MapSnapshot, adopt: boolean, canProceed: () => boolean): Promise<{ parent: MapSnapshot; child: MapSnapshot; crossings: number }> {
+	async synchronizeRoutes(owner: MapsOwnerScope, parent: MapSnapshot, child: MapSnapshot, adopt: boolean, canProceed: () => boolean, /** Called when both proposals are made and saving begins. */ saving?: () => Promise<void>): Promise<{ parent: MapSnapshot; child: MapSnapshot; crossings: number }> {
 		return this.exclusive(async () => {
 			const inventory = await this.documents(owner, new Set([parent.document.mapId, child.document.mapId]));
 			if (inventory.issues.length || [parent, child].some(s => !inventory.maps.some(m => m.path === s.path && m.content === s.content))) throw new Error('A route continuity participant changed. Reload and review; nothing was saved.');
-			const plan = planRouteSynchronization(parent.document, child.document, adopt, canProceed);
+			const plan = planRouteSynchronization(parent.document, child.document, adopt, canProceed); await saving?.();
 			let saved: { parent: MapSnapshot; child: MapSnapshot | null }, succeeded = false;
 			this.synchronizingLocations = true;
 			try { saved = await this.pairLocked(owner, adopt ? 'Adopt route crossings' : 'Sync route crossings', parent, child, plan.child, renewed => plan.link(renewed!), canProceed, null, true); succeeded = true; }
 			finally { this.synchronizingLocations = false; this.emit({ reason: succeeded ? 'synchronize' : 'external', paths: [parent.path, child.path] }); }
 			return { parent: saved.parent, child: saved.child!, crossings: plan.crossings };
+		});
+	}
+	/** Tells every leaf that shows one of these maps to take up its stored state, after an update that wrote them in steps. */
+	announce(paths: readonly string[]): void { if (!this.disposed && paths.length) this.emit({ reason: 'synchronize', paths }); }
+	retains(mapId: string): boolean { return this.references.has(mapId); }
+	/** The stored text of a map for the background sync, by path or ID; null when it is not a map of this owner that takes part in a link.
+	 * `handed` names what an open parent hands down, without reading its text; null when the map is not open. */
+	async followSource(owner: MapsOwnerScope, path: string | null, mapId?: string): Promise<{ mapId: string; path: string; content: string; handed: string | null } | null> {
+		const catalog = await this.summaryInventory(owner); if (catalog.issues.length) return null;
+		const map = catalog.maps.find(item => path === null ? item.mapId === mapId : item.path === path), file = map && this.vault.getAbstractFileByPath(map.path);
+		if (!map || !(file instanceof TFile) || path !== null && !map.hierarchy.childMaps.some(binding => binding.childMapId)) return null;
+		const open = this.loaded.get(map.mapId)?.document, handed = open && isGeneratedMap(open) ? JSON.stringify([open.objects.map(object => [object.id, object.kind, object.name, object.lorePath, object.placementState, object.geometry]), open.layers.map(layer => [layer.id, layer.revision])]) : null;
+		return { mapId: map.mapId, path: map.path, content: await this.vault.read(file), handed };
+	}
+	/** Stores what the background worker made of a linked pair: the child first, then its parent's record, each only over the exact
+	 * text the worker read. Nothing is compared, validated or expanded again here, because the worker wrote both texts through
+	 * the strict serializer and read them back; a map that is open gets its new state without being parsed. False when either
+	 * file or the scope changed meanwhile: then nothing was written. A failed second write restores the child's exact bytes. */
+	async followLinked(owner: MapsOwnerScope, pair: FollowedPair, canProceed: () => boolean): Promise<boolean> {
+		return this.exclusive(async () => {
+			const { parent, child } = pair, folder = this.folder(owner), of = (path: string) => { const file = this.vault.getAbstractFileByPath(path); return file instanceof TFile && folder?.children.includes(file) ? file : null; }, above = of(parent.path), below = of(child.path);
+			if (!canProceed() || !above || !below || !this.pairOf(await this.summaryInventory(owner), pair)) return false;
+			if (await this.vault.read(above) !== parent.before || await this.vault.read(below) !== child.before || !canProceed()) return false;
+			const attempted: { path: string; before: string; after: string }[] = [], held = this.loaded.get(parent.mapId), open = held && held.content === parent.before && isGeneratedMap(held.document) ? held.document : null, reads = { parent: this.catalog.get(parent.path) };
+			this.following = true; let done = false;
+			try {
+				for (const [file, side] of [[below, child], [above, parent]] as const) await this.processMap(file, observed => {
+					if (this.disposed || !canProceed() || of(side.path) !== file || observed !== side.before) throw new Error('A linked map changed while it was synced in the background.');
+					attempted.push({ path: side.path, before: side.before, after: side.after.content }); return side.after.content;
+				});
+				this.acceptFollowed(below, child.mapId, child.after, child.after.document ?? null);
+				this.acceptFollowed(above, parent.mapId, parent.after, open ? { ...open, revision: parent.after.revision, childMaps: parent.after.childMaps } : null);
+				// The status is known: neither map has to be expanded to show it. The parent's other links were not touched.
+				const now = this.catalog.get(parent.path)!; for (const answer of this.continuityAnswers.values()) if (answer.parent === reads.parent) answer.parent = now;
+				this.continuityAnswers.set(JSON.stringify([owner, parent.mapId, pair.objectId]), { parent: now, childId: child.mapId, child: this.catalog.get(child.path), answer: { status: pair.status, around: pair.around } });
+				await this.summaryInventory(owner); done = true;
+			} catch (error) {
+				const failures: string[] = [];
+				for (const write of attempted.reverse()) try { await this.restoreLocked({ path: write.path, content: write.before }, write.after); } catch (failure) { failures.push(`${write.path}: ${String(failure)}`); }
+				if (failures.length) throw new Error(`A background sync needs repair. ${await this.repairRecord(owner, { action: 'Background sync', maps: attempted, failures })}`);
+				if (attempted.length) throw error; return false;
+			} finally { this.following = false; if (!done && attempted.length) this.emit({ reason: 'external', paths: [parent.path, child.path] }); }
+			this.emit({ reason: 'synchronize', paths: [parent.path, child.path], followed: { parentMapId: parent.mapId, childMapId: child.mapId, childPath: child.path, before: parent.before } });
+			return true;
+		});
+	}
+	/** Whether the catalog still holds this pair as one valid owner's parent and child. */
+	private pairOf(catalog: { maps: readonly MapSummary[]; issues: MapsInventory['issues'] }, pair: FollowedPair): boolean {
+		const above = catalog.maps.find(map => map.mapId === pair.parent.mapId), below = catalog.maps.find(map => map.mapId === pair.child.mapId);
+		return !catalog.issues.length && above?.path === pair.parent.path && below?.path === pair.child.path && above.hierarchy.childMaps.some(binding => binding.objectId === pair.objectId && binding.childMapId === pair.child.mapId)
+			&& pair.parent.after.revision === above.revision + 1 && pair.child.after.revision === below.revision + 1;
+	}
+	private acceptFollowed(file: TFile, mapId: string, after: FollowResult['parent'] | FollowResult['child'], document: MapDocument | null): void {
+		const read: SummaryRead = { file, mtime: file.stat.mtime, size: file.stat.size, compactOnly: true, task: Promise.resolve(freezeRead(after.summary)) };
+		this.catalog.set(file.path, read); this.rememberRead(file.path, read); if (!document) return;
+		const held = freezeRead(this.stampSnapshot({ path: file.path, content: after.content, document, stale: false })); this.readProofs.set(held, read);
+		this.parsed.set(file.path, { file, mtime: file.stat.mtime, size: file.stat.size, task: Promise.resolve(held), settled: true, weight: after.content.length * 12, mapId });
+		if (this.references.has(mapId)) this.loaded.set(mapId, { ...held });
+	}
+	/** A leaf's own snapshot of a parent map, carried across a background sync that changed only its record of the link; null when it is not that map as it was before. */
+	relinked(snapshot: MapSnapshot, before: string): MapSnapshot | null {
+		const now = this.loaded.get(snapshot.document.mapId); if (!now || now.stale || now.path !== snapshot.path || snapshot.content !== before || !isGeneratedMap(now.document)) return null;
+		return this.stampSnapshot({ path: now.path, content: now.content, document: { ...snapshot.document, revision: now.document.revision, childMaps: structuredClone(now.document.childMaps) }, stale: false });
+	}
+	/** **Sync from parent** where only places or natural areas changed: the child takes them on the ground it has (`planPlaceSynchronization`), in the same transaction as roads. */
+	async synchronizePlaces(owner: MapsOwnerScope, parent: MapSnapshot, child: MapSnapshot, canProceed: () => boolean, saving?: () => Promise<void>): Promise<{ parent: MapSnapshot; child: MapSnapshot; changed: number }> {
+		return this.exclusive(async () => {
+			const objectId = child.document.generator.v2?.inherited?.parentObjectId ?? '';
+			await this.linkedPair(owner, 'taking places from it', parent, objectId, child);
+			const plan = planPlaceSynchronization(parent.document, child.document); if (!plan) throw new Error('There are no places to take from the parent map. Nothing was changed.'); await saving?.();
+			let saved: { parent: MapSnapshot; child: MapSnapshot | null }, succeeded = false;
+			this.synchronizingLocations = true;
+			try { saved = await this.pairLocked(owner, 'Sync from parent', parent, child, plan.child, renewed => plan.link(renewed!), canProceed, null, true); succeeded = true; }
+			finally { this.synchronizingLocations = false; this.emit({ reason: succeeded ? 'synchronize' : 'external', paths: [parent.path, child.path] }); }
+			return { parent: saved.parent, child: saved.child!, changed: plan.changed };
 		});
 	}
 	async save(owner: MapsOwnerScope, expected: MapSnapshot, proposed: MapDocument, canProceed: () => boolean = () => true): Promise<MapSnapshot> {
@@ -1377,19 +1570,47 @@ export class MapsStorage {
 		}
 		return maps;
 	}
+	/** The same places on every map that shows them (`sharedPlaceReader`), and those maps as they are now. `inputs` gains the ones it does not hold. */
+	private async placeInputs(owner: MapsOwnerScope, expected: MapSnapshot, objectIds: readonly string[], inputs: Map<string, MapSnapshot>): Promise<{ placesOf: (objectId: string) => PlaceRef[]; exists: (mapId: string) => boolean }> {
+		const catalog = await this.summaryInventory(owner), read = sharedPlaceReader(catalog.maps.map(map => map.hierarchy)), ids = new Set(catalog.maps.map(map => map.mapId));
+		const places = new Map(objectIds.map(id => [id, read(expected.document.mapId, id).map((place): PlaceRef => ({ mapId: place.map.mapId, objectId: place.object.id }))]));
+		const missing = new Set([...places.values()].flat().map(place => place.mapId).filter(id => !inputs.has(id)));
+		if (missing.size) { const inventory = await this.documents(owner, missing); if (inventory.issues.length || inventory.maps.length !== missing.size) throw new Error('A map that shows this place needs repair. Nothing was changed.'); for (const snapshot of inventory.maps) inputs.set(snapshot.document.mapId, snapshot); }
+		// The summaries are of the accepted files; an expected snapshot that is no longer one of them is refused by the save itself.
+		const present = (place: PlaceRef) => inputs.get(place.mapId)!.document.objects.some(object => object.id === place.objectId);
+		return { placesOf: id => (places.get(id) ?? []).filter(present), exists: id => ids.has(id) };
+	}
+	/** What giving this place that note (or none) meets on each map that shows it, this one first. Read only; the save checks it all again. */
+	async reviewNote(owner: MapsOwnerScope, expected: MapSnapshot, objectId: string, lorePath?: string, kind?: string): Promise<SharedNote[]> {
+		const inputs = new Map([[expected.document.mapId, expected]]), { placesOf, exists } = await this.placeInputs(owner, expected, [objectId], inputs);
+		return placesOf(objectId).map(place => { const doc = inputs.get(place.mapId)!.document, held = doc.objects.find(object => object.id === place.objectId)?.lorePath, refusal = noteRefusal(doc, place.objectId, lorePath, kind, exists);
+			return { ...place, locationPath: doc.locationPath, ...(held ? { lorePath: held } : {}), ...(refusal ? { refusal } : {}) }; });
+	}
+	/** Gives a place one note on every map that shows it, where only some of them have it. The same transaction as linking. */
+	async shareNote(owner: MapsOwnerScope, expected: MapSnapshot, change: NoteChange & { lorePath: string }, canProceed: () => boolean): Promise<MapSnapshot> {
+		return this.exclusive(async () => {
+			const inputs = new Map([[expected.document.mapId, expected]]), { placesOf, exists } = await this.placeInputs(owner, expected, [change.objectId], inputs), planned = new Map([[expected.document.mapId, structuredClone(expected.document)]]);
+			if (placesOf(change.objectId).length < 2) throw new Error('No other map shows this place any more. Reload and review. Nothing was changed.');
+			planSharedPlaces(new Map([...inputs].map(([id, snapshot]) => [id, snapshot.document])), planned, expected.document.mapId, [change], [], placesOf, exists);
+			return this.saveConnectedPlansLocked(owner, expected, inputs, planned, canProceed);
+		});
+	}
 	/** Transient constraints for a reroll; final acceptance reads and guards the chain again. */
 	async locationPlacement(owner: MapsOwnerScope, expected: MapSnapshot): Promise<{ accepts: (objectId: string, point: MapPoint) => boolean; movable: (objectId: string) => boolean }> {
 		const ids = connectedLocationIds(expected.document), inputs = await this.locationInputs(owner, expected, ids), maps = new Map([...inputs].map(([id, s]) => [id, s.document]));
 		const readers = new Map<string, (point: MapPoint) => boolean>(), movable = new Set<string>(), context: LocationReadContext = new Map();
+		// A place that moved into the area of another linked child would be one that child was never given: it keeps out.
+		const shared = new Map<string, { areaId: string; polygons: PolygonArea[] }[]>(), sharedOf = (mapId: string) => { let list = shared.get(mapId); if (!list) { const doc = maps.get(mapId)!; list = sharedAreaIds(doc).flatMap(areaId => { const outline = acceptedOutline(doc, areaId); return outline ? [{ areaId, polygons: outline.polygons }] : []; }); shared.set(mapId, list); } return list; };
 		for (const id of ids) {
-			const g = expected.document.objects.find(o => o.id === id)?.geometry; if (g?.type !== 'point') throw new Error('A connected Location needs placement review.');
+			// A place this map has dropped, which its child map has still to drop, is none to move.
+			const g = expected.document.objects.find(o => o.id === id)?.geometry; if (!g && !expected.document.objects.some(o => o.id === id && (o.lorePath || o.origin === 'authored'))) continue; if (g?.type !== 'point') throw new Error('A connected Location needs placement review.');
 			const chain = locationChain(maps, expected.document.mapId, id, g.point, context), constraints = chain.edges.map(edge => ({ node: chain.positions.get(`${edge.parent.mapId}/${edge.anchor.ref.source.featureId}`)!, polygons: edge.polygons }));
-			const nodes = [...chain.positions.values()];
+			const nodes = [...chain.positions.values()], closed = nodes.flatMap(node => sharedOf(node.mapId).filter(area => !chain.edges.some(edge => edge.parent.mapId === node.mapId && edge.areaId === area.areaId) && !holdsPoint(area.polygons, node.point)).map(area => ({ node, polygons: area.polygons })));
 			if ([...chain.positions.values()].every(node => { const object = maps.get(node.mapId)!.objects.find(o => o.id === node.objectId)!; return object.origin === 'generated' && object.placementState === 'generated'; })) movable.add(id);
 			readers.set(id, point => {
 				const at = (node: { point: MapPoint; scale: MapPoint }): MapPoint => node.point.map((v, k) => v + (point[k]! - g.point[k]!) * node.scale[k]!) as MapPoint;
 				return nodes.every(node => at(node).every(v => Number.isFinite(v) && v >= 0 && v <= 1))
-					&& constraints.every(c => c.polygons.some(a => inside(at(c.node), a.outer) && !a.holes.some(h => inside(at(c.node), h))));
+					&& constraints.every(c => c.polygons.some(a => inside(at(c.node), a.outer) && !a.holes.some(h => inside(at(c.node), h)))) && !closed.some(c => holdsPoint(c.polygons, at(c.node)));
 			});
 		}
 		return { accepts: (objectId, point) => readers.get(objectId)?.(point) ?? false, movable: objectId => movable.has(objectId) };
@@ -1428,7 +1649,7 @@ export class MapsStorage {
 			for (const binding of parent.childMaps) {
 				const record = binding.continuity;
 				if (record?.mode !== 'linked' || !binding.childMapId) continue;
-				const refs = parentAnchors(parent, binding.objectId, record.transform).filter(a => isRouteAnchor(a.ref.type)).map(a => [a.ref.id, a.ref.hash]);
+				const refs = parentAnchors(parent, binding.objectId, record.transform, contractOf(record)).filter(a => isRouteAnchor(a.ref.type)).map(a => [a.ref.id, a.ref.hash]);
 				if (!planned.has(binding.childMapId) && sameMapData(refs, record.inheritedFeatureRefs.filter(r => isRouteAnchor(r.type)).map(r => [r.id, r.hash]))) continue;
 				const child = await read(binding.childMapId);
 				if (child.scale !== 'region') continue;
@@ -1436,7 +1657,9 @@ export class MapsStorage {
 				// acceptance cannot consume that geography on its behalf: keep the accepted child
 				// for the existing Sync from parent / Regenerate border decision instead of
 				// blocking the very parent refresh that resolves protected physical review.
-				if (physicalChanged && continuityStatus(parent, binding.objectId, child).reasons.some(reason => reason.scope !== 'routes')) continue;
+				// So with a child that still waits for its border: its roads come with the border, and this map's own places and roads need not wait for that.
+				const area = areaFootprint(parent, binding.objectId), waits = !!area && footprintHash(area.polygons) !== record.footprintHash;
+				if (waits || physicalChanged && continuityStatus(parent, binding.objectId, child).reasons.some(reason => !reason.scope)) continue;
 				const sync = planRouteSynchronization(parent, child, false, canProceed);
 				parent = sync.link(sync.child); planned.set(child.mapId, sync.child);
 			}
@@ -1444,12 +1667,16 @@ export class MapsStorage {
 		}
 	}
 	/** Called inside the existing owner queue, including Lore's guarded placement transaction. */
-	async saveConnectedLocked(owner: MapsOwnerScope, expected: MapSnapshot, proposed: MapDocument, canProceed: () => boolean): Promise<MapSnapshot> {
+	async saveConnectedLocked(owner: MapsOwnerScope, expected: MapSnapshot, proposed: MapDocument, canProceed: () => boolean, /** What the author agreed to where this edit links a note. */ note: Pick<NoteChange, 'kind' | 'replaces'> = {}): Promise<MapSnapshot> {
 		if (!sameMapData(expected.document.generator.v2?.inherited, proposed.generator.v2?.inherited)) throw new Error('This map’s footprint, extent and inherited features come from its parent area and cannot be changed here. Nothing was saved.');
-		const ids = connectedLocationIds(expected.document), changed = new Set(expected.document.objects.filter(o => ids.has(o.id) && !sameMapData(o.geometry, proposed.objects.find(p => p.id === o.id)?.geometry)).map(o => o.id));
+		const changed = new Set(connectedChanges(expected.document, proposed).map(o => o.id));
 		const routeChange = !sameMapData(routesLayer(expected.document)?.routes, routesLayer(proposed)?.routes)
 			&& (proposed.scale === 'country' && proposed.childMaps.some(b => b.continuity?.mode === 'linked') || proposed.scale === 'region' && !!proposed.generator.v2?.inherited);
-		if (!changed.size && !routeChange) return this.saveLocked(owner, expected, proposed, canProceed);
+		// A note linked or unlinked here is linked or unlinked wherever the same place is shown, and a name given here is its name there.
+		const notes = noteChanges(expected.document, proposed).map(change => ({ ...note, ...change })), names = nameChanges(expected.document, proposed), noted = new Map([[expected.document.mapId, expected]]);
+		const shared = notes.length || names.length ? await this.placeInputs(owner, expected, [...notes, ...names].map(change => change.objectId), noted) : null, elsewhere = (change: { objectId: string }) => shared!.placesOf(change.objectId).length > 1;
+		const sharedNotes = shared ? notes.filter(elsewhere) : [], sharedNames = shared ? names.filter(elsewhere) : [];
+		if (!changed.size && !routeChange && !sharedNotes.length && !sharedNames.length) return this.saveLocked(owner, expected, proposed, canProceed);
 		// Ordinary authoring cannot remove or move a received anchor before automatic planning.
 		for (const node of routesLayer(expected.document)?.routes?.nodes ?? []) if (node.lineage) {
 			const next = routesLayer(proposed)?.routes?.nodes.find(n => n.id === node.id);
@@ -1460,15 +1687,21 @@ export class MapsStorage {
 		if (changed.size && !sameMapData(expected.document.generator.v2?.recipe.extent, proposed.generator.v2?.recipe.extent)) throw new Error('Sync the physical frame before moving connected Locations. Nothing was saved.');
 		const inputs = changed.size ? await this.locationInputs(owner, expected, changed) : new Map([[expected.document.mapId, expected]]);
 		const planned = changed.size ? planLocationSynchronization(new Map([...inputs].map(([id, s]) => [id, s.document])), expected.document, structuredClone(proposed)) : new Map([[expected.document.mapId, structuredClone(proposed)]]);
-		for (const [id, doc] of planned) planned.set(id, reconcileRouteLocations(inputs.get(id)!.document, doc, { canProceed }));
-		await this.planAutomaticRoutes(owner, inputs, planned, canProceed);
+		if (shared && (sharedNotes.length || sharedNames.length)) {
+			for (const [id, snapshot] of noted) if (!inputs.has(id)) inputs.set(id, snapshot);
+			planSharedPlaces(new Map([...inputs].map(([id, snapshot]) => [id, snapshot.document])), planned, expected.document.mapId, sharedNotes, sharedNames, shared.placesOf, shared.exists);
+		}
+		if (changed.size || routeChange) {
+			for (const [id, doc] of planned) planned.set(id, reconcileRouteLocations(inputs.get(id)!.document, doc, { canProceed }));
+			await this.planAutomaticRoutes(owner, inputs, planned, canProceed);
+		}
 		if (!changed.size && planned.size === 1) return this.saveLocked(owner, expected, proposed, canProceed);
 		return this.saveConnectedPlansLocked(owner, expected, inputs, planned, canProceed);
 	}
 	/** The existing connected-save transaction also accepts preplanned linked generation.
 	 * Its inherited blocks have already passed the generation/adoption authority checks. */
 	private async saveConnectedPlansLocked(owner: MapsOwnerScope, expected: MapSnapshot, inputs: Map<string, MapSnapshot>, planned: Map<string, MapDocument>, canProceed: () => boolean, upgradeV2 = false): Promise<MapSnapshot> {
-		const attempts: { expected: MapSnapshot; proposed: MapDocument; content: string }[] = [];
+		const attempts: { expected: MapSnapshot; proposed: MapDocument; prepared: PreparedMap; content: string }[] = [];
 		// Records name the revisions this transaction will actually accept, including newly
 		// adopted children whose input revision has not yet been incremented by storage.
 		for (const doc of planned.values()) for (const binding of doc.childMaps) {
@@ -1478,8 +1711,8 @@ export class MapsStorage {
 		// Validate and reconcile every document before the first write. Only reached maps are cloned.
 		for (const [id, doc] of [...planned].sort((a, b) => Number(a[1].scale === 'country') - Number(b[1].scale === 'country'))) {
 			const before = inputs.get(id)!, next = doc;
-			const serialized = { ...next, revision: before.document.revision + 1 };
-			attempts.push({ expected: before, proposed: next, content: serializeMap(serialized) });
+			const prepared = prepareMap(next, before.document.revision + 1);
+			attempts.push({ expected: before, proposed: next, prepared, content: prepared.content });
 		}
 		const written: typeof attempts = [], saved = new Map<string, MapSnapshot>(); let synchronized = false;
 		this.synchronizingLocations = true;
@@ -1492,7 +1725,7 @@ export class MapsStorage {
 					if (!(file instanceof TFile) || !this.scopeCurrent(current) || await this.vault.read(file) !== current.content) throw new Error('A connected map changed during synchronization. Nothing was accepted.');
 				}
 				written.push(attempt);
-				saved.set(attempt.expected.document.mapId, await this.saveLocked(owner, attempt.expected, attempt.proposed, canProceed, upgradeV2 && attempt.expected.document.mapId === expected.document.mapId, true, null, chainGuard));
+				saved.set(attempt.expected.document.mapId, await this.saveLocked(owner, attempt.expected, attempt.proposed, canProceed, upgradeV2 && attempt.expected.document.mapId === expected.document.mapId, true, null, chainGuard, false, false, attempt.prepared));
 			}
 			if (!canProceed() || this.disposed) throw new Error('Location synchronization cancelled before acceptance.');
 			const acceptedGuard = this.inventoryGuard({ maps: [...saved.values()] });
@@ -1526,12 +1759,12 @@ export class MapsStorage {
 		if (!upgradesToV2(expected.document, proposed) || !proposed.layers.length) throw new Error('Invalid V2 upgrade.');
 		return this.exclusive(() => this.saveLocked(owner, expected, proposed, canProceed, true));
 	}
-	/** An accepted Azgaar import onto the empty, independent map it was reviewed for. The whole owner is read again here, so a
+	/** An accepted Azgaar import onto the empty, independent map it was reviewed for. The owner's catalog is asked again here, so a
 	 * map that gained content or a parent since the preview refuses; a failure leaves the map as it was. */
 	async applyAzgaarImport(owner: MapsOwnerScope, expected: MapSnapshot, proposed: MapDocument, canProceed: () => boolean): Promise<MapSnapshot> {
 		return this.exclusive(async () => {
-			const inventory = await this.recordInventory(owner); if (inventory.issues.length) throw new Error('Maps inventory needs repair before import.');
-			const refusal = azgaarTargetRefusal(expected.document, inventory.maps.map(map => map.document)); if (refusal) throw new Error(refusal);
+			const { catalog, refusal } = await this.sourceAudit(owner, expected.document, azgaarTargetRefusal); if (catalog.issues.length) throw new Error('Maps inventory needs repair before import.');
+			if (refusal) throw new Error(refusal);
 			if (!proposed.generator.v2?.imported) throw new Error('This proposal is not an import.');
 			return this.saveLocked(owner, expected, proposed, canProceed, true);
 		});
@@ -1539,8 +1772,8 @@ export class MapsStorage {
 	/** Convert to procedural: the one save that may replace imported ground, after its review. A parent or child sharing that ground refuses. */
 	async convertImported(owner: MapsOwnerScope, expected: MapSnapshot, proposed: MapDocument, canProceed: () => boolean): Promise<MapSnapshot> {
 		return this.exclusive(async () => {
-			const inventory = await this.recordInventory(owner); if (inventory.issues.length) throw new Error('Maps inventory needs repair before conversion.');
-			const refusal = linkedGeographyRefusal(expected.document, inventory.maps.map(map => map.document)); if (refusal) throw new Error(refusal);
+			const { catalog, refusal } = await this.sourceAudit(owner, expected.document, linkedGeographyRefusal); if (catalog.issues.length) throw new Error('Maps inventory needs repair before conversion.');
+			if (refusal) throw new Error(refusal);
 			if (!expected.document.generator.v2?.imported || proposed.generator.v2?.imported || !proposed.layers.length) throw new Error('This proposal is not a conversion of an imported map.');
 			return this.saveLocked(owner, expected, proposed, canProceed, true);
 		});
@@ -1574,7 +1807,8 @@ export class MapsStorage {
 	}
 	/** Called only from this store's serialized queue, including cross-file transactions. */
 	async saveLocked(owner: MapsOwnerScope, expected: MapSnapshot, proposed: MapDocument, canProceed: () => boolean, upgradeV2 = false, inheritance = false,
-		/** The explicit detach transaction only: the object whose link this save ends. Nothing else may end one. */ detach: string | null = null, transactionGuard?: () => boolean, atomicEdit = false, /** The Apply transaction only: nothing else may edit a drawing. */ influenceEdit = false): Promise<MapSnapshot> {
+		/** The explicit detach transaction only: the object whose link this save ends. Nothing else may end one. */ detach: string | null = null, transactionGuard?: () => boolean, atomicEdit = false, /** The Apply transaction only: nothing else may edit a drawing. */ influenceEdit = false,
+		/** This proposal as a paired save already validated and wrote it out before its first write. */ prepared?: PreparedMap): Promise<MapSnapshot> {
 		// Every sibling still needs full validated catalog preflight, but ordinary saves
 		// consume only this map's geometry. Re-expanding evicted siblings on each layer
 		// toggle defeats the idle budget and repeats the whole cold owner validation.
@@ -1630,7 +1864,8 @@ export class MapsStorage {
 			&& exists.has(block.childMapId) && !proposed.generator.v2?.protected?.some(next => next.objectId === block.objectId && next.childMapId === block.childMapId));
 		if (unprotected.length) throw new Error('This change would stop keeping an existing Region map as fixed ground of this map, and would generate other geography where that Region lies. Nothing was saved.');
 		proposed = reconcileRouteLocations(expected.document, proposed, { canProceed });
-		const document = structuredClone(proposed); document.revision = expected.document.revision + 1;
+		const revision = expected.document.revision + 1, ready = prepared && proposed.generator.v2 && sameMapData({ ...proposed, revision }, prepared.document) ? prepared : undefined;
+		const document = ready?.document ?? structuredClone(proposed); document.revision = revision;
 		recordCountryPointChanges(expected.document, document);
 		const acceptedRoutes = routesLayer(expected.document)?.routes;
 		let routeEdit = !!document.generator.v2 && !sameMapData(routesLayer(expected.document), routesLayer(document));
@@ -1640,13 +1875,13 @@ export class MapsStorage {
 			const before = new Map(expected.document.objects.filter(o => attached.has(o.id)).map(o => [o.id, o.geometry]));
 			routeEdit = document.objects.some(o => attached.has(o.id) && !sameMapData(before.get(o.id), o.geometry));
 		}
-		return this.commitRecord(owner, expected, current, document, guard, canProceed, transactionGuard, routeEdit || atomicEdit);
+		return this.commitRecord(owner, expected, current, document, guard, canProceed, transactionGuard, routeEdit || atomicEdit, ready?.content);
 	}
 	/** One exact-byte final writer for both source modes. Source-specific proposal
 	 * gates run above it; this is also the existing procedural rollback boundary. */
 	private async commitRecord<D extends MapRecord>(owner: MapsOwnerScope, expected: MapRecordSnapshot, current: MapRecordSnapshot, document: D,
-		guard: () => boolean, canProceed: () => boolean, transactionGuard?: () => boolean, routeEdit = false): Promise<MapSnapshot<D>> {
-		const content = serializeMapRecord(document), file = this.vault.getAbstractFileByPath(expected.path);
+		guard: () => boolean, canProceed: () => boolean, transactionGuard?: () => boolean, routeEdit = false, /** This very document's validated text, when it is already written out. */ ready?: string): Promise<MapSnapshot<D>> {
+		const content = ready ?? serializeMapRecord(document), file = this.vault.getAbstractFileByPath(expected.path);
 		if (!(file instanceof TFile) || !this.folder(owner)?.children.includes(file)) throw new Error('The map moved outside its owner folder.');
 		let attemptedWrite = false;
 		try {

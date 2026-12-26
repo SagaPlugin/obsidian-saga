@@ -1,10 +1,15 @@
 import { worldAtlas } from './maps-v2-recipe';
 import type { ImageMapDocument } from '../image/maps-image-model';
-import { climateAnchors } from './maps-v2-climate';
+import { climateAnchors, climateCells } from './maps-v2-climate';
 import { geographySummaryReader, summaryPreferences } from './maps-v2-geography-summary';
-import { validateMap, type MapDocument, type MapLayer, type MapObject, type MapPoint } from '../maps-model';
-import { AREA_REFIT, HANDED_AREA, NOT_HANDED, areaCells, areaFootprint, areaPolygons, areaRole, areasCurrent, areasLayer, releaseArea, setAreaCells, type AreaRole } from './maps-v2-areas';
+import { forestCartographySupported, validateMap, type MapDocument, type MapLayer, type MapObject, type MapPoint } from '../maps-model';
+import { AREA_REFIT, HANDED_AREA, NATURAL_AREA, NOT_HANDED, areaCells, areaFootprint, areaPolygons, areaRole, areasCurrent, areasLayer, releaseArea, setAreaCells, type AreaRole } from './maps-v2-areas';
 import { cellLocator } from '../rendering/maps-v2-area-tools';
+import { bendOf } from './maps-v2-edge-field';
+import { mountainGuide } from './maps-v2-mountains';
+import { seaDepths } from './maps-v2-sea';
+import { lakeSources, riverSources, shoreLakeSources } from './maps-v2-waters';
+import { frameBox, groundInFrame, holdsPoint, ownBlock, planOutline, shoreWater, withinBox, type AreaOutline } from './maps-v2-outlines';
 import { inside, signedArea, type PolygonArea } from './maps-v2-mesh';
 import { validAreas } from './maps-v2-validation';
 import { supportedChildFrame } from './maps-v2-child-frame';
@@ -12,22 +17,25 @@ import { DEFAULT_CITY_RECIPE, DEFAULT_CONTINENT_RECIPE, DEFAULT_COUNTRY_RECIPE, 
 import { acceptSettlement, cityEnvironment, initialSettlement, type CityProfileDraft, type CitySettlement } from '../city/maps-city-profile';
 import { withProjection } from '../city/rendering/maps-city-projection';
 import { cityFrameKm, fitCityFrame, frameHeightKm, framePopulation, refitSettlement, settlementFrameNeed, type CityFrameNeed, type CityFrameSuggestion, type CityGroundSample } from '../city/maps-city';
-import { sampler } from './maps-v2-fields';
+import { hops, sampler } from './maps-v2-fields';
 import { worldLatitude } from './maps-world-projection';
 import { runoff, settlementData, simulation } from './maps-region-v2';
 import { staleLayers } from '../generation/maps-regeneration';
 import { clipCityAreas } from '../city/generation/maps-city-shores';
-import { countryRouteCrossings, handedRegionRoads, handsItsRoads, releaseRemovedRoads, transportRoutes } from '../routes/maps-route-continuity';
+import { countryRouteCrossings, handedRegionRoads, handedRoadsOf, handsItsRoads, releaseRemovedRoads, takesAllRoads, transportRoutes } from '../routes/maps-route-continuity';
+import { roadBend, roadReader } from '../routes/maps-route-bend';
 import { routeIssueReader, routesLayer } from '../routes/maps-routes';
-import { cityPoint, clipLine, compareContinuity, continuityOf, establishContinuity, extractAnchors, frameFootprint, inheritedGeography, lineCrossings, transformFootprint, mapExtent, pointFrame, setContinuity, toChild, toParent, routeAnchorPresent, routeReviewOnly,
-	type AnchorExtractor, type AnchorSource, type ContinuityAnchor, type ContinuityStatus, type ContinuityTransform, type InheritedGeography } from './maps-continuity';
+import { NEWEST_CONTRACT, cityPoint, clipLine, compareContinuity, continuityOf, contractOf, establishContinuity, extractAnchors, frameFootprint, inheritedGeography, isPlaceAnchor, lineCrossings, linkOutline, looseRoads, connectedLocationIds, transformFootprint, mapExtent, placeReviewOnly, takesPlaces, pointFrame, setContinuity, toChild, toParent, routeAnchorPresent, routeReviewOnly, seaReviewOnly,
+	type AnchorExtractor, type AnchorSource, type ContinuityAnchor, type ContinuityContract, type ContinuityFeatureRef, type HandedRef, type ContinuityStatus, type ContinuityTransform, type InheritedGeography, type MapContinuity } from './maps-continuity';
 
 /** What a V2 map with the shared physical pipeline (`region-v2`, `country-v2`, `continent-v2`, `world-v2`) hands to a linked child: the readers of its parent-visible geography and the
  * plan of a link. The contract (`maps-continuity.ts`) knows no scale; this module knows the `region-v2` simulation. A
  * later V2 scale adds its own extractors here and reuses everything else. Pure: accepted documents in, plain data out. */
 const PHYSICAL = ['boundary', 'elevation', 'water', 'rivers'] as const;
-/** The readers of parent-visible physical geography, for a child frame `transform`:
- * - `land`: land or sea at every parent cell in the frame, so the parent's coast is the child's coast;
+/** The readers of parent-visible physical geography under link contract 1, for a child frame `transform`:
+ * - `land`: land or sea at every parent cell in the frame, so the parent's coast is the child's coast. Ground beyond the
+ *   parent's own border is land, with its relief, on a Country only; every other parent reads it as sea, which gives an
+ *   inland child a coast it does not have. Contract 2 hands the coast down as polygons instead (`bentExtractors`);
  * - `elevation`: the parent's height at those cells, the coarse relief the child refines;
  * - `ridge`: each stretch of a range spine inside the footprint, with where it crosses the edge;
  * - `river`: each stretch of a river inside the footprint, with its class and order and, where it crosses, the flow
@@ -47,7 +55,6 @@ export function regionV2Extractors(transform: ContinuityTransform): AnchorExtrac
 		source => climateAnchors(source, p => framed(p), false),
 		source => {
 			const d = simulation(source, 'boundary', 'domain'), e = simulation(source, 'elevation', 'elevation'), cells = d.mesh.sites.flatMap((p, i) => framed(p) ? [i] : []);
-			// Beyond a Country's border the ground goes on: a Region on that border has other land beside it, with its relief, not a coast.
 			const beyond = new Set(source.generator.id === 'country-v2' ? d.outside ?? [] : []), ground = (i: number) => d.mask[i]! > 0 || beyond.has(i);
 			return [{ id: 'land', type: 'land', layerKind: 'boundary', geometry: { shape: 'field', samples: cells.map(i => ({ point: d.mesh.sites[i]!, value: ground(i) ? 1 : 0 })) } },
 				{ id: 'elevation', type: 'elevation', layerKind: 'elevation', geometry: { shape: 'field', samples: cells.map(i => ({ point: d.mesh.sites[i]!, value: ground(i) ? e.heights[i]! : 0 })) } }];
@@ -65,23 +72,103 @@ export function regionV2Extractors(transform: ContinuityTransform): AnchorExtrac
 				return validAreas(polygons) ? [{ id: `lake-${k}`, type: 'lake', layerKind: 'water', featureId: `lake-${k}`, geometry: { shape: 'area', polygons }, attributes: { salt: terminal.has(k) ? 1 : 0 } }] : [];
 			});
 		},
-		(source, footprint) => {
-			// Point objects are produced by the locations layer where the map has one; an authored point on a map without it is read against the mesh it stands on.
-			const layerKind = source.layers.some(l => l.kind === 'settlements') ? 'settlements' : 'boundary';
-			return source.objects.flatMap((object): AnchorSource[] => {
-				const established = source.childMaps.some(b => b.continuity?.mode === 'linked' && b.continuity.inheritedFeatureRefs.some(r => r.type === 'location' && r.source.featureId === object.id));
-				const g = object.geometry; if ((!object.lorePath && !(source.scale !== 'region' && object.kind === 'city') && !((source.scale === 'region' || source.scale === 'country') && object.name) && !established) || g?.type !== 'point' || !footprint.some(area => inside(g.point, area.outer) && !area.holes.some(hole => inside(g.point, hole)))) return [];
-				return [{ id: `location-${object.id}`, type: 'location', layerKind, featureId: object.id, geometry: { shape: 'point', point: g.point }, attributes: { kind: object.kind } }];
-			});
-		},
+		placedPoints,
 		(source, footprint) => {
 			// A linked semantic area (a forest, a waste, a site) may reach beyond the administrative area: the child gets the cells of it that the footprint owns.
 			const mesh = simulation(source, 'boundary', 'domain').mesh, owned = (i: number) => footprint.some(area => inside(mesh.sites[i]!, area.outer) && !area.holes.some(hole => inside(mesh.sites[i]!, hole)));
-			return (areasLayer(source)?.areas.semantic ?? []).flatMap((area): AnchorSource[] => {
-				const object = source.objects.find(item => item.id === area.objectId), cells = object?.lorePath ? area.cells.filter(owned) : [], polygons = cells.length ? areaPolygons(mesh, cells) : [];
-				return object && validAreas(polygons) ? [{ id: `location-${object.id}`, type: 'location', layerKind: 'subdivisions', featureId: object.id, geometry: { shape: 'area', polygons }, attributes: { kind: object.kind } }] : [];
-			});
+			return linkedAreas(source, cells => { const own = cells.filter(owned); return own.length ? areaPolygons(mesh, own) : []; });
 		},
+	];
+}
+/** Point objects of the source that lie inside the footprint and matter to its child. */
+const placedPoints: AnchorExtractor = (source, footprint) => {
+			// Point objects are produced by the locations layer where the map has one; an authored point on a map without it is read against the mesh it stands on.
+			const layerKind = source.layers.some(l => l.kind === 'settlements') ? 'settlements' : 'boundary';
+			return source.objects.flatMap((object): AnchorSource[] => {
+				// Only links of this contract count: a newer one beside it holds every kind of place, and must not put this one up for review.
+				const established = source.childMaps.some(b => b.continuity?.mode === 'linked' && contractOf(b.continuity) === 1 && b.continuity.inheritedFeatureRefs.some(r => r.type === 'location' && r.source.featureId === object.id));
+				const g = object.geometry; if ((!object.lorePath && !(source.scale !== 'region' && object.kind === 'city') && !((source.scale === 'region' || source.scale === 'country') && object.name) && !established) || g?.type !== 'point' || !footprint.some(area => inside(g.point, area.outer) && !area.holes.some(hole => inside(g.point, hole)))) return [];
+				return [{ id: `location-${object.id}`, type: 'location', layerKind, featureId: object.id, geometry: { shape: 'point', point: g.point }, attributes: { kind: object.kind } }];
+			});
+};
+/** The semantic areas linked to Lore, each with the outline `shape` gives the part of it that is handed down. */
+const linkedAreas = (source: MapDocument, shape: (cells: readonly number[]) => PolygonArea[], /** Contract 2 also says what is drawn there, so a linked forest is a forest on the child. */ featured = false): AnchorSource[] => (areasLayer(source)?.areas.semantic ?? []).flatMap((area): AnchorSource[] => {
+	const object = source.objects.find(item => item.id === area.objectId), polygons = object?.lorePath ? shape(area.cells) : [];
+	return object && validAreas(polygons) ? [{ id: `location-${object.id}`, type: 'location', layerKind: 'subdivisions', featureId: object.id, geometry: { shape: 'area', polygons }, attributes: { kind: object.kind, ...(featured && object.feature ? { feature: object.feature } : {}), ...(featured ? { settled: 1 } : {}) } }] : [];
+});
+/** Everything placed inside an area's own border, whatever its kind and whether anyone has named it (link contract 2). The border decides, not the cell a place stands in, so between siblings each has
+ * one owner. `settled` says that the child's ground makes room for it. What stands offshore lies in no area. */
+const handedPlaces: AnchorExtractor = (source, outline) => {
+	const layerKind = source.layers.some(l => l.kind === 'settlements') ? 'settlements' : 'boundary';
+	return source.objects.flatMap((object): AnchorSource[] => { const g = object.geometry; return g?.type === 'point' && holdsPoint(outline, g.point) ? [{ id: `location-${object.id}`, type: 'location', layerKind, featureId: object.id, geometry: { shape: 'point', point: g.point }, attributes: { kind: object.kind, settled: 1 } }] : []; });
+};
+/** The part of each natural area of the parent that an area holds. A forest goes down from where forests are drawn, a Country or a Region: on a larger scale it only names a stretch of cover, which the climate
+ * brings, and drawn over a whole child it would hide it. An area linked to Lore is a Location (`linkedAreas`). */
+const naturalAreas = (source: MapDocument, own: ReadonlySet<number>, shape: (cells: readonly number[]) => PolygonArea[], /** For a child that existed first: only what the author drew over it, never what it showed itself. */ first: boolean): AnchorSource[] => (areasLayer(source)?.areas.semantic ?? []).flatMap((area): AnchorSource[] => {
+	const object = source.objects.find(item => item.id === area.objectId), cells = area.cells.filter(cell => own.has(cell)); if (!object || object.lorePath || !cells.length || POLITICAL.test(object.id)) return [];
+	// What the author drew or shaped goes down whatever it is and wherever; what a generator made, where it is a feature this map shows.
+	const drawn = object.origin === 'authored' || object.placementState === 'pinned'; if (first && object.origin !== 'authored' || !drawn && (!object.feature || object.kind !== 'natural-feature' || object.feature === 'forest' && !forestCartographySupported(source))) return [];
+	// An island that is all of the child is no feature of it.
+	if (!drawn && object.feature === 'island' && cells.length > own.size * .8) return [];
+	const polygons = shape(cells); return validAreas(polygons) ? [{ id: `area-${object.id}`, type: NATURAL_AREA, layerKind: 'subdivisions', featureId: object.id, geometry: { shape: 'area', polygons }, attributes: { ...(object.feature ? { feature: object.feature } : {}), ...(object.kind === 'natural-feature' ? {} : { kind: object.kind }), importance: object.importance ?? 3, ...(drawn ? { drawn: 1 } : {}), ...(object.name ? { name: object.name } : {}) } }] : [];
+});
+/** The share of a river's course before its gate that a child which existed first keeps of its own: enough for its new drainage to find the place where it left. */
+const GATE_REACH = .3;
+/** The readers of link contract 2. Everything the parent shows goes through its edge field, so a river still ends at the coast and
+ * a lake still touches the border it touched; `outline` (the footprint given to every reader) is where it is cut. Places stay exactly
+ * where they are, all of them (`handedPlaces`), and roads bend with the ground between them (`maps-route-bend.ts`).
+ * - `coast`: all dry ground in the frame as polygons, other countries' included, in place of `land`. Absent where the frame shows no sea;
+ * - `sea-depth`: where that sea is open and where it is deep on the parent, for the Water layer alone;
+ * - the rest are the features of `regionV2Extractors`, read at the place they bend to.
+ * A child that existed first is handed nothing it showed itself: no relief, crests, lakes, climate or natural areas of its own area, and of its
+ * rivers only where they leave. */
+function bentExtractors(parent: MapDocument, objectId: string, transform: ContinuityTransform, /** Only what is handed down of the parent's areas. */ areasAlone = false): AnchorExtractor[] {
+	const bend = bendOf(parent), box = frameBox(transform), own = new Set(areaCells(parent, objectId)), block = ownBlock(parent, objectId), { aspectOf, stretches } = lineReaders(transform);
+	const framed = (p: MapPoint) => p[0] >= box[0] && p[0] <= box[2] && p[1] >= box[1] && p[1] <= box[3], held = (p: MapPoint): MapPoint => [Math.min(box[2], Math.max(box[0], p[0])), Math.min(box[3], Math.max(box[1], p[1]))];
+	/** Cells as an area of the child: through the field, and no farther than the child's map reaches. */
+	const shaped = (mesh: Parameters<typeof areaPolygons>[0], cells: readonly number[]) => cells.length ? withinBox(bend.outline(areaPolygons(mesh, cells)), box) : [];
+	/** Whether a line can reach the child's frame at all once it is bent. */
+	const room = 1.5 / Math.sqrt(simulation(parent, 'boundary', 'domain').mask.length), near = (line: readonly MapPoint[]) => line.some((p, k) => { const q = line[k + 1] ?? p;
+		return Math.max(p[0], q[0]) >= box[0] - room && Math.min(p[0], q[0]) <= box[2] + room && Math.max(p[1], q[1]) >= box[1] - room && Math.min(p[1], q[1]) <= box[3] + room; });
+	const drawnAreas: AnchorExtractor[] = [
+		source => { const mesh = simulation(source, 'boundary', 'domain').mesh; return linkedAreas(source, cells => shaped(mesh, cells.filter(i => own.has(i))), true); },
+		source => naturalAreas(source, own, cells => shaped(simulation(source, 'boundary', 'domain').mesh, cells), !!block),
+		source => handedDivisions(source, objectId, cells => shaped(simulation(source, 'boundary', 'domain').mesh, cells)).flatMap(divisionAnchor),
+	];
+	if (areasAlone) return drawnAreas;
+	return [
+		source => climateCells(source, (p, i) => !(block && own.has(i)) && near([p]) && framed(bend.put(p)), p => held(bend.put(p))),
+		source => { const polygons = groundInFrame(source, objectId, transform); return polygons ? [{ id: 'coast', type: 'coast', layerKind: 'boundary', geometry: { shape: 'area', polygons } }] : []; },
+		source => seaDepths(source, simulation(source, 'boundary', 'domain'), bend, transform),
+		source => {
+			const d = simulation(source, 'boundary', 'domain'), e = simulation(source, 'elevation', 'elevation'), beyond = new Set(d.outside ?? []);
+			const samples = d.mesh.sites.flatMap((site, i) => { if (block && own.has(i) || !near([site])) return []; const point = bend.put(site); return framed(point) ? [{ point, value: d.mask[i]! > 0 || beyond.has(i) ? e.heights[i]! : 0 }] : []; });
+			return samples.length ? [{ id: 'elevation', type: 'elevation', layerKind: 'elevation', geometry: { shape: 'field' as const, samples } }] : [];
+		},
+		(source, outline) => {
+			if (block) return [];
+			const d = simulation(source, 'boundary', 'domain'), e = simulation(source, 'elevation', 'elevation'), locator = cellLocator(d.mesh, aspectOf(source));
+			return e.ridges.flatMap((line, i) => near(line) ? stretches(source, outline, bend.line(line), { type: 'ridge', layerKind: 'elevation', featureId: `v2-ridge-${i}` }, `ridge-${i}`, p => ({ elevation: e.heights[locator.at(bend.look(p))]! })) : []);
+		},
+		(source, outline) => {
+			if (block) return [];
+			const { strength, crests } = mountainGuide(source), mesh = simulation(source, 'boundary', 'domain').mesh, heights = simulation(source, 'elevation', 'elevation').heights, locator = cellLocator(mesh, aspectOf(source)), reach = hops(mesh.neighbours, strength.map(v => v > 0));
+			const samples = mesh.sites.flatMap((site, i) => { if (reach[i]! > 2 || !near([site])) return []; const point = bend.put(site); return framed(point) ? [{ point, value: strength[i]! }] : []; });
+			return [...(samples.some(s => s.value > 0) ? [{ id: 'mountain', type: 'mountain', layerKind: 'elevation', geometry: { shape: 'field' as const, samples } }] : []),
+				...crests.flatMap((line, i) => near(line) ? stretches(source, outline, bend.line(line), { type: 'crest', layerKind: 'elevation', featureId: `crest-${i}` }, `crest-${i}`, p => ({ elevation: heights[locator.at(bend.look(p))]! })) : [])];
+		},
+		(source, outline) => {
+			if (block) return block.anchors.flatMap((anchor): AnchorSource[] => {
+				const g = anchor.geometry, gate = anchor.ref.type === 'river' ? anchor.crossings?.find(crossing => !crossing.entering) : undefined; if (g.shape !== 'line' || !gate) return [];
+				const length = (a: MapPoint, b: MapPoint) => Math.hypot((b[0] - a[0]) * transform.childKm[0], (b[1] - a[1]) * transform.childKm[1]), pieces = g.points.slice(1).map((p, k) => length(g.points[k]!, p)); let left = pieces.reduce((sum, v) => sum + v, 0) * GATE_REACH, from = g.points.length - 1;
+				while (from > 1 && left > 0) left -= pieces[--from]!;
+				const at = (p: MapPoint): MapPoint => held(toParent(transform, p));
+				return [{ id: `river-gate-${anchor.ref.id}`, type: 'river', layerKind: 'rivers', geometry: { shape: 'line', points: g.points.slice(Math.min(from, g.points.length - 2)).map(at) }, ...(anchor.attributes ? { attributes: anchor.attributes } : {}), crossings: [{ ...gate, point: at(gate.point) }] }];
+			});
+			return riverSources(source, bend, outline, transform.parentKm, near, held);
+		},
+		(source, outline) => block ? block.sea === 'lake' ? shoreLakeSources(source, objectId, cells => shoreWater(source, objectId, cells, box)) : [] : lakeSources(source, objectId, bend, outline, polygons => withinBox(polygons, box)),
+		handedPlaces, ...drawnAreas,
 	];
 }
 /** The political map of an imported export, as its IDs name it through any number of hand-downs. */
@@ -90,19 +177,20 @@ interface HandedDivision { object: MapObject; role: AreaRole; kind: string; poly
 /** What an imported map hands the child of this area of its political map, clipped to the area. A World's states become its Continent child's Countries and its provinces that
  * child's overlays, the reading an imported Continent has. A Continent's provinces, imported or handed to it, become its Country child's Regions. Everything else hands down none, so a
  * generated map's anchors and hashes do not change. A clipped area with no valid outline has no polygons: it cannot be an anchor, and is reported on the child (`handedObjects`). */
-function handedDivisions(source: MapDocument, objectId: string): HandedDivision[] {
+function handedDivisions(source: MapDocument, objectId: string, shape: (cells: readonly number[]) => PolygonArea[] = cells => areaPolygons(simulation(source, 'boundary', 'domain').mesh, cells)): HandedDivision[] {
 	const v2 = source.generator.v2, world = source.scale === 'world', scale = childScaleOf(source, objectId);
 	if (!v2 || !(v2.imported || v2.inherited?.anchors.some(anchor => anchor.ref.type === HANDED_AREA)) || (world ? scale !== 'continent' : source.scale !== 'continent' || scale !== 'country')) return [];
-	const own = new Set(areaCells(source, objectId)), mesh = simulation(source, 'boundary', 'domain').mesh;
+	const own = new Set(areaCells(source, objectId));
 	return (areasLayer(source)?.areas.semantic ?? []).flatMap((area): HandedDivision[] => {
 		const object = source.objects.find(item => item.id === area.objectId), part = object ? POLITICAL.exec(object.id)?.[1] : undefined, cells = area.cells.filter(cell => own.has(cell));
 		if (!object || !part || !cells.length || part === 'state' && !world) return [];
-		const polygons = areaPolygons(mesh, cells);
+		const polygons = shape(cells);
 		return [{ object, role: world && part === 'province' ? 'semantic' : 'administrative', kind: world && part === 'state' ? 'country' : 'region', polygons: validAreas(polygons) ? polygons : null }];
 	});
 }
-const handedExtractor = (objectId: string): AnchorExtractor => source => handedDivisions(source, objectId).flatMap((division): AnchorSource[] => division.polygons
-	? [{ id: `division-${division.object.id}`, type: HANDED_AREA, layerKind: 'subdivisions', featureId: division.object.id, geometry: { shape: 'area', polygons: division.polygons }, attributes: { kind: division.kind, role: division.role } }] : []);
+const divisionAnchor = (division: HandedDivision): AnchorSource[] => division.polygons
+	? [{ id: `division-${division.object.id}`, type: HANDED_AREA, layerKind: 'subdivisions', featureId: division.object.id, geometry: { shape: 'area', polygons: division.polygons }, attributes: { kind: division.kind, role: division.role } }] : [];
+const handedExtractor = (objectId: string): AnchorExtractor => source => handedDivisions(source, objectId).flatMap(divisionAnchor);
 /** The objects those areas are on a new child, Unplaced until its mesh gives them cells: `regenerateAreas` places the administrative ones and `placeInheritedAreas` the overlays.
  * The name is the child's own from here on, so renaming either map's copy leaves the link current. */
 export function handedObjects(parent: MapDocument, objectId: string): MapObject[] {
@@ -233,14 +321,24 @@ export function cityFrameRequest(parent: MapDocument, child: MapDocument, lorePo
 	if (!need) return { frameKm: [held.transform.childKm[0], held.transform.childKm[1]], ...(held.transform.anchorKm ? { anchorKm: [held.transform.anchorKm[0], held.transform.anchorKm[1]] } : {}) };
 	return cityFrameSuggestion(parent, held.parentObjectId, need);
 }
-/** The anchors a parent area hands down under a transform, with their lineage. Needs current physical layers. */
-export function parentAnchors(parent: MapDocument, objectId: string, transform: ContinuityTransform): ContinuityAnchor[] {
+/** The anchors a parent area hands down under a transform, with their lineage. Needs current physical layers. An existing link
+ * is read by its own `contract`, a new one by `NEWEST_CONTRACT`. A City's ground is read alike by both. Under contract 2
+ * everything is cut at `outline`: the one the area's child accepted, unless a plan gives it another. */
+export function parentAnchors(parent: MapDocument, objectId: string, transform: ContinuityTransform, contract: ContinuityContract, outline?: AreaOutline): ContinuityAnchor[] {
 	const footprint = areaFootprint(parent, objectId), anchored = !footprint && !!cityPoint(parent, objectId);
 	if (footprint?.role !== 'administrative' && !anchored) throw new Error('Linked geography needs an administrative area with a current footprint.');
 	requireCurrentGround(parent);
 	// A City is anchored on a point: the ground its frame covers is read, and no area of the Region is claimed.
 	if (!footprint) return extractAnchors(parent, frameFootprint(transform), cityExtractors(transform, objectId));
-	return extractAnchors(parent, footprint.polygons, [...regionV2Extractors(transform), handedExtractor(objectId), ...(childScaleOf(parent, objectId) !== 'region' ? [] : handsItsRoads(parent) ? [handedRegionRoads] : parent.scale === 'country' ? [countryRouteCrossings] : [])]);
+	const roads = childScaleOf(parent, objectId) !== 'region' ? [] : handsItsRoads(parent) ? [handedRegionRoads] : parent.scale === 'country' ? [countryRouteCrossings] : [];
+	const line = outline ?? linkOutline(parent, objectId, contract);
+	return line ? extractAnchors(parent, line.polygons, [...bentExtractors(parent, objectId, transform), ...(routesLayer(parent)?.routes ? [handedRoadsOf(parent, roadReader(parent, objectId))] : [])]) : extractAnchors(parent, footprint.polygons, [...regionV2Extractors(transform), handedExtractor(objectId), ...roads]);
+}
+/** Of `parentAnchors`, the parent's areas alone: forests, ranges, linked areas and the political map of an import. */
+export function areaAnchors(parent: MapDocument, objectId: string, transform: ContinuityTransform, contract: ContinuityContract): ContinuityAnchor[] {
+	const line = areaFootprint(parent, objectId)?.role === 'administrative' ? linkOutline(parent, objectId, contract) : undefined;
+	if (!line) return parentAnchors(parent, objectId, transform, contract).filter(anchor => anchor.geometry.shape === 'area' && (isPlaceAnchor(anchor.type) || anchor.type === HANDED_AREA));
+	requireCurrentGround(parent); return extractAnchors(parent, line.polygons, bentExtractors(parent, objectId, transform, true));
 }
 /** A child's base recipe retains the parent's physical character and derived extent; planChildLink fits climate defaults
  * to the accepted selected area. A Country hands down its count ranges; the child's locations start at a Region's own counts, because what
@@ -248,6 +346,8 @@ export function parentAnchors(parent: MapDocument, objectId: string, transform: 
 function childRecipe(parent: V2Recipe, transform: ContinuityTransform, scale: ChildScale): V2Recipe {
 	// A Country's or a Continent's `size`, a Continent's direct Regions and a World's share of land are its own; the child's extent is the derived frame of its area.
 	const { size: _size, regions: _regions, land: _land, planar: _planar, settlementCounts: _counts, ...from } = structuredClone(parent) as V2Recipe & { size?: unknown; regions?: unknown; land?: unknown; planar?: unknown }, extent = { widthKm: transform.childKm[0], heightKm: transform.childKm[1] };
+	// The parent's inland water is handed down where it lies. Asked for here as well, the child would make one of its own once it is detached.
+	delete from.constraints.inlandWater;
 	// A Continent child is a Continent: it has no `size`, it is divided among Countries and direct Regions, it places what a Continent places, and its
 	// count ranges are a Continent's own, because a World's are counts for a whole globe. Its physical character is handed down.
 	if (scale === 'continent') return normalizeContinentRecipe({ ...from, scale, extent, divisions: DEFAULT_CONTINENT_RECIPE.divisions, regions: DEFAULT_CONTINENT_RECIPE.regions, locations: { ...DEFAULT_CONTINENT_RECIPE.locations }, constraints: structuredClone(DEFAULT_CONTINENT_RECIPE.constraints) });
@@ -272,12 +372,12 @@ export function planCityLink(parent: MapDocument, objectId: string, frame: CityF
 	const surroundings = frame.surroundings ?? true, population = frame.population ?? object.generatedPopulation;
 	const sized: { frameKm: readonly [number, number]; anchorKm?: readonly [number, number] } = frame.frameKm ? { frameKm: frame.frameKm, ...(frame.anchorKm ? { anchorKm: frame.anchorKm } : {}) } : cityFrameSuggestion(parent, objectId, { ...(population === undefined ? {} : { population }), surroundings });
 	const transform = pointFrame(point, parentKm, sized.frameKm, sized.anchorKm);
-	const anchors = parentAnchors(parent, objectId, transform), from = parent.generator.v2!.recipe;
+	const anchors = parentAnchors(parent, objectId, transform, NEWEST_CONTRACT), from = parent.generator.v2!.recipe;
 	const recipe = normalizeCityRecipe({ ...structuredClone(DEFAULT_CITY_RECIPE), extent: { widthKm: transform.childKm[0], heightKm: transform.childKm[1] }, detail: from.detail, surroundings,
-		constraints: { ...structuredClone(DEFAULT_CITY_RECIPE.constraints), landform: from.constraints.landform }, preferences: structuredClone(from.preferences) });
+		constraints: { ...structuredClone(DEFAULT_CITY_RECIPE.constraints), landform: from.constraints.landform === 'peninsula' ? 'coastal' : from.constraints.landform === 'archipelago' ? 'island' : from.constraints.landform }, preferences: structuredClone(from.preferences) });
 	const summary = geographySummaryReader(parent).read(object);
 	if (summary) recipe.preferences = summaryPreferences(recipe.preferences, summary, 'city');
-	const inherited = inheritedGeography(parent, objectId, transform, anchors, continuityRevision);
+	const inherited = inheritedGeography(parent, objectId, transform, anchors, continuityRevision, NEWEST_CONTRACT);
 	const latitude = inheritedLatitude(parent, transform); if (latitude) inherited.latitude = latitude;
 	return { transform, anchors, inherited, recipe, scale: 'city' };
 }
@@ -334,7 +434,7 @@ export function inheritedLatitude(parent: MapDocument, transform: ContinuityTran
  * area of a V2 map: such a child keeps independent geometry, as it always did. The child's extent follows from the
  * parent's extent in kilometres and the footprint; its other recipe values start as the parent's, so its own detail is
  * made in the parent's climate and character, with no generated divisions of its own. */
-export function planChildLink(parent: MapDocument, objectId: string, continuityRevision = 1, /** For a City anchored on a point of a Region. */ city?: CityFrame): ChildLink | null {
+export function planChildLink(parent: MapDocument, objectId: string, continuityRevision = 1, /** For a City anchored on a point of a Region. */ city?: CityFrame, /** Only for a link that has to stay as it is (`borderBoundPlaces`). */ contract: ContinuityContract = NEWEST_CONTRACT): ChildLink | null {
 	if (city) return planCityLink(parent, objectId, city, continuityRevision);
 	const parentKm = mapExtent(parent), footprint = parentKm ? areaFootprint(parent, objectId) : null;
 	if (!parentKm || footprint?.role !== 'administrative') return null;
@@ -342,13 +442,13 @@ export function planChildLink(parent: MapDocument, objectId: string, continuityR
 	// A World is not a plane of uniform kilometres: the child's frame is measured along its own middle parallel (`maps-world-projection.ts`),
 	// so the Continent has its true width wherever its area lies, and is never stretched to the atlas.
 	const world = worldAtlas(parent), scale = childScaleOf(parent, objectId);
-	const transform = supportedChildFrame(footprint.polygons, parentKm, scale, world);
-	const anchors = parentAnchors(parent, objectId, transform);
+	const outline = contract === 1 ? undefined : planOutline(parent, objectId), transform = supportedChildFrame(footprint.polygons, parentKm, scale, world, outline?.polygons);
+	const anchors = parentAnchors(parent, objectId, transform, contract, outline);
 	const recipe = childRecipe(parent.generator.v2!.recipe, transform, scale);
 	const summary = geographySummaryReader(parent).read(parent.objects.find(object => object.id === objectId));
 	if (summary) recipe.preferences = summaryPreferences(recipe.preferences, summary, scale);
 	// A new binding has no earlier record, so the record the store writes with it is the first.
-	const inherited = inheritedGeography(parent, objectId, transform, anchors, continuityRevision);
+	const inherited = inheritedGeography(parent, objectId, transform, anchors, continuityRevision, contract, outline);
 	const latitude = inheritedLatitude(parent, transform); if (latitude) inherited.latitude = latitude;
 	return { transform, anchors, inherited, recipe, scale };
 }
@@ -358,7 +458,7 @@ export function inheritedLocations(parent: MapDocument, inherited: InheritedGeog
 	return inherited.anchors.flatMap((anchor): MapObject[] => {
 		const source = anchor.ref.type === 'location' ? parent.objects.find(object => object.id === anchor.ref.source.featureId) : undefined, g = anchor.geometry;
 		return source && g.shape === 'point' ? [{ id: anchor.objectId ?? `inherited-${source.id}`, kind: source.kind, origin: source.lorePath ? 'authored' : 'generated', geometry: { type: 'point', point: [g.point[0], g.point[1]] }, ...(source.lorePath ? { lorePath: source.lorePath } : {}), placementState: source.lorePath ? 'pinned' : 'generated',
-			...(source.generatedPopulation !== undefined ? { generatedPopulation: source.generatedPopulation } : source.origin === 'generated' ? settlementData(source.kind, parent.scale, parent.generator.seed, source.id) : {}), ...(source.importance ? { importance: source.importance } : {}), ...(source.name ? { name: source.name } : {}) }] : [];
+			...(source.generatedPopulation !== undefined ? { generatedPopulation: source.generatedPopulation } : source.origin === 'generated' ? settlementData(source.kind, parent.scale, parent.generator.seed, source.id) : {}), ...(source.importance ? { importance: source.importance } : {}), ...(source.name ? { name: source.name } : {}), /* What it stands for: ruins, a summit, a port. */ ...(inherited.contract && source.feature ? { feature: source.feature } : {}) }] : [];
 	});
 }
 /** Puts them on a child document: a new object, or the earlier inherited object moved to where the parent has the place
@@ -379,18 +479,18 @@ export function placeInherited(child: MapDocument, parent: MapDocument, inherite
 		const own = child.objects.find(object => object.id === next.id), other = !!next.lorePath && child.objects.some(object => object.lorePath === next.lorePath && object.id !== next.id);
 		if (own) { const same = own.geometry?.type === 'point' && next.geometry?.type === 'point' && own.geometry.point.every((v, k) => Math.abs(v - (next.geometry as { type: 'point'; point: MapPoint }).point[k]!) < 2e-9);
 			const source = inherited.anchors.find(a => a.objectId === own.id)?.ref.source.featureId, bottomUp = source === `city-${child.mapId}-${own.id}`;
-			Object.assign(own, { geometry: same ? own.geometry : next.geometry, ...(bottomUp ? {} : { kind: next.kind }), ...(other || !next.lorePath ? {} : { lorePath: next.lorePath }) }); delete own.needsAttention; }
+			Object.assign(own, { geometry: same ? own.geometry : next.geometry, ...(bottomUp ? {} : { kind: next.kind }), /* Another note linked here is the author's to replace. */ ...(other || !next.lorePath || own.lorePath ? {} : { lorePath: next.lorePath }) }); delete own.needsAttention; }
 		else if (!other) child.objects.push(next);
 	}
 }
 /** The parent's linked areas inside the footprint, as the child will hold them: the same Lore, the parent's kind and the
  * outline in child coordinates, and the overlays an imported parent hands down, which need no Lore. Cells follow once the child has its mesh (`placeInheritedAreas`). */
-export interface InheritedArea { id: string; kind: string; lorePath?: string; polygons: PolygonArea[]; handed?: true; }
+export interface InheritedArea { id: string; kind: string; lorePath?: string; /** What is drawn there (`forest`, `mountain`), under contract 2. */ feature?: string; polygons: PolygonArea[]; handed?: true; }
 export function inheritedAreas(parent: MapDocument, inherited: InheritedGeography): InheritedArea[] {
 	return inherited.anchors.flatMap((anchor): InheritedArea[] => {
 		const source = anchor.ref.type === 'location' ? parent.objects.find(object => object.id === anchor.ref.source.featureId) : undefined, g = anchor.geometry;
 		if (anchor.ref.type === HANDED_AREA) return g.shape === 'area' && anchor.attributes?.role === 'semantic' ? [{ id: `inherited-${anchor.ref.source.featureId}`, kind: String(anchor.attributes.kind), polygons: g.polygons, handed: true }] : [];
-		return source?.lorePath && g.shape === 'area' ? [{ id: `inherited-${source.id}`, kind: source.kind, lorePath: source.lorePath, polygons: g.polygons }] : [];
+		return source?.lorePath && g.shape === 'area' ? [{ id: `inherited-${source.id}`, kind: source.kind, lorePath: source.lorePath, ...(typeof anchor.attributes?.feature === 'string' ? { feature: anchor.attributes.feature } : {}), polygons: g.polygons }] : [];
 	});
 }
 /** Gives a generated child its inherited areas: each is a semantic area on the cells whose sites lie inside the parent's
@@ -416,7 +516,7 @@ export function placeInheritedAreas(child: MapDocument, list: readonly Inherited
 			if (!own) out.objects.push({ id: area.id, kind: area.kind, origin: 'authored', geometry: null, placementState: 'pinned' });
 			Object.assign(out.objects.find(object => object.id === area.id)!, { geometry: { type: 'multipolygon', polygons: structuredClone(area.polygons) }, placementState: 'pinned', needsAttention: AREA_REFIT });
 		}
-		const object = out.objects.find(item => item.id === area.id)!; if (area.lorePath && !out.objects.some(item => item.lorePath === area.lorePath && item !== object)) object.lorePath = area.lorePath;
+		const object = out.objects.find(item => item.id === area.id)!; if (area.feature && !object.feature) object.feature = area.feature; if (area.lorePath && !object.lorePath && !out.objects.some(item => item.lorePath === area.lorePath && item !== object)) object.lorePath = area.lorePath;
 	}
 	// These areas are part of the child's generation, not an edit after it: what was current on the areas stays current.
 	if (divisions && divisions.revision !== placedOn) for (const layer of out.layers) for (const reference of layer.dependsOn) if (reference.layerId === divisions.id && reference.revision === placedOn) reference.revision = divisions.revision;
@@ -429,29 +529,63 @@ const MOVED_OUT = 'This placement lies outside the ground this map covers since 
  * parent once the regenerated child is saved. */
 export interface ChildSync {
 	objectId: string; previous: ContinuityTransform; transform: ContinuityTransform; input: MapDocument; areas: InheritedArea[];
+	/** Nothing changed on the parent: the link only moves to the newest contract, on the frame it has. */ renewal?: true;
+	/** Nothing changed on the parent either, but the refined border needs a wider frame than the child has. */ widened?: true;
 	/** Operation-local identity/visibility only; old metre geometry never enters the new-frame proposal. */
 	village?: { id: string; revision: number; visibleIn: string[] };
 	link: (parent: MapDocument, child: MapDocument) => MapDocument;
 }
-/** Null when there is nothing to take: no linked record for this child, a link that is current, or an area that has no
- * footprint now (which stays for review). The parent is never changed here and the child only in the returned copy.
- * Null as well for a child its parent was generated around: that child decides its own contents and is never rebuilt from
+/** Places of a contract 1 child that its refined border would leave outside: one with a map of its own, or one both maps hold. They
+ * were put where the straight border had them, so such a child keeps that border and its contract, also when it is regenerated. */
+export function borderBoundPlaces(parent: MapDocument, child: MapDocument): MapObject[] {
+	const held = child.generator.v2?.inherited, record = held ? continuityOf(parent, held.parentObjectId) : undefined;
+	if (!held || held.parentMapId !== parent.mapId || record?.mode !== 'linked' || contractOf(record) !== 1 || areaFootprint(parent, held.parentObjectId)?.role !== 'administrative') return [];
+	const outline = planOutline(parent, held.parentObjectId).polygons, bound = new Set([...connectedLocationIds(child), ...child.childMaps.filter(binding => binding.childMapId).map(binding => binding.objectId)]);
+	return child.objects.filter(object => { const g = object.geometry; return bound.has(object.id) && g?.type === 'point' && holdsPoint(held.footprint, g.point) && !holdsPoint(outline, toParent(held.transform, g.point)); });
+}
+/** Null when there is nothing to take: no linked record for this child, a current link of the newest contract, or an area that
+ * has no footprint now (which stays for review). A current link of an earlier contract moves to the newest here, on the frame
+ * it has (`renewal`): a whole regeneration is the one time its ground may change, and without this it would never move. The parent is never changed here and the child only in the returned copy.
+ * A child whose refined border would lose a place it is bound to stays in the contract it has (`borderBoundPlaces`).
+ * Null as well for a child its parent was generated around, but for that renewal, which is no feedback because it happens once: that child decides its own contents and is never rebuilt from
  * the parent's coarser copy. Its border follows the parent's area by a border-only re-fit in the parent's own save, and the
  * parent takes its contents when it is regenerated. Taking the area here too made the two maps ask for each other in turn. */
 export function planChildSync(parent: MapDocument, child: MapDocument, lorePopulation?: number): ChildSync | null {
 	const held = child.generator.v2?.inherited; if (!held || held.parentMapId !== parent.mapId) return null;
-	if (parent.generator.v2?.protected?.some(block => block.objectId === held.parentObjectId && block.childMapId === child.mapId)) return null;
 	const objectId = held.parentObjectId, binding = parent.childMaps.find(item => item.objectId === objectId), record = binding?.continuity;
-	if (binding?.childMapId !== child.mapId || record?.mode !== 'linked' || continuityStatus(parent, objectId, child).state !== 'review') return null;
+	if (binding?.childMapId !== child.mapId || record?.mode !== 'linked') return null;
+	const existedFirst = !!parent.generator.v2?.protected?.some(block => block.objectId === objectId && block.childMapId === child.mapId);
+	const renewable = contractOf(record) !== NEWEST_CONTRACT;
+	if (existedFirst && !renewable) return null;
+	const status = continuityStatus(parent, objectId, child), { state } = status, kept = contractOf(record) !== NEWEST_CONTRACT && borderBoundPlaces(parent, child).length > 0;
+	const renewal = renewable && !kept && state === 'current' ? renewedSync(parent, child, record) : null;
+	if (renewal) return renewal;
+	if (existedFirst || state !== 'review' && (!renewable || kept)) return null;
 	// Whole City synchronization follows the reviewed profile on the new ground,
 	// just as full regeneration does. The previous frame is not a size authority.
 	// A Village keeps the frame size its population gave it, centred on its point as the Region has it now.
 	const village = !!child.generator.v2?.village, frame = village ? { frameKm: held.transform.childKm, ...(held.transform.anchorKm ? { anchorKm: held.transform.anchorKm } : {}), surroundings: citySurroundings(child) } : null;
-	const next = child.scale === 'city' ? planCityLink(parent, objectId, frame ?? { ...cityFrameRequest(parent, child, lorePopulation), surroundings: citySurroundings(child) }, record.continuityRevision + 1) : planChildLink(parent, objectId, record.continuityRevision + 1); if (!next) return null;
+	const next = child.scale === 'city' ? planCityLink(parent, objectId, frame ?? { ...cityFrameRequest(parent, child, lorePopulation), surroundings: citySurroundings(child) }, record.continuityRevision + 1) : planChildLink(parent, objectId, record.continuityRevision + (placeReviewOnly(status) || seaReviewOnly(status) ? 0 : 1), undefined, kept ? contractOf(record) : NEWEST_CONTRACT); if (!next) return null;
 	const plan = syncFrom(parent, child, next);
-	if (handsItsRoads(parent)) releaseRemovedRoads(plan.input, parent.mapId);
+	if (handsItsRoads(parent) || contractOf(plan.input.generator.v2?.inherited) >= 2) releaseRemovedRoads(plan.input, parent.mapId);
 	if (child.scale === 'city') refitSettlement(plan.input, lorePopulation);
-	return plan;
+	return state === 'current' ? { ...plan, widened: true } : plan;
+}
+/** A current link read again under the newest contract: same area, same frame, same recipe. Nothing new is taken from the parent,
+ * so the continuity revision stays. It is part of the physical layers' random streams: advanced, it would give every locked seed
+ * other ground, and a City that ground could refuse, where the two contracts read the parent alike. There the renewal is an
+ * ordinary regeneration that also writes the marker; elsewhere it is the plan every sync makes. Only settlements are read alike: an
+ * area's child gets its refined border. Null when the accepted frame does not hold that border: the child then needs a new frame. */
+function renewedSync(parent: MapDocument, child: MapDocument, record: MapContinuity): ChildSync | null {
+	const held = child.generator.v2!.inherited!, { parentObjectId: objectId, transform, continuityRevision } = record, outline = areaFootprint(parent, objectId) ? planOutline(parent, objectId) : undefined, box = frameBox(transform);
+	if (outline?.polygons.some(area => area.outer.some(p => p[0] < box[0] - 1e-9 || p[0] > box[2] + 1e-9 || p[1] < box[1] - 1e-9 || p[1] > box[3] + 1e-9))) return null;
+	const anchors = parentAnchors(parent, objectId, transform, NEWEST_CONTRACT, outline), refs = anchors.map(anchor => anchor.ref);
+	const content = (list: readonly ContinuityFeatureRef[]) => JSON.stringify(list.map(ref => [ref.id, ref.hash])), alike = !outline && content(refs) === content(held.anchors.map(anchor => anchor.ref));
+	const inherited = alike ? structuredClone(held) : inheritedGeography(parent, objectId, transform, anchors, continuityRevision, NEWEST_CONTRACT, outline); inherited.contract = NEWEST_CONTRACT; if (held.latitude) inherited.latitude = [held.latitude[0], held.latitude[1]];
+	let plan: Omit<ChildSync, 'link'>;
+	if (alike) { const input = structuredClone(child); input.generator.v2!.inherited = inherited; plan = { objectId, previous: transform, transform, input, areas: [] }; }
+	else plan = syncFrom(parent, child, { transform: structuredClone(transform), anchors, inherited, recipe: child.generator.v2!.recipe, scale: child.scale as ChildLink['scale'] });
+	return { ...plan, renewal: true, link: (bound, saved) => withProjection(setContinuity(bound, objectId, { ...establishContinuity(bound, objectId, saved, transform, refs), continuityRevision }), objectId, saved) };
 }
 const citySurroundings = (child: MapDocument): boolean => { const recipe = child.generator.v2?.recipe; return recipe?.scale === 'city' ? recipe.surroundings : true; };
 /** **Resize frame**: a linked City map regenerated as a whole on another frame around its City's point, through the same
@@ -497,7 +631,9 @@ function syncFrom(parent: MapDocument, child: MapDocument, next: ChildLink, stri
 	const held = child.generator.v2!.inherited!, objectId = held.parentObjectId;
 	const input = structuredClone(child), previous = held.transform, moved = mover(previous, next.transform);
 	for (const a of next.inherited.anchors) { const earlier = held.anchors.find(p => p.ref.id === a.ref.id); if (earlier?.objectId) a.objectId = earlier.objectId; }
-	input.generator.v2!.inherited = next.inherited; input.generator.v2!.recipe.extent = { widthKm: next.transform.childKm[0], heightKm: next.transform.childKm[1] };
+	input.generator.v2!.inherited = next.inherited; const recipe = input.generator.v2!.recipe; recipe.extent = { widthKm: next.transform.childKm[0], heightKm: next.transform.childKm[1] };
+	// The area on the parent says how large a Region is now; once detached, its size is what its land measures.
+	if (recipe.scale === 'region') delete recipe.size;
 	// These generated layers belong to the old physical frame. They cannot be
 	// validated against the new metre scale or kept by whole regeneration. Remove
 	// them from this private proposal only; the guarded save still replaces the
@@ -526,10 +662,12 @@ function syncFrom(parent: MapDocument, child: MapDocument, next: ChildLink, stri
 	const village = child.layers.find(l => l.kind === 'village');
 	return { objectId, previous, transform: next.transform, input, areas: handed,
 		...(village ? { village: { id:village.id, revision:village.revision, visibleIn:child.views.filter(v => v.visibleLayers.includes(village.id)).map(v => v.id) } } : {}),
-		link: (bound, saved) => withProjection(setContinuity(bound, objectId, establishContinuity(bound, objectId, saved, next.transform, refs)), objectId, saved) };
+		link: (bound, saved) => withProjection(setContinuity(bound, objectId, { ...establishContinuity(bound, objectId, saved, next.transform, refs), continuityRevision: next.inherited.continuityRevision }), objectId, saved) };
 }
 /** Old child coordinates → the same physical place in the new child frame, through the parent; null when it lies outside the new map. */
 function mover(previous: ContinuityTransform, next: ContinuityTransform): (p: MapPoint) => MapPoint | null {
+	// The same frame moves nothing, not even by rounding.
+	if (JSON.stringify(previous) === JSON.stringify(next)) return p => [p[0], p[1]];
 	return p => { const q = toChild(next, toParent(previous, p)).map(v => Math.round(v * 1e9) / 1e9 + 0); return q.every(v => v >= 0 && v <= 1) ? [q[0]!, q[1]!] : null; };
 }
 /** After the regeneration: areas the child kept were held on the replaced mesh with their exact outlines, which are
@@ -566,27 +704,33 @@ export function finishChildSync(output: MapDocument, sync: ChildSync): MapDocume
 	}
 	return placeInheritedAreas(out, sync.areas);
 }
+const handedRefs = new WeakMap<MapDocument, Map<string, { key: string; refs: readonly HandedRef[] | undefined }>>();
+/** What the parent hands down under this record now, as identities; undefined without current ground. Reading it is most of a status, and every change of any map of
+ * the owner asks for every status again. A stored map is frozen, so what it hands one area stands as long as the snapshot does: one short list per linked area is kept
+ * beside it, never the geometry. A map that can still be edited is read each time. */
+function handedNow(parent: MapDocument, objectId: string, record: MapContinuity): readonly HandedRef[] | undefined {
+	const known = Object.isFrozen(parent) ? handedRefs.get(parent) ?? new Map<string, { key: string; refs: readonly HandedRef[] | undefined }>() : null, key = `${contractOf(record)}|${JSON.stringify(record.transform)}`, held = known?.get(objectId); if (held?.key === key) return held.refs;
+	let refs: readonly HandedRef[] | undefined;
+	try { refs = parentAnchors(parent, objectId, record.transform, contractOf(record)).map(({ type, ref }) => ({ type, ref })); }
+	catch { /* No current footprint or layers: the comparison reports that and falls back to layer revisions. */ }
+	if (known) { known.set(objectId, { key, refs }); handedRefs.set(parent, known); } return refs;
+}
 /** A binding's continuity state against the parent's geography as it is now: features are compared by what the parent
  * would hand down today, not by layer revisions, so a reroll that reproduces a feature leaves the link current. */
 export function continuityStatus(parent: MapDocument, objectId: string, child: MapDocument | null): ContinuityStatus {
     const record = continuityOf(parent, objectId);
     if (record?.mode !== 'linked')
         return compareContinuity(parent, objectId, child);
-    let anchors: ContinuityAnchor[] | undefined;
-    try {
-        anchors = parentAnchors(parent, objectId, record.transform);
-    }
-    catch { /* No current footprint or layers: the comparison reports that and falls back to layer revisions. */ }
-    const status = compareContinuity(parent, objectId, child, anchors);
-    if (handsItsRoads(parent)) status.allRoads = true;
+    const status = compareContinuity(parent, objectId, child, handedNow(parent, objectId, record));
+    if (handsItsRoads(parent) || takesAllRoads(parent, contractOf(record)) && status.reasons.some(reason => reason.scope === 'routes')) status.allRoads = true;
     if (child && parent.scale === 'country' && child.scale === 'region') {
         const graph = routesLayer(parent)?.routes, source = routesLayer(child)?.routes, issues = routeIssueReader(child);
         // Read the accepted physical source course, allowing its graph to split at new junctions.
         // Country-inherited copies cannot prove their own upward source (no echo acceptance).
         const credible = { ...child, layers: child.layers.map(l => l.routes ? { ...l, routes: { ...l.routes, edges: l.routes.edges.filter(e => !issues(e).length) } } : l) };
-        for (const feature of [...graph?.nodes ?? [], ...graph?.edges ?? []])
-            if (feature.lineage?.mapId === child.mapId) {
-                const geometry = 'points' in feature ? { shape: 'line' as const, points: feature.points.map(p => toChild(record.transform, p)) } : { shape: 'point' as const, point: toChild(record.transform, feature.point) };
+        const features = [...graph?.nodes ?? [], ...graph?.edges ?? []].filter(feature => feature.lineage?.mapId === child.mapId), bend = features.length && looseRoads(child, parent.mapId) ? roadBend(parent) : null, down = (p: MapPoint) => toChild(record.transform, bend ? bend.put(p) : p);
+        for (const feature of features) if (feature.lineage) {
+                const geometry = 'points' in feature ? { shape: 'line' as const, points: feature.points.map(down) } : { shape: 'point' as const, point: down(feature.point) };
                 const ref = { id: feature.lineage.crossingId, type: geometry.shape === 'line' ? 'route-corridor' : 'route-node', shape: geometry.shape, source: { mapId: child.mapId, layerId: source ? routesLayer(child)!.id : 'routes', revision: routesLayer(child)?.revision ?? 1, featureId: feature.lineage.edgeId }, hash: feature.lineage.hash };
                 if (!routeAnchorPresent(credible, { ref, geometry, attributes: { class: 'primary' } }, parent.mapId, true)
                     || 'point' in feature && graph?.connections.some(c => c.policy === 'required' && !c.edgeIds.length && (c.from === feature.id || c.to === feature.id)))
@@ -600,9 +744,14 @@ export function continuityStatus(parent: MapDocument, objectId: string, child: M
 const REASONS: Readonly<Record<ContinuityStatus['reasons'][number]['reason'], string>> = {
 	'child-missing': 'the child map is missing', 'child-not-v2': 'the child map is not a V2 map', 'child-revision': 'the child map is older than the one that was linked',
 	'child-inheritance': 'the child map no longer holds the geography this link handed down', 'transform-mismatch': 'a map’s physical extent changed',
-	'footprint-missing': 'the area has no current footprint', 'footprint-changed': 'the area’s footprint changed', 'feature-missing': 'an inherited feature is gone', 'feature-changed': 'an inherited feature changed', 'feature-added': 'the area has a feature or linked Location the child map was not given',
+	'footprint-missing': 'the area has no current footprint', 'footprint-changed': 'the area’s footprint changed', 'outline-changed': 'the border this area hands down is not the one the child map has', 'feature-missing': 'an inherited feature is gone', 'feature-changed': 'an inherited feature changed', 'feature-added': 'the area has a feature or linked Location the child map was not given',
 	'projection-changed': 'the child map’s own coast, relief, ranges, rivers, lakes or broad climate changed since this map was generated around it',
 };
+/** What a review concerns, in words, without what to do about it. */
+export function continuityCauses(status: ContinuityStatus): string[] {
+	const said: Partial<typeof REASONS> = status.anchored ? { 'footprint-missing': 'the settlement is no longer placed as a point', 'footprint-changed': 'the settlement’s point moved', 'feature-added': 'the parent map has a river, lake or road this map was not given' } : {};
+	return [...new Set(status.reasons.map(item => said[item.reason] ?? REASONS[item.reason]))];
+}
 /** One line for the author; empty when the binding has no linked geography. `around` says the parent was generated around
  * this child map: then the parent renews the link, and the child map is never rebuilt from it. `settlement` names an anchored child. */
 export function continuitySummary(status: ContinuityStatus, around = false, settlement: 'City' | 'Village' = 'City'): string {
@@ -616,8 +765,10 @@ export function continuitySummary(status: ContinuityStatus, around = false, sett
 		return `Linked, needs review: ${[...new Set(status.reasons.map(item => said[item.reason] ?? REASONS[item.reason]))].join('; ')}. The ${s} map keeps the ground it was given until Sync from parent regenerates it as a whole around the ${s}’s point as it is now.`;
 	}
 	if (status.state === 'current') return 'Linked: the child map shows this area’s ground at the same physical scale.';
+	if (takesPlaces(status)) return 'Linked, needs review: the parent map’s places or natural areas changed. Sync from parent takes them as they are now and leaves the ground of this map as it is.';
 	if (routeReviewOnly(status)) return status.allRoads ? 'Linked, needs review: the parent map’s roads changed. Sync from parent takes them as they are now and leaves the rest of this map as it is.'
-		: 'Linked, needs review: shared major routes changed. Use Sync route crossings to take Country routes, or Adopt route crossings to accept Region primary routes. Review protected, unrouted or Blocked connections first.';
+		: 'Linked, needs review: shared routes changed. Use Sync route crossings to take Country routes, or Adopt route crossings to accept Region primary routes. Review protected, unrouted or Blocked connections first.';
+	if (seaReviewOnly(status) && !around) return 'Linked, needs review: the parent map shows its shallow and deep sea in other places than this map. Sync from parent takes them.';
 	const causes = [...new Set(status.reasons.map(item => REASONS[item.reason]))];
 	// A child that existed first and has changed since is taken by its parent, not the other way round.
 	if (status.reasons.every(item => item.reason === 'projection-changed')) return `Linked, needs review: ${causes.join('; ')}. This map keeps the ground it was generated around until it is regenerated as a whole, which takes the child map as it is now.`;

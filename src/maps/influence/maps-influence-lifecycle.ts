@@ -1,6 +1,6 @@
 import { dormantConfig } from './maps-influence';
 import type { MapDocument } from '../maps-model';
-import { v2LayerKey, type GenerationV2 } from '../landscape/maps-v2-recipe';
+import { v2CurrentKey, type GenerationV2 } from '../landscape/maps-v2-recipe';
 
 /** Restating a map's layer keys, and the one restatement a drawing needs. `maps-continuity.ts` calls this while binding, and many modules
  * read their imports at load, so this stays a leaf of the recipe: importing routes or storage here changes load order and breaks generation. */
@@ -23,7 +23,7 @@ export function restateRouteInputs(doc: MapDocument, before: MapDocument): void 
  * were not generated again, only what they are held against changed. A stale layer stays stale. */
 export function restateLayerKeys(doc: MapDocument, before: GenerationV2, after: GenerationV2): void {
 	const previous = { ...doc, layers: doc.layers.map(l => ({ ...l, generatedWith: l.generatedWith ? { ...l.generatedWith } : undefined })) };
-	for (const layer of doc.layers) if (layer.generatedWith?.key === v2LayerKey(doc.generator.seed, before, layer.kind as 'boundary')) layer.generatedWith.key = v2LayerKey(doc.generator.seed, after, layer.kind as 'boundary');
+	for (const layer of doc.layers) if (layer.generatedWith?.key === v2CurrentKey(doc.generator.seed, before, layer)) layer.generatedWith.key = v2CurrentKey(doc.generator.seed, after, layer);
 	doc.generator.v2 = after;
 	restateRouteInputs(doc, previous);
 }

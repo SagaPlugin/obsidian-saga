@@ -1,12 +1,13 @@
 import { random } from '../maps-primitives';
-import { components, hops, smoothstep } from './maps-v2-fields';
+import { components, fbm, hops, smoothstep } from './maps-v2-fields';
 import type { SimulationMesh } from './maps-v2-mesh';
 
 /** Administrative borders that follow geography, for a map whose areas are political (a Continent's Countries and direct
  * Regions). The land that is free is divided by growth from seeds, as every V2 division is, but what it costs to cross from
  * one cell to the next is read from the accepted physical layers, so two areas meet where the land itself divides:
  * - **Rivers and lakes.** Stepping onto or off a drawn river from the side costs by the river's size, and moving along it
- *   costs nothing extra, so a border locks to the course of a large river and bends with it; a lake is wrapped the same way.
+ *   costs nothing extra, so a border can settle on the course of a large river and bend with it; a lake is wrapped the same way.
+ *   Only some stretches of a river divide (`dividing`): where all did, every river was a border and every border a river.
  * - **Watersheds and ranges.** Crossing the divide between two major drainage basins costs by how high the divide stands,
  *   and high ground costs to enter. A border follows the crest, jagged, and gives way where the divide is low: a pass.
  * - **Voids.** In desert and rainforest nothing is read and nothing is roughened, so a border there is the straight line
@@ -22,12 +23,16 @@ export interface BorderGround {
 	heights: readonly number[]; receiver: readonly number[]; lakes: readonly (readonly number[])[];
 	rivers: { paths: readonly (readonly number[])[]; flow: readonly number[] }; climate: { temperature: readonly number[]; moisture: readonly number[] };
 }
+/** Stretches of river that divide the land on either side, by a slow field along them: about a third of its length, the rest hardly at all. */
+function dividing(sites: readonly (readonly [number, number])[], aspect: number, key: string): (cell: number) => number {
+	const reach = fbm(`${key}:river-borders`, 2, 1 / (Math.sqrt(aspect / sites.length) * 8)); return i => .8 * smoothstep(.2, .38, reach(sites[i]![0] * aspect, sites[i]![1]));
+}
 /** What a crossing between two neighbouring cells costs, as a multiple of its length, and which cells are voids. */
-export function borderCosts(g: BorderGround): { step: (from: number, to: number) => number; line: number[]; basin: number[]; empty: boolean[] } {
+export function borderCosts(g: BorderGround, /** How much each cell of a river counts as a barrier, 0 to 1; absent, in full. */ divides?: (cell: number) => number): { step: (from: number, to: number) => number; line: number[]; basin: number[]; empty: boolean[] } {
 	const n = g.mask.length, land = g.mask.map(v => v > 0), line = new Array<number>(n).fill(-1), weight = new Array<number>(n).fill(0);
 	const top = g.rivers.flow.reduce((max, v) => v > max ? v : max, 0) || 1;
 	// The greater river keeps a cell two rivers share.
-	g.rivers.paths.forEach((path, p) => { const strength = .2 + .8 * Math.sqrt(g.rivers.flow[p]! / top); for (const i of path) if (land[i] && strength > weight[i]!) { line[i] = p; weight[i] = strength; } });
+	g.rivers.paths.forEach((path, p) => { const strength = .2 + .8 * Math.sqrt(g.rivers.flow[p]! / top); for (const i of path) { const held = strength * (divides?.(i) ?? 1); if (land[i] && held > weight[i]!) { line[i] = p; weight[i] = held; } } });
 	g.lakes.forEach((lake, k) => { for (const i of lake) if (land[i] && weight[i]! < .8) { line[i] = g.rivers.paths.length + k; weight[i] = .8; } });
 	// The basin of a cell is the last land cell its water passes: a river mouth, a lake that keeps its water, the map's edge.
 	const basin = new Array<number>(n).fill(-1);
@@ -52,10 +57,11 @@ export function borderCosts(g: BorderGround): { step: (from: number, to: number)
 /** Fits a bounded territorial suggestion to the same physical barriers used for administrative division.
  * Only a broad border band competes: fixed interior and exterior prevent distant basins creating tendrils,
  * and frame cells always remain context. No random vertices or detail-dependent noise are added. */
-export function naturalTerritory(g: BorderGround, suggested: readonly boolean[]): boolean[] {
+export function naturalTerritory(g: BorderGround, suggested: readonly boolean[], /** How far the border may follow the ground on either side, in map heights. */ reach = .11): boolean[] {
 	const n = g.mask.length, near = g.touching, land = g.mask.map(v => v > 0), spacing = Math.sqrt(g.aspect / n);
 	const inward = hops(near as number[][], suggested.map(v => !v)), outward = hops(near as number[][], suggested);
-	const band = Math.max(2, Math.round(.075 / spacing)), fixed = land.map((v, i) => !v || g.mesh.boundary[i] || Math.min(...g.mesh.cells[i]!.flatMap(([x, y]) => [x, 1 - x, y, 1 - y])) < .025
+	// Half of the suggestion's own depth at most: a narrow Region keeps a core, whatever its frame.
+	const deepest = inward.reduce((most, v) => v < Infinity && v > most ? v : most, 0), band = Math.max(reach < .05 ? 1 : 2, Math.round(Math.min(reach / spacing, deepest / 2))), fixed = land.map((v, i) => !v || g.mesh.boundary[i] || Math.min(...g.mesh.cells[i]!.flatMap(([x, y]) => [x, 1 - x, y, 1 - y])) < .025
 		? 0 : suggested[i] && inward[i]! > band ? 1 : !suggested[i] && outward[i]! > band ? 0 : -1);
 	// Lakes already wholly in the territorial suggestion are wrapped on their outside shore.
 	for (const lake of g.lakes) if (lake.every(i => suggested[i] && fixed[i] !== 0)) for (const i of lake) fixed[i] = 1;
@@ -85,35 +91,59 @@ export function naturalTerritory(g: BorderGround, suggested: readonly boolean[])
 		if (fixed[i] !== -1 || line[i]! >= 0 || near[i]!.some(j => line[j]! >= 0 || basin[j] !== basin[i])) return v;
 		const adjacent = near[i]!.filter(j => own[j]).length; return adjacent >= near[i]!.length - 1 ? true : adjacent <= 1 ? false : v;
 	});
+	// Along a river or a shore the competing fronts leave tongues a cell or two wide: ground of either side with no body of its own behind it goes to the other.
+	const lakeCells = new Set(g.lakes.flat());
+	for (const side of [true, false]) {
+		const deep = hops(near as number[][], own.map((v, i) => land[i]! && v === side && near[i]!.every(j => !land[j] || own[j] === side)));
+		own = own.map((v, i) => v === side && land[i] && fixed[i] === -1 && deep[i]! > 1 && !lakeCells.has(i) ? !side : v);
+	}
 	const pieces = components(near as number[][], own.map(v => v ? 'own' : '')), largest = pieces.reduce<number[]>((best, piece) => piece.length > best.length ? piece : best, []);
 	// Separate physical islands retain their coast when the suggestion already included them.
 	const islands = components(near as number[][], land.map(v => v ? 'land' : '')).filter(piece => piece.every(i => suggested[i]));
 	const accepted = new Set([...largest, ...islands.flat()]);
 	return own.map((_, i) => accepted.has(i) && fixed[i] !== 0);
 }
+/** How the seeds of new areas are spread around a given one of `cells` cells, where a new area has `typical`. `far` is how far a point `away` from its border
+ * counts as lying from its own seat: beyond its radius, or that of a new area if that is less. `close` is how much more a seed is wanted there: around a child map
+ * much smaller than the areas grown beside it, evenly spread ones were so few that one of them held most of its border. One about as large as they are needs no such help. */
+export function besideGiven(cells: number, typical: number, cellArea: number): (away: number) => { far: number; close: number } {
+	const radius = (count: number) => Math.sqrt(count * cellArea / Math.PI), grown = radius(typical), own = Math.min(radius(cells), grown), small = Math.min(1, (1 - own / grown) / .35), lead = (1 + .5 * small) * own;
+	return away => ({ far: away + lead, close: 1 + small * (1 - smoothstep(.6 * grown, 1.5 * grown, away)) });
+}
 /** Divides the `free` land into at most `count` groups of cells along natural borders. Land the growth cannot reach (an
- * island) joins the nearest group, which is how a group comes to have several parts. */
-export function naturalDivisions(g: BorderGround, free: readonly boolean[], count: number, key: string): number[][] {
+ * island) joins the nearest group, which is how a group comes to have several parts. With `rivers` every river divides along its
+ * whole length: how a Continent of a contract 1 link was divided when it was published. `given` areas are divided already: seeds
+ * are spread around them as around each other. */
+export function naturalDivisions(g: BorderGround, free: readonly boolean[], count: number, key: string, rivers = false, given: readonly (readonly number[])[] = []): number[][] {
 	const n = g.mask.length, sites = g.mesh.sites, cells = free.flatMap((v, i) => v ? [i] : []); if (!cells.length || count < 1) return [];
-	const rng = random(key), { step, line, empty } = borderCosts(g), rough = sites.map((_, i) => empty[i] ? 1 : .85 + rng() * .3);
+	const rng = random(key), { step, line, empty } = borderCosts(g, rivers ? undefined : dividing(sites, g.aspect, key)), rough = sites.map((_, i) => empty[i] ? 1 : .85 + rng() * .3);
 	const apart = (a: number, b: number) => Math.hypot((sites[a]![0] - sites[b]![0]) * g.aspect, sites[a]![1] - sites[b]![1]);
 	const claim = new Array<number>(n).fill(-1), reached = new Array<number>(n).fill(Infinity), seeds: number[] = [];
-	/** Growth from one more seed: every cell it reaches more cheaply than any earlier seed becomes its own. */
-	const grow = (seed: number): void => {
-		const k = seeds.push(seed) - 1, heap: [number, number][] = [[0, seed]], less = (a: [number, number], b: [number, number]) => a[0] < b[0] || a[0] === b[0] && a[1] < b[1];
+	/** How far the given areas are, which claim none of the free land, and how much a seed is wanted beside them. */
+	const beside = new Array<number>(n).fill(Infinity), wanted = new Array<number>(n).fill(1);
+	/** Growth over the free land from the cells in `heap`, at the cost each starts with: every cell reached more cheaply than before is `k`'s. */
+	const spread = (heap: [number, number][], reached: number[], claim: number[], k: number): void => {
+		const less = (a: [number, number], b: [number, number]) => a[0] < b[0] || a[0] === b[0] && a[1] < b[1];
 		const push = (item: [number, number]) => { let i = heap.length; heap.push(item); while (i > 0) { const p = (i - 1) >> 1; if (!less(item, heap[p]!)) break; heap[i] = heap[p]!; i = p; } heap[i] = item; };
 		const pop = () => { const first = heap[0]!, last = heap.pop()!; if (heap.length) { let i = 0; while (i * 2 + 1 < heap.length) { let j = i * 2 + 1; if (j + 1 < heap.length && less(heap[j + 1]!, heap[j]!)) j++; if (!less(heap[j]!, last)) break; heap[i] = heap[j]!; i = j; } heap[i] = last; } return first; };
-		reached[seed] = 0; claim[seed] = k;
+		for (const [cost, i] of heap) { reached[i] = cost; claim[i] = k; }
 		while (heap.length) {
 			const [cost, i] = pop(); if (cost > reached[i]! || claim[i] !== k) continue;
 			for (const j of g.touching[i]!) { if (!free[j]) continue; const next = cost + apart(i, j) * step(i, j) * rough[j]!; if (next < reached[j]!) { reached[j] = next; claim[j] = k; push([next, j]); } }
 		}
 	};
+	const grow = (seed: number): void => { const k = seeds.push(seed) - 1; spread([[0, seed]], reached, claim, k); };
+	for (const area of given) {
+		const held = new Set(area), seat = besideGiven(area.length, cells.length / count, g.aspect / n), away = new Array<number>(n).fill(Infinity);
+		spread(area.filter(i => g.touching[i]!.some(j => !held.has(j))).map(i => [0, i]), away, new Array<number>(n).fill(-1), 0);
+		for (const i of cells) if (away[i]! < Infinity) { const { far, close } = seat(away[i]!); beside[i] = Math.min(beside[i]!, far); wanted[i] = Math.max(wanted[i]!, close); }
+	}
 	// Seeds stand on open ground, never on a river, a lake or a summit, each as far from the others as the land's own barriers put it.
 	const open = cells.filter(i => line[i]! < 0 && g.heights[i]! < .45), pool = open.length >= count ? open : cells;
-	grow(pool[Math.floor(rng() * pool.length)]!);
+	const first = pool[Math.floor(rng() * pool.length)]!; grow(given.length ? pool.reduce((best, i) => beside[i]! < Infinity && (beside[best] === Infinity || beside[i]! * wanted[i]! > beside[best]! * wanted[best]!) ? i : best, first) : first);
+	const far = (i: number) => Math.min(reached[i]!, beside[i]!) * wanted[i]!;
 	while (seeds.length < Math.min(count, pool.length)) {
-		let best = -1; for (const i of pool) if (reached[i]! < Infinity && !seeds.includes(i) && (best < 0 || reached[i]! > reached[best]!)) best = i;
+		let best = -1; for (const i of pool) if (reached[i]! < Infinity && !seeds.includes(i) && (best < 0 || far(i) > far(best))) best = i;
 		// Land no seed reaches yet (another landmass) takes the next seed before the reached land is divided further.
 		const apartLand = pool.find(i => reached[i] === Infinity); if (apartLand !== undefined && (best < 0 || rng() < .5)) best = apartLand;
 		if (best < 0) break; grow(best);

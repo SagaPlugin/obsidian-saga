@@ -508,7 +508,63 @@
       need(dist <= 50, 'Accepted physical mesh does not cover the frame.'); T.elev[i] = input.heights[best]; T.slopeN[i] = slopes[best];
     }
   };
+  // Cities beside rivers. A linked City's place, and the point where a Region road enters its frame, can lie on the Region's
+  // river: the Region draws both on ground far coarser than this. Neither ever moves. In this generation's own copy of the
+  // input the City is laid out from the nearest bank point that has room for a market square (`M`; `place` keeps the
+  // Region's point), on a bank with ground for the City where there is one. Roads that end at the place end at that point,
+  // a road that enters on the river keeps its entrance and comes ashore over a short bridge (`landings`), and its other
+  // points in the river go to the bank beside them. Null where nothing lies on a river, or no bank has room.
+  L.sagaRiverside = function (T, input, cfg) {
+    const channels = input.channels || [input.R], M = input.M;
+    // Water of a channel: a place or entrance on the sea or a lake is not answered here.
+    const river = p => { const i = T.idx(...p); return i >= 0 && T.water[i] === 1 && channels.some(R => R.slice(1).some((b, k) => GM.ptSeg(...p, R[k].x, R[k].y, b.x, b.y).d <= Math.max(R[k].hw, b.hw) + T.c * 1.5)); };
+    const edge = p => Math.min(p[0], p[1], T.W - p[0], T.H - p[1]);
+    const afloat = !input.standing && !T.relief && river(M), entering = !cfg.large && input.roads.some(r => r.entrances.some(e => river(e.point)));
+    if (!afloat && !entering) return null;
+    // The nearest buildable cell with `radius` clear around it, on a bank `fits` accepts.
+    const nearest = (p, radius, margin, fits) => {
+      let best = -1, near = Infinity;
+      for (let i = 0; i < T.n; i++) {
+        const x = T.cx(i), y = T.cy(i), d = Math.hypot(x - p[0], y - p[1]);
+        if (d >= near || !T.canDev(i) || !T.bank[i] || edge([x, y]) < margin || !fits(T.bank[i])) continue;
+        let clear = true;
+        for (let v = -radius; v <= radius && clear; v += 5) for (let u = -radius; u <= radius; u += 5) {
+          if (Math.hypot(u, v) > radius) continue;
+          const j = T.idx(x + u, y + v); if (!T.canDev(j) || T.bank[j] !== T.bank[i]) { clear = false; break; }
+        }
+        if (clear) { best = i; near = d; }
+      }
+      return best < 0 ? null : { point: [T.cx(best), T.cy(best)], distance: near, bank: T.bank[best] };
+    };
+    let home = afloat ? null : { point: M, bank: T.bank[T.idx(...M)] };
+    if (afloat) {
+      // Room for the square the City asks for, else for the smallest one it can be founded on.
+      const ground = Math.min(input.target * 1e6 * .5, 2e6);
+      for (const fits of [b => T.bankArea[b] >= ground, () => true]) for (const scale of [cfg.squareScale, .39]) home = home || nearest(M, Math.ceil(60 * scale + (cfg.foundingClearance || 0)) + T.c, 0, fits);
+      if (!home) return null;
+    }
+    // The City's own bank unless the other one is much nearer: a road then needs no second bridge.
+    const ashore = (p, margin) => { const any = nearest(p, T.c, margin, () => true), own = nearest(p, T.c, margin, b => b === home.bank); return own && own.distance <= any.distance * 3 + 80 ? own.point : any?.point; };
+    const roads = input.roads.map(road => {
+      const landings = [], points = [];
+      const add = p => { const last = points[points.length - 1]; if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > .5) points.push(p); };
+      road.points.forEach((p, k) => {
+        if (Math.hypot(p[0] - M[0], p[1] - M[1]) < .05) { add(home.point.slice()); return; }
+        if (!river(p)) { add(p); return; }
+        const entrance = road.entrances.some(e => Math.hypot(e.point[0] - p[0], e.point[1] - p[1]) < .05), bank = ashore(p, entrance ? 30 : 0);
+        if (!bank || T.dryStandingSegment && !T.dryStandingSegment(...p, ...bank)) { add(p); return; }
+        if (!entrance) { add(bank); return; }
+        landings.push({ a: p, b: bank });
+        for (const q of k ? [bank, p] : [p, bank]) add(q);
+      });
+      return points.length < 2 ? road : { ...road, points, ...(landings.length ? { landings } : {}) };
+    });
+    return { ...input, ...(afloat ? { M: home.point, place: M } : {}), roads, riverside: true };
+  };
+  // Every calibration pass builds the same ground, so what was found for an input is kept with it.
+  const riverside = new WeakMap();
   L.buildSagaTerrain = function (input, cfg) {
+    input = riverside.get(input) || input;
     const { W, H } = input, c = cfg.cell, nx = Math.ceil(W / c), ny = Math.ceil(H / c), n = nx * ny;
     const T = { W, H, c, nx, ny, n, imported: input, river: input.R ? { pts: input.R.map(p => ({ ...p })) } : null, hills: [] };
     for (const key of ['water', 'marsh', 'steep']) T[key] = new Uint8Array(n);
@@ -560,7 +616,7 @@
       }
       // Narrow streams can run between raster centres. Reserve cells whose
       // circumscribed disk touches water; retain exact physical channel widths.
-      T.riverDist[i] = best; T.water[i] = best <= (input.channels ? c / Math.sqrt(2) : 0) ? 1 : 0;
+      T.riverDist[i] = best; T.water[i] = best <= (input.channels || input.clear ? c / Math.sqrt(2) : 0) ? 1 : 0;
     }
     // Relaxed terrain (`cfg.relaxTerrain`): exclusions are not applied within `radius` of the accepted centre, within
     // 40 m of an inherited road (`roads`) or anywhere (`all`). The accepted terrain layer and the parent map are only
@@ -594,7 +650,12 @@
     // A partial river can leave one connected bank; narrow meanders may create
     // small unserved components on a planning raster. Neither invalidates all
     // the usable ground. Origins/bridges and final access checks remain strict.
-    if (input.R && !input.standing && !T.relief) need(!T.water[T.idx(...input.M)], 'The accepted city-centre is on water.');
+    // A standalone City on its river is founded again on its own ground instead (maps-city-v2.ts).
+    if (input.R && !input.standalone && !input.riverside) {
+      const next = L.sagaRiverside(T, input, cfg);
+      if (next) { riverside.set(input, next); return L.buildSagaTerrain(next, cfg); }
+    }
+    if (input.R && !input.standing && !T.relief) need(!T.water[T.idx(...input.M)], 'The accepted city-centre is on water.' + (input.standalone ? '' : ' Neither bank of the river has room for its market square.'));
     return T;
   };
 

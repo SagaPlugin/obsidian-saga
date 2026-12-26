@@ -13,8 +13,8 @@ export const LOCATION_KINDS = ['city', 'village', 'natural-feature', 'site'] as 
 export type LocationKind = typeof LOCATION_KINDS[number];
 export interface LocationGround {
 	/** Region territorial generation keeps every new Location inside owned land, including sites. Larger scales retain offshore wreck sites. */ offshoreSites?: boolean;
-	mesh: SimulationMesh; mask: readonly number[]; /** Cells beyond a linked child's footprint: neither buildable ground nor sea. */ outside?: ReadonlySet<number>; heights: readonly number[]; slope: readonly number[]; /** Cleaned terrain kind per cell, '' for water. */ labels: readonly string[];
-	lakes: readonly (readonly number[])[]; accumulation: readonly number[]; /** Total runoff leaving the land. */ runoff: number;
+	mesh: SimulationMesh; mask: readonly number[]; /** Cells beyond a linked child's footprint: neither buildable ground nor sea. */ outside?: ReadonlySet<number>; /** Land that a child map from before this one shows: what stands there is that map's to say, and only a city is placed on it. */ reserved?: ReadonlySet<number>; heights: readonly number[]; slope: readonly number[]; /** Cleaned terrain kind per cell, '' for water. */ labels: readonly string[];
+	lakes: readonly (readonly number[])[]; /** Cells of large lakes, whose shore carries harbours as a coast does. */ large?: ReadonlySet<number>; accumulation: readonly number[]; /** Total runoff leaving the land. */ runoff: number;
 	rivers: readonly (readonly number[])[]; mouths: readonly string[]; aspect: number;
 	/** Accepted climate/terrain fields, including local water below mapped river significance. */ moisture: readonly number[]; wetness: readonly number[];
 	scale: V2Recipe['scale'];
@@ -30,7 +30,7 @@ function waterAccess(g: LocationGround): { river: number[]; coast: number[]; acc
 	const n = g.mask.length, near = g.mesh.neighbours, lake = new Set(g.lakes.flat()), flow = new Array<number>(n).fill(0);
 	for (const path of g.rivers) for (const i of path) if (g.mask[i]! > 0) flow[i] = Math.max(flow[i]!, .35 + .65 * smoothstep(0, .3, Math.sqrt(g.accumulation[i]! / (g.runoff || 1))));
 	const river = flow.map((v, i) => Math.max(v, ...near[i]!.map(j => flow[j]! * .85)));
-	const offshore = hops(near, g.mask.map((v, i) => v <= 0 && !g.outside?.has(i))), coast = offshore.map(v => v === 1 ? 1 : v === 2 ? .55 : 0);
+	const offshore = hops(near, g.mask.map((v, i) => v <= 0 && !g.outside?.has(i) || !!g.large?.has(i))), coast = offshore.map(v => v === 1 ? 1 : v === 2 ? .55 : 0);
 	return { river, coast, access: river.map((r, i) => Math.max(r, coast[i]! * .8, near[i]!.some(j => lake.has(j)) ? .6 : 0)) };
 }
 export interface SettlementSuitability {
@@ -155,7 +155,7 @@ export function cityInteriorWeights(g: LocationGround, areas: readonly CityPlace
  * cannot take more. Continental Country minima may use the coarse dry-land fallback below. */
 export function placeLocations(g: LocationGround, counts: Readonly<Record<LocationKind, number>>, key: string, occupied: readonly MapPoint[] = [], suitable = settlementSuitability(g), cityAreas: readonly CityPlacementArea[] = [], interiorWeights?: number[]): Record<LocationKind, MapPoint[]> {
 	const rng = random(key), near = g.mesh.neighbours, sites = g.mesh.sites, lake = new Set(g.lakes.flat());
-	const land = g.mask.map((v, i) => v > 0 && !lake.has(i)), family = (i: number) => REGION_V2_TERRAIN[g.labels[i]!]?.family ?? '';
+	const land = g.mask.map((v, i) => v > 0 && !lake.has(i)), free = (i: number) => !g.reserved?.has(i), open = g.reserved ? land.map((v, i) => v && free(i)) : land, family = (i: number) => REGION_V2_TERRAIN[g.labels[i]!]?.family ?? '';
 	const apart = (a: MapPoint, b: MapPoint) => Math.hypot((a[0] - b[0]) * g.aspect, a[1] - b[1]);
 	const placed: { kind: LocationKind | 'kept'; point: MapPoint }[] = occupied.map(point => ({ kind: 'kept', point }));
 	const out: Record<LocationKind, MapPoint[]> = { 'city': [], 'village': [], 'natural-feature': [], 'site': [] };
@@ -233,22 +233,23 @@ export function placeLocations(g: LocationGround, counts: Readonly<Record<Locati
 		}
 	}
 	if (g.scale !== 'country' || !cityAreas.length) settlements('city', suitable.city, counts.city, weightedCities ? localCitySpacing(undefined, counts.city) : citySpacing);
-	settlements('village', suitable.village, counts.village, g.scale === 'country' ? .16 : .11);
+	settlements('village', g.reserved ? suitable.village.map((v, i) => free(i) ? v : 0) : suitable.village, counts.village, g.scale === 'country' ? .16 : .11);
 
 	// Natural features are the physical things a traveller would name, taken in turn from each kind the map really has.
-	const summit = land.flatMap((v, i) => v && g.heights[i]! >= .5 && near[i]!.every(j => g.heights[j]! <= g.heights[i]!) ? [i] : []).sort((a, b) => g.heights[b]! - g.heights[a]! || a - b);
-	const lakes = [...g.lakes].sort((a, b) => b.length - a.length).map(cells => { const cx = cells.reduce((s, i) => s + sites[i]![0], 0) / cells.length, cy = cells.reduce((s, i) => s + sites[i]![1], 0) / cells.length;
+	const summit = open.flatMap((v, i) => v && g.heights[i]! >= .5 && near[i]!.every(j => g.heights[j]! <= g.heights[i]!) ? [i] : []).sort((a, b) => g.heights[b]! - g.heights[a]! || a - b);
+	// A large lake is named apart (`maps-v2-water-names.ts`), and rivers that meet or end out on it are no place of their own.
+	const lakes = g.lakes.filter(cells => !cells.some(i => g.large?.has(i))).sort((a, b) => b.length - a.length).map(cells => { const cx = cells.reduce((s, i) => s + sites[i]![0], 0) / cells.length, cy = cells.reduce((s, i) => s + sites[i]![1], 0) / cells.length;
 		return cells.reduce((best, i) => apart(sites[i]!, [cx, cy]) < apart(sites[best]!, [cx, cy]) ? i : best, cells[0]!); });
 	const byFlow = g.rivers.map((path, p) => ({ path, mouth: g.mouths[p], flow: g.accumulation[path[Math.max(0, path.length - 2)]!]! })).sort((a, b) => b.flow - a.flow);
 	const mouths = byFlow.filter(r => r.mouth === 'sea' || r.mouth === 'basin').map(r => r.path[r.mouth === 'sea' ? Math.max(0, r.path.length - 2) : r.path.length - 1]!);
 	const confluences = byFlow.filter(r => r.mouth === 'confluence').map(r => r.path[r.path.length - 1]!);
 	// A fall or gorge: the steepest reach of a river well above the lowland.
 	const falls = byFlow.flatMap(r => { const reach = r.path.filter(i => land[i] && g.heights[i]! > .25).sort((a, b) => g.slope[b]! - g.slope[a]! || a - b)[0]; return reach !== undefined && g.slope[reach]! > 1.5 ? [reach] : []; });
-	const cliffs = land.flatMap((v, i) => v && g.labels[i] === 'sea-cliff' ? [i] : []).sort((a, b) => g.slope[b]! - g.slope[a]! || a - b);
-	const wetlands = land.flatMap((v, i) => v && family(i) === 'wetland' ? [i] : []).sort((a, b) => g.accumulation[b]! - g.accumulation[a]! || a - b);
-	const ice = land.flatMap((v, i) => v && family(i) === 'ice' ? [i] : []).sort((a, b) => g.heights[b]! - g.heights[a]! || a - b);
-	const flats = land.flatMap((v, i) => v && g.labels[i] === 'salt-flat' ? [i] : []);
-	const groups = [summit, lakes, mouths, cliffs, falls, confluences, wetlands, ice, flats].filter(list => list.length), cursor = groups.map(() => 0);
+	const cliffs = open.flatMap((v, i) => v && g.labels[i] === 'sea-cliff' ? [i] : []).sort((a, b) => g.slope[b]! - g.slope[a]! || a - b);
+	const wetlands = open.flatMap((v, i) => v && family(i) === 'wetland' ? [i] : []).sort((a, b) => g.accumulation[b]! - g.accumulation[a]! || a - b);
+	const ice = open.flatMap((v, i) => v && family(i) === 'ice' ? [i] : []).sort((a, b) => g.heights[b]! - g.heights[a]! || a - b);
+	const flats = open.flatMap((v, i) => v && g.labels[i] === 'salt-flat' ? [i] : []);
+	const groups = [summit, lakes, mouths, cliffs, falls, confluences, wetlands, ice, flats].map(list => g.large ? list.filter(i => !g.large!.has(i)) : list).map(list => g.reserved ? list.filter(free) : list).filter(list => list.length), cursor = groups.map(() => 0);
 	for (const spacing of [.09, .06, .04]) for (let round = 0; out['natural-feature'].length < counts['natural-feature'] && groups.some((list, k) => cursor[k]! < list.length); round++)
 		for (let k = 0; k < groups.length && out['natural-feature'].length < counts['natural-feature']; k++)
 			// Each kind offers its next few best candidates per round, so one crowded summit does not use up the whole list.
@@ -260,7 +261,7 @@ export function placeLocations(g: LocationGround, counts: Readonly<Record<Locati
 	const offshore = hops(near, g.mask.map(v => v > 0)), shallows = g.mask.map((v, i) => v <= 0 && !g.outside?.has(i) && offshore[i]! >= 1 && offshore[i]! <= 2 && !g.mesh.boundary[i]);
 	const wet = g.offshoreSites !== false && shallows.includes(true) ? Math.round(counts.site * .15) : 0;
 	const siteSpacing = .09 * Math.sqrt(MAX_LOCATIONS / Math.max(MAX_LOCATIONS, counts.site));
-	ranked('site', land.map((v, i) => !v ? 0 : (.35 + .65 * remote(i)) * (family(i) === 'ice' ? .25 : family(i) === 'mountain' ? g.heights[i]! > .75 ? .15 : .45 : family(i) === 'wetland' ? .5 : 1) * (g.slope[i]! > 4 ? .3 : 1) * (g.mesh.boundary[i] ? .5 : 1)), counts.site - wet, siteSpacing, .05);
+	ranked('site', open.map((v, i) => !v ? 0 : (.35 + .65 * remote(i)) * (family(i) === 'ice' ? .25 : family(i) === 'mountain' ? g.heights[i]! > .75 ? .15 : .45 : family(i) === 'wetland' ? .5 : 1) * (g.slope[i]! > 4 ? .3 : 1) * (g.mesh.boundary[i] ? .5 : 1)), counts.site - wet, siteSpacing, .05);
 	if (g.offshoreSites !== false) ranked('site', shallows.map((v, i) => v ? .5 + remote(i) * .5 : 0), counts.site, siteSpacing, .05);
 	return out;
 }

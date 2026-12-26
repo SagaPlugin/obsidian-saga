@@ -57,7 +57,7 @@ export function summaryBiomes(summary: GeographySummary): string {
  * authoritative; this does not rewrite accepted simulation or an existing child's recipe. */
 export function summaryPreferences(base: V2Recipe['preferences'], summary: GeographySummary, scale: V2Recipe['scale']): V2Recipe['preferences'] {
 	const shares = (family: string) => summary.biomes.filter(b => REGION_V2_TERRAIN[b.kind]?.family === family).reduce((sum, b) => sum + b.share, 0);
-	const biome = summary.temperature < .22 ? 'tundra' : summary.moisture < .19 ? 'desert' : shares('forest') > .6 ? 'forest' : summary.biomes.filter(b => ['grassland', 'savanna', 'steppe'].includes(b.kind)).reduce((sum, b) => sum + b.share, 0) > .6 ? 'grassland' : 'balanced';
+	const biome = summary.temperature < .22 ? shares('forest') > .6 ? 'forest' : shares('forest') > .2 ? 'balanced' : 'tundra' : summary.moisture < .19 ? 'desert' : shares('forest') > .6 ? 'forest' : summary.biomes.filter(b => ['grassland', 'savanna', 'steppe'].includes(b.kind)).reduce((sum, b) => sum + b.share, 0) > .6 ? 'grassland' : 'balanced';
 	const seaLevel = clamp(summary.temperature + summary.elevation * .38);
 	const temperature = scale === 'continent' ? clamp(1 - (1 - seaLevel) * 78 / 70) : scale === 'world' ? base.temperature : seaLevel;
 	return { ...base, temperature, moisture: clamp(summary.moisture), biome: scale === 'world' ? 'balanced' : biome };

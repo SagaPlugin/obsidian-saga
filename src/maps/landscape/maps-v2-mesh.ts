@@ -21,7 +21,17 @@ export async function irregularMesh(seed: string, target: number, aspect: number
 	for (let trial = 0; kept(first); trial++) { if (trial > 4096) throw new Error('No ground is left to sample around the fixed sites of this mesh.'); first = [rng() * aspect, rng()]; }
 	add(first);
 	let work = 0;
-	while (active.length) {
+	/** A place far from every cell: ground that fixed sites part from the rest, as on a map that grew on two opposite sides. Sampling spreads from cell to cell and never gets there by itself. */
+	const missed = (): MapPoint | null => {
+		if (fixed?.keepOut.length) for (let y = radius; y < 1; y += radius * 1.5) for (let x = radius; x < aspect; x += radius * 1.5) {
+			if (kept([x, y])) continue; const gx = Math.floor(x / bucket), gy = Math.floor(y / bucket); let near = false;
+			for (let a = gx - 5; a <= gx + 5 && !near; a++) for (let b = gy - 5; b <= gy + 5; b++) { const i = grid.get(key(a, b)); if (i !== undefined && Math.hypot(points[i]![0] - x, points[i]![1] - y) < radius * 3) { near = true; break; } }
+			if (!near) return [x, y];
+		}
+		return null;
+	};
+	for (let start: MapPoint | null = null; active.length || (start = missed()); start = null) {
+		if (start) add(start);
 		const slot = Math.floor(rng() * active.length), p = points[active[slot]!]!; let found = false;
 		for (let trial = 0; trial < 24; trial++) {
 			const angle = rng() * Math.PI * 2, distance = radius * Math.sqrt(1 + 3 * rng()), q: MapPoint = [p[0] + Math.cos(angle) * distance, p[1] + Math.sin(angle) * distance];

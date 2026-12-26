@@ -3,12 +3,18 @@ import { edgeNeighbours } from '../landscape/maps-v2-areas';
 import { components, fbm } from '../landscape/maps-v2-fields';
 import { inside, signedArea } from '../landscape/maps-v2-mesh';
 import { cartographyFootprint } from './maps-cartography-footprint';
+import { snowShare } from './maps-climate-cover';
 import { hash, random } from '../maps-primitives';
 import type { PhysicalPath } from './maps-render-model';
 import { REGION_V2_TERRAIN } from '../landscape/maps-v2-taxonomy';
 
 export interface ForestSignal { moisture: number; temperature: number; vegetation: number; slope: number; kind: string; }
-/** One union, one candidate lattice, at most nine compound paint paths. No per-area or per-tree
+/** The greens a crown is painted in, by the ground it stands on. The shapes never depend on them. */
+export const CANOPY_GROUNDS = ['', 'cold-', 'wet-', 'dry-'] as const;
+const CANOPY_GROUND: Readonly<Record<string, number>> = { 'taiga': 1, 'conifer-forest': 1, 'tundra': 1, 'bog': 1, 'ice-field': 1, 'glacier': 1, 'alpine': 1,
+	'temperate-rainforest': 2, 'tropical-rainforest': 2, 'tropical-forest': 2, 'swamp': 2, 'savanna': 3, 'scrubland': 3, 'steppe': 3, 'desert': 3, 'badlands': 3 };
+/** One union and one candidate lattice. Trees are painted in rows from the far side to the near one, a few compound paths for each row and kind of
+ * ground, so that every crown stands in front of those behind it; the floor, shadows, trunks and snow are one path each. No per-area or per-tree
  * nodes/store. Exact accepted rings (including holes) clip even shadows and raised crowns.
  * The existing presentation cache owns these paths; hidden/off consumers never call this. */
 export function forestCartographyPaths(doc: MapDocument, detail: boolean, signals: () => ((p: MapPoint) => ForestSignal | null) | null): PhysicalPath[] {
@@ -21,10 +27,13 @@ export function forestCartographyPaths(doc: MapDocument, detail: boolean, signal
 	const footprint = cartographyFootprint(doc, 'forest', () => spacing * 2);
 	if (!footprint) return [];
 	const { mesh, cells, polygons, clipShape, locator, inFootprint: inForest, clearance } = footprint, current = footprint.current;
-	const number = (v: number) => String(Math.round(v * 1e7) / 1e7), ring = (points: readonly MapPoint[]) => `M${points.map(p => `${number(p[0])},${number(p[1])}`).join('L')}Z`;
+	const number = (v: number) => String(Math.round(v * 1e6) / 1e6), ring = (points: readonly MapPoint[]) => `M${points.map(p => `${number(p[0])},${number(p[1])}`).join('L')}Z`;
 	const nx = Math.max(1, Math.floor(extent.widthKm / spacing)), ny = Math.max(1, Math.floor(extent.heightKm / spacing));
 	const sample = signals();
-	const glades = fbm(`${doc.generator.seed}:forest-cartography-glades`, 3, 8), pieces: string[][] = Array.from({ length: 9 }, () => []);
+	const glades = fbm(`${doc.generator.seed}:forest-cartography-glades`, 3, 8), shadows: string[] = [], trunks: string[] = [], floor: string[] = [], snow: string[] = [];
+	// Rows of crowns by the ground they stand on. The first six greens of a ground are two stands of shaded, middle and light leaves, the seventh is the flecks.
+	const rows = new Map<number, string[][]>(), row = spacing / extent.heightKm;
+	const leaf = (p: MapPoint, slot: number, mark: string) => { const y = Math.floor(p[1] / row); let sheets = rows.get(y); if (!sheets) rows.set(y, sheets = []); (sheets[slot] ??= []).push(mark); };
 	const painted = new Set<number>(), paintedPoints: MapPoint[] = [];
 	const draw = (p: MapPoint, rng: () => number, forcedRadius?: number) => {
 		const s = sample?.(p), kind = s?.kind, openness = kind === 'woodland' || kind === 'tropical-seasonal-forest' ? .18 : 0;
@@ -35,8 +44,8 @@ export function forestCartographyPaths(doc: MapDocument, detail: boolean, signal
 		// Closed forest overlaps crowns on the same bounded lattice; open terrain keeps
 		// its accepted sparse distribution. No extra candidates, nodes or zoom tier.
 		const desired = forcedRadius ?? spacing * (dense ? .8 + rng() * .25 : .43 + rng() * .28);
-		const r = Math.min(desired, (clearance(p, desired * 1.9) - extentMax * 1e-7) / 1.9);
-		if (r <= extentMax * 1e-6 || !inForest(p)) return;
+		const r = Math.min(desired, (clearance(p, desired * 1.9) - extentMax * 2e-6) / 1.9);
+		if (r <= extentMax * 1e-5 || !inForest(p)) return;
 		const tall = kind === 'taiga' || kind === 'conifer-forest';
 		const tropical = kind === 'tropical-rainforest' || kind === 'tropical-forest', humid = kind === 'temperate-rainforest', seasonal = kind === 'tropical-seasonal-forest';
 		const savanna = kind === 'savanna', scrub = kind === 'scrubland' || kind === 'steppe';
@@ -47,55 +56,46 @@ export function forestCartographyPaths(doc: MapDocument, detail: boolean, signal
 			const midpoint = (a: MapPoint, b: MapPoint) => `${number((a[0] + b[0]) / 2)},${number((a[1] + b[1]) / 2)}`;
 			return `M${midpoint(points[count - 1]!, points[0]!)}${points.map((a, i) => `Q${number(a[0])},${number(a[1])} ${midpoint(a, points[(i + 1) % count]!)}`).join('')}Z`;
 		};
-		pieces[0]!.push(ellipse(.12, .18, 1.05, .65));
+		shadows.push(ellipse(.12, .18, 1.05, .65));
 		// Reach just below each crown profile. Later crown paint naturally conceals
 		// trunks inside closed canopy, while exposed trees retain a short visible stem.
 		const trunkEnd = tropical ? .96 : humid ? .8 : tall ? .7 : savanna ? .4 : scrub ? .48 : seasonal ? .58 : .72;
-		pieces[1]!.push(ring([q(-.055, .05), q(.06, .02), q(.07, trunkEnd), q(-.05, trunkEnd)]));
-		const color = 2 + Math.floor(rng() * 3), lean = (rng() - .5) * .4;
+		trunks.push(ring([q(-.055, .05), q(.06, .02), q(.07, trunkEnd), q(-.05, trunkEnd)]));
+		const ground = 7 * (CANOPY_GROUND[kind ?? ''] ?? 0), lean = (rng() - .5) * .4;
+		// Uneven clumps of leaves: no two crowns are alike and none has one smooth outline.
+		const lop = (rng() - .5) * .3, clump = (cx: number, cy: number, rx: number, ry: number) => {
+			const points = Array.from({ length: 5 }, (_, k) => { const angle = (k + (rng() - .5) * .7) * Math.PI * 2 / 5, swell = .75 + rng() * .55; return q(cx + lop * (cy < -.3 ? 1 : .3) + Math.cos(angle) * rx * swell, cy + Math.sin(angle) * ry * swell); });
+			const middle = (a: MapPoint, b: MapPoint) => `${number((a[0] + b[0]) / 2)},${number((a[1] + b[1]) / 2)}`;
+			return `M${middle(points[4]!, points[0]!)}${points.map((a, i) => `Q${number(a[0])},${number(a[1])} ${middle(a, points[(i + 1) % 5]!)}`).join('')}Z`;
+		};
+		// The two greens of a ground drift through the forest in stands. The floor beneath the crowns ties them to the land around.
+		const stand = glades(p[0] * extent.widthKm / extent.heightKm * 1.7 + 9, p[1] * 1.7 + 4) + (rng() - .5) * .5 > 0 ? 3 : 0;
+		floor.push(clump(.1 + (rng() - .5) * .5, .32 + (rng() - .5) * .4, 1.1, .85));
+		const top = -1.35 - rng() * .4;
 		if (tall) {
-			pieces[color]!.push(ring([q(lean, -1.8), q(-.4, -.85), q(-.25, -.9), q(-.82, -.12), q(-.5, -.24), q(-1, .5), q(.25, .62), q(.95, .35), q(.5, -.3), q(.65, -.2), q(.25, -.95), q(.34, -.83)]));
-			pieces[5]!.push(ring([q(lean, -1.65), q(-.25, -.78), q(-.13, -.88), q(-.63, .12), q(-.27, .04), q(-.67, .4), q(-.1, .25)]));
+			const w = .84 + rng() * .28, jag = () => (rng() - .5) * .16, at = (x: number, y: number) => q(x * w + jag(), y + jag());
+			leaf(p, ground + stand, ring([q(lean, top), at(-.3, -.85), at(-.22, -.8), at(-.66, -.18), at(-.5, -.2), at(-.92, .5), at(0, .62), at(.9, .46), at(.48, -.2), at(.62, -.2), at(.2, -.82), at(.3, -.88)]));
+			leaf(p, ground + stand + 1, ring([q(lean, top + .1), at(-.26, -.82), at(-.55, -.16), at(-.42, -.18), at(-.78, .4), at(-.05, .4), at(.02, -.3)]));
+			if (rng() < .6) leaf(p, ground + stand + 2, ring([q(lean - .04, top + .22), at(-.28, -.62), at(-.5, .02), at(-.2, -.2)]));
 		} else {
-			// Uneven overlapping lobes give broadleaf crowns a soft raised silhouette without
-			// blur, repeated stamps or a costly SVG filter. Highlights remain muted green.
-			// Rainforest has broad, overlapping umbrella tiers; temperate wet forest has
-			// upright, smaller crowns; seasonal woods have a flatter, open branching crown.
-			const lobes = tropical ? 7 : humid ? 5 : seasonal || savanna ? 3 : scrub ? 3 : 4;
-			const wide = tropical ? 1.12 : savanna ? 1.25 : scrub ? .62 : seasonal ? 1.08 : humid ? .8 : 1;
-			const height = tropical ? 1 : savanna ? .42 : scrub ? .6 : seasonal ? .7 : humid ? 1.15 : 1.05;
-			pieces[color]!.push(ellipse(0, -.12, wide, height * .78));
-			for (let lobe = 0; lobe < lobes; lobe++) {
-				const angle = lobe * Math.PI * 2 / lobes + rng() * .6, cx = Math.cos(angle) * .5 * wide, cy = Math.sin(angle) * .38 * height - .29, radius = .38 + rng() * .18;
-				if (tropical) {
-					// Radiating, pointed crown fans break the rounded broadleaf silhouette.
-					const leaf = (length: number, breadth: number, offset: number) => {
-						const points = [[0, 0], [.42, -breadth], [length, 0], [.48, breadth]].map(([u, v]) => q(cx + Math.cos(angle) * u! - Math.sin(angle) * v! - offset, cy + Math.sin(angle) * u! + Math.cos(angle) * v! - offset));
-						const at = (i: number) => points[i]!.map(number).join(',');
-						return `M${at(0)}Q${at(1)} ${at(2)}Q${at(3)} ${at(0)}Z`;
-					};
-					pieces[color]!.push(leaf(.72, .28, 0));
-					if (!dense) pieces[5 + (lobe % 3)]!.push(leaf(.53, .15, .035));
-				} else {
-					pieces[color]!.push(ellipse(cx, cy, radius * wide, radius * height));
-					const highlight = ellipse(cx - .1, cy - .13, radius * wide * .73, radius * height * .6);
-					if (!dense) pieces[5 + (lobe % 3)]!.push(highlight);
-				}
-			}
-			// Broken, overlapping foliage clusters retain dark channels inside each crown.
-			// Light is concentrated upper-left, rather than one flat disc or equally bright
-			// isolated dots. All detail stays grouped inside the existing crown silhouette.
-			if (dense) for (const [j, [x, y]] of [[-.34, -.47], [.22, -.42], [-.29, .02], [.27, .03]].entries()) {
-				const cx = (x! + (rng() - .5) * .12) * wide, cy = (y! + (rng() - .5) * .1) * height;
-				const radius = .24 + rng() * .08, ink = j < 2 ? 5 : 7;
-				pieces[ink]!.push(ellipse(cx, cy, radius * wide, radius * height, 5));
-				pieces[ink]!.push(ellipse(cx + .12 * wide, cy - .09 * height, radius * wide * .78, radius * height * .72, 5));
-				if (j < 2) pieces[6]!.push(ellipse(cx - .05 * wide, cy - .08 * height, radius * wide * .48, radius * height * .35, 5));
-			}
+			// Rainforest crowns are broad, wet temperate ones upright, seasonal woods flatter and open, savanna trees spread wide and scrub stays low.
+			const sway = .9 + rng() * .22, wide = Math.min(1.3, (tropical ? 1.12 : savanna ? 1.25 : scrub ? .62 : seasonal ? 1.08 : humid ? .84 : 1) * sway), height = (tropical ? 1 : savanna ? .42 : scrub ? .6 : seasonal ? .7 : humid ? 1.12 : 1) * (2 - sway);
+			// Dark leaves beneath, lighter ones gathered towards the west, where the light comes from. Few and large in a wet tropical crown.
+			const heap = (slot: number, count: number, reachX: number, reachY: number, dx: number, dy: number, size: number) => { for (let l = 0; l < count; l++) { const angle = (l + rng() * .9) * 2.4, far = Math.sqrt((l + .4) / count), z = size * (.7 + rng() * .6); leaf(p, ground + stand + slot, clump((dx + Math.cos(angle) * far * reachX) * wide, (dy + Math.sin(angle) * far * reachY) * height, z * wide, z * .88 * height)); } };
+			heap(0, 7, .62, .56, .03, -.16, .37); heap(1, tropical ? 4 : 6, .5, .42, -.07, -.27, tropical ? .36 : .29); heap(2, seasonal || savanna || scrub ? 2 : tropical ? 3 : 4, .48, .36, -.16, -.4, .16);
+		}
+		// Snow on the upper tiers of a crown, on more trees and lower down them the colder it is. The tree's own lean decides, so no draw is added.
+		const share = s ? snowShare(s.temperature) : 0;
+		if (share > .3 && lean / .4 + .5 < share * 1.15 - .1) {
+			if (tall) {
+				snow.push(ring([q(lean, top), q(-.34, -.8), q(-.12, -.98), q(.1, -.8), q(.28, -.78)]));
+				if (share > .5) snow.push(ring([q(-.28, -.74), q(-.7, -.1), q(-.42, -.3), q(-.16, -.14), q(.16, -.4), q(.12, -.78)]));
+				if (share > .75) snow.push(ring([q(-.52, -.14), q(-.9, .48), q(-.54, .2), q(-.16, .38), q(.12, .08), q(-.1, -.1)]));
+			} else snow.push(ring([q(-.6, -.48), q(-.36, -.86), q(0, -1), q(.38, -.84), q(.52, -.6), q(.2, -.7), q(-.08, -.58), q(-.32, -.66)]));
 		}
 		// Only small light flecks change with detail; random consumption and all major
 		// geometry remain identical on both sides of the zoom threshold.
-		if (rng() < .5) { const fleck = ellipse(-.3, -.65, .2, .12); if (detail) pieces[8]!.push(fleck); }
+		if (rng() < .5) { const fleck = clump(-.26, tall ? -.5 : -.56, .15, .09); if (detail) leaf(p, ground + 6, fleck); }
 	};
 	for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
 		const rng = random(String(hash(`${doc.generator.seed}:forest-canopy:${x}:${y}`))), p: MapPoint = [(x + .04 + rng() * .92) / nx, (y + .04 + rng() * .92) / ny];
@@ -116,5 +116,10 @@ export function forestCartographyPaths(doc: MapDocument, detail: boolean, signal
 		for (let i = 0; i + 1 < xs.length; i += 2) if (best < 0 || xs[i + 1]! - xs[i]! > xs[best + 1]! - xs[best]!) best = i;
 		if (best >= 0) { const p: MapPoint = [(xs[best]! + xs[best + 1]!) / 2, y]; draw(p, random(`${doc.generator.seed}:forest-small:${p.join(',')}`), Math.min(spacing * .45, (xs[best + 1]! - xs[best]!) * extent.widthKm * .3)); }
 	}
-	return pieces.flatMap((paths, k) => paths.length ? [{ layer: 'cartography', kind: `forest-canopy-${k}`, path: paths.join(''), clipShape }] : []);
+	// Row by row and, within a row, green by green, so that crowns on two kinds of ground overlap as they do on one.
+	const out: PhysicalPath[] = [], emit = (kind: string, marks: readonly string[] | undefined) => { if (marks?.length) out.push({ layer: 'cartography', kind: `forest-canopy-${kind}`, path: marks.join(''), clipShape }); };
+	emit('floor', floor); emit('0', shadows); emit('1', trunks);
+	for (const [, sheets] of [...rows].sort((a, b) => a[0] - b[0])) for (let slot = 0; slot < 7; slot++) CANOPY_GROUNDS.forEach((name, ground) => emit(`${name}${slot + 2}`, sheets[ground * 7 + slot]));
+	emit('snow', snow);
+	return out;
 }

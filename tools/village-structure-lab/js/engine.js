@@ -18,9 +18,11 @@
     const seed = typeof input.seed === 'number' ? (need(Number.isSafeInteger(input.seed) && input.seed >= 0 && input.seed <= 0xffffffff, 'Invalid Village seed.'), input.seed)
       : V.villageSeed(input.seed?.mapSeed, input.seed?.salt ?? 0);
     const profile = V.readProfile(input.profile), population = V.population(input.population);
-    const frame = V.validateFrame(input.frame);
+    let frame = V.validateFrame(input.frame);
     yield 'frame';
     const ground = yield* V.groundSteps(frame, V.cellFor(frame.W, frame.H));
+    // A standalone Village surveys its own roads to the frame; every later phase and check reads them as its approaches.
+    if (population.value && !population.issues.length) { const own = V.ownApproaches(frame, ground, seed, population.value); if (own.length) frame = V.validateFrame({ ...frame, roads: own }); }
     const summary = V.groundSummary(ground, frame);
     yield 'assess';
     // The landing is assessed on the planning site wherever fishing may be asked of the ground (primary, supporting, or
@@ -32,7 +34,7 @@
     const capability = V.capabilities({ profile, population, ground: summary, composition, landing }), refused = capability.state === 'refused';
     const state = refused ? 'refused' : 'generated';
     let outcome = null;
-    const fabricOptions={prosperity:composition.prosperity,salt:input.detailSalt??0};
+    const fabricOptions={prosperity:composition.prosperity,salt:input.detailSalt??0,revision:V.FABRIC_REVISION};
     need(Number.isSafeInteger(fabricOptions.salt)&&fabricOptions.salt>=0&&fabricOptions.salt<=0xffffffff,'Invalid visual detail salt.');
     if (state === 'generated') outcome = yield* V.composeSteps({ frame, ground, seed, population, composition, site, shore, landing, summary, fabricOptions }, keep);
     yield 'publish';
@@ -53,7 +55,7 @@
       },
     };
     model.diagnostics = V.check(model, frame, ground, outcome);
-    if (keep) { keep.ground = ground; if (outcome) { keep.plan = outcome.plan; keep.land = outcome.land; keep.fabric = outcome.fabric; } }
+    if (keep) { keep.ground = ground; keep.frame = frame; if (outcome) { keep.plan = outcome.plan; keep.land = outcome.land; keep.fabric = outcome.fabric; } }
     return model;
   };
   // The stored `village` layer payload of a generated model (Saga's `VillageLayer`), rounded as
@@ -130,7 +132,12 @@
       let got = V.fillFrontage(P, quota[k], 160, [], opts); if (got < quota[k]) got += V.fillFrontage(P, quota[k] - got, 260, [], opts); housed += got; short += quota[k] - got; });
     if (short) housed += V.fillFrontage(P, short, demand.reach, specials);
     yield 'holdings';
-    const fieldReach = Math.max(200, Math.min(.5 * Math.max(frame.W, frame.H), Math.sqrt(Math.min(demand.arableHa, V.ARABLE_SHARE * ground.n * ground.c * ground.c / 1e4) * 1e4 / Math.PI) + demand.coreRadius * .4));
+    // The streets laid out before the houses are an estimate of what the village needs. Where the ground broke up their
+    // frontage, more lanes follow into free ground until the households are placed or no useful ground is left.
+    const unplaced = demand.households - outlying - housed;
+    if (unplaced > Math.max(1, demand.households * .04)) housed += V.growStreets(P, unplaced, specials);
+    yield 'holdings';
+    const fieldReach = Math.max(200, Math.min(.5 * Math.max(frame.W, frame.H), Math.sqrt(Math.min(demand.arableHa, V.landPlan(composition).arable * ground.n * ground.c * ground.c / 1e4) * 1e4 / Math.PI) + demand.coreRadius * .4));
     const lanes = V.planBackLanes(P, fieldReach);
     // Only a village that still needs ground builds along its back lanes.
     P.reserveOpen = true;
@@ -146,7 +153,8 @@
     housed += out;
     if (out < outlying) { P.need.farmsteads += outlying - out; housed += V.fillFrontage(P, outlying - out, demand.reach, specials); }
     yield 'holdings';
-    V.reservePalisade(P);
+    const moved = V.reservePalisade(P);
+    if (moved) housed += V.growStreets(P, moved, specials) - moved;
     const land = yield* V.allocateLand(P, zones);
     yield 'refine';
     V.trimTracks(P, land);
@@ -159,7 +167,7 @@
     const ha = (use) => Math.round(structure.landUse.filter(u => u.use === use).reduce((s, u) => s + u.areas.reduce((t, a) => t + V.areaOf(a), 0), 0) / 1e3) / 10;
     const occupants = [...structure.holdings, ...structure.sites], placed = occupants.reduce((s, h) => s + h.households, 0), offset = Math.round(Math.hypot(core.x - frame.point[0], core.y - frame.point[1]));
     if (placed < demand.households) shortfalls.push(`The ground accommodates ${placed} of the ${demand.households} households of a population of ${demand.population}; the rest have no usable accommodation near the core.`);
-    if (ha('arable') < demand.arableHa * .98) shortfalls.push(`Open fields in the frame: ${ha('arable')} ha of about ${Math.round(demand.arableHa)} ha the village would plough; the rest lies beyond the frame or on unusable ground.`);
+    if (ha('arable') < demand.arableHa * .98) shortfalls.push(`Open fields in the frame: ${ha('arable')} ha of about ${Math.round(demand.arableHa)} ha the village would plough; the rest lies beyond the frame, on unusable ground or in the pasture, heath and woods it keeps.`);
     for (const kind of demand.specials) if (!structure.holdings.some(h => h.kind === kind)) shortfalls.push(`No lot suited the ${kind}; it was left out rather than placed on poor ground.`);
     if (out < outlying) shortfalls.push(`${outlying - out} of ${outlying} outlying farmsteads found no usable ground along the field tracks and joined the nucleus.`);
     if (offset > 1) shortfalls.push(`The nucleus lies ${offset} m from the Village point, the best of ${core.candidates.length} candidate sites around it; the point is not moved.`);

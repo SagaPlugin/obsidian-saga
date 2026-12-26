@@ -59,6 +59,12 @@ export interface VillageFabric {
 	buildingShadow: MapPoint[][]; roofLight: MapPoint[][]; roofCourses: MapPoint[][];
 	fieldFurrows: MapPoint[][]; fieldEdges: MapPoint[][]; treeCrowns: MapPoint[][][]; treeLight: MapPoint[][]; treeShadow: MapPoint[][];
 	hedgeLeaf: MapPoint[][]; palisade: MapPoint[][]; palisadePosts: MapPoint[][]; palisadeGates: MapPoint[][];
+	/** What a layer of the current drawing `revision` adds; absent on layers accepted before it. */
+	fences?: MapPoint[][]; paving?: MapPoint[][]; parterres?: MapPoint[][]; gardenWalks?: MapPoint[][]; flowers?: MapPoint[][]; wells?: MapPoint[][];
+	pits?: MapPoint[][]; trams?: MapPoint[][]; heathWash?: MapPoint[][][]; coupes?: MapPoint[][][];
+	/** The palisade as one structure: ditch, bank with its slope and strokes, walk, stakes, and the gatehouses over its openings. */
+	palisadeDitch?: MapPoint[][]; palisadeDeep?: MapPoint[][]; palisadeBank?: MapPoint[][]; palisadeSlope?: MapPoint[][]; palisadeHatch?: MapPoint[][]; palisadeShade?: MapPoint[][]; palisadeWalk?: MapPoint[][];
+	palisadePlank?: MapPoint[][]; palisadeStakes?: MapPoint[][][]; palisadeTips?: MapPoint[][]; palisadeRail?: MapPoint[][]; gateShadow?: MapPoint[][]; gateRoof?: MapPoint[][]; gateRoofDark?: MapPoint[][]; gateLines?: MapPoint[][]; gatePosts?: MapPoint[][];
 	/** Illustrated-only presentation, independent of occupancy and the existing fabric streams. */
 	hedgeCrowns: MapPoint[][][]; hedgeLight: MapPoint[][]; hedgeGrain: MapPoint[][]; hedgeBoughs: MapPoint[][]; hedgeShadow: MapPoint[][];
 	landWash: MapPoint[][][]; landGrass: MapPoint[][]; landBloom: MapPoint[][]; landScrub: MapPoint[][]; cropMarks: MapPoint[][];
@@ -78,7 +84,7 @@ export interface VillageSuggestionContext { population: number; roads: boolean; 
 interface VillageEngine extends Registry {
 	specialtyBuilding(building: VillageFabric['buildings'][number]): { solid: MapPoint[][]; lines: MapPoint[][] };
 	deriveFabric(structure: VillageStructure, seed: number, options?: VillageLayer['fabric']): VillageFabric;
-	deriveFabricSteps(structure: VillageStructure, seed: number, options?: VillageLayer['fabric']): Generator<void, VillageFabric>;
+	deriveFabricSteps(structure: VillageStructure, seed: number, options?: VillageLayer['fabric'] & { land?: boolean }): Generator<void, VillageFabric>;
 	buildingCountsSteps(structure: VillageStructure, seed: number, options?: VillageLayer['fabric']): Generator<void, Record<string, number>>;
 	suggestProfile(context: VillageSuggestionContext, seed: string, roll: number, previous: VillageProfile, locked: VillageParameter[], only?: VillageParameter): Omit<VillageProfile, 'supporting'> & { supporting: VillageProfile['supporting'] | 'none' };
 	fromSaga(doc: MapDocument): unknown;
@@ -92,7 +98,8 @@ export const VILLAGE_SHARED_INITIALISERS = ['util', 'geom', 'graph', 'saga-impor
 /** The engine's derived fabric of a stored Village structure, on the UI thread: bounded by the structure (a few hundred
  * buildings and strips for a typical village) and cached by the caller per accepted layer. */
 export function villageFabric(structure: VillageStructure, seed: number, options?: VillageLayer['fabric']): VillageFabric { return village.deriveFabric(structure, seed, options); }
-export function villageFabricSteps(structure: VillageStructure, seed: number, options?: VillageLayer['fabric']): Generator<void, VillageFabric> { return village.deriveFabricSteps(structure, seed, options); }
+/** `land: false` leaves out the loose trees, washes and tufts of the land, for a reader that draws its ground cartography instead. */
+export function villageFabricSteps(structure: VillageStructure, seed: number, options?: VillageLayer['fabric'], land = true): Generator<void, VillageFabric> { return village.deriveFabricSteps(structure, seed, land ? options : { ...options!, land }); }
 export function villageBuildingCountsSteps(layer: VillageLayer): Generator<void, Record<string, number>> { return village.buildingCountsSteps(layer.structure, layer.seed, layer.fabric); }
 export function villageSuggestions(context: VillageSuggestionContext, seed: string, roll: number, previous: VillageProfile, locked: VillageParameter[], only?: VillageParameter): VillageProfile {
 	const result = village.suggestProfile(context, seed, roll, previous, locked, only);

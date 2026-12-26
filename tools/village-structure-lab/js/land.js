@@ -13,45 +13,79 @@
   // ways: what the clearing in the Region's cover is, and what its Region projection shows.
   // `pasture` is a hedged close of a pastoral settlement, `coppice` the managed woods by a forest village, `market` a
   // trading village's market place (as `green` is a village green).
-  V.USES = ['open', 'arable', 'meadow', 'common', 'wood', 'green', 'pasture', 'coppice', 'market'];
+  // `heath` is the rough, worked-over grazing round a mine and beyond a mining or fishing village's few fields.
+  V.USES = ['open', 'arable', 'meadow', 'common', 'wood', 'green', 'pasture', 'coppice', 'market', 'heath'];
 
   // Planning labels of the land raster.
-  const FREE = 0, ARABLE = 1, MEADOW = 2, COMMON = 3, WOOD = 4, BALK = 5, COPPICE = 6, PASTURE = 7;
+  const FREE = 0, ARABLE = 1, MEADOW = 2, COMMON = 3, WOOD = 4, BALK = 5, COPPICE = 6, PASTURE = 7, HEATH = 8;
   // At most this share of the frame's cultivable ground is ploughed, so a village whose
   // demand exceeds its frame still shows its common and woods (the shortfall is reported).
   V.ARABLE_SHARE = .56;
+  // How a village divides its cultivable ground, as shares of it: ploughland, hedged closes, open grazing and heath. Most
+  // villages would plough more than their frame holds, so a livelihood that only asked for less still filled the same
+  // fields. These shares are therefore the village's own limits; what it does not plough goes to the use named here, and
+  // the rest stays woods or natural ground. A supporting activity leans the same way at a smaller scale. Near
+  // surroundings are an enclosed home landscape: fewer open fields, more closes, and the woods close in.
+  const LAND_PLAN = {
+    agriculture: { arable: .56, closes: 0, grazing: 0, heath: 0 }, religious: { arable: .46, closes: .09, grazing: 0, heath: 0 }, mixed: { arable: .43, closes: .05, grazing: .04, heath: 0 },
+    trade: { arable: .34, closes: .17, grazing: 0, heath: 0 }, fishing: { arable: .19, closes: 0, grazing: .1, heath: .14 }, forestry: { arable: .2, closes: .03, grazing: 0, heath: 0 },
+    mining: { arable: .18, closes: 0, grazing: .03, heath: .34 }, pastoral: { arable: .15, closes: .2, grazing: .42, heath: 0 },
+  };
+  const LAND_LEAN = { agriculture: { arable: .16 }, pastoral: { arable: -.17, closes: .11, grazing: .13 }, mining: { arable: -.12, heath: .15 }, forestry: { arable: -.1 },
+    fishing: { arable: -.08, heath: .05 }, trade: { arable: -.07, closes: .07 }, religious: { arable: -.04, closes: .05 } };
+  V.landPlan = function (composition = {}) {
+    const plan = { ...(LAND_PLAN[composition.livelihood ?? 'agriculture'] ?? LAND_PLAN.agriculture) }, lean = LAND_LEAN[composition.supporting] ?? {};
+    for (const key of Object.keys(lean)) plan[key] = Math.max(key === 'arable' ? .08 : 0, Math.min(.62, plan[key] + lean[key]));
+    if (composition.countryside === 'near') { plan.closes += .3 * plan.arable; plan.arable *= .5; plan.near = true; }
+    return plan;
+  };
 
   // Environment: one deterministic cultivation key per cell (lower is ploughed first) from
   // distance to the core, a gentle irregularity of the clearing's edge, slope and woods. Hamlets (`centres`) farm the
   // ground about them too; a forest village keeps the woods dearer to clear.
   V.zoneLand = function (site, core, seed, centres = [], composition = {}) {
     const { n, G, S } = site, noise = C.noise(V.streamSeed(seed, 'environment')), key = new Float32Array(n), meadow = new Uint8Array(n);
+    // The hay a village needs decides how far its meadow reaches from the water.
+    const hay = Math.max(32, Math.min(105, 55 * (V.LIVELIHOOD[composition.livelihood]?.meadow ?? 1) * (composition.supporting === 'pastoral' ? 1.45 : 1)));
     for (let i = 0; i < n; i++) {
       if (!site.open(i) || G.wet[i]) { key[i] = Infinity; continue; }
       const x = site.x(i), y = site.y(i), s = site.slope[i];
       let d = Math.hypot(x - core.x, y - core.y); for (const c of centres) d = Math.min(d, 1.15 * Math.hypot(x - c[0], y - c[1]));
       key[i] = d * (.78 + .44 * noise(x / 210, y / 210, 3)) + 90 * Math.max(0, s - S.gentle) + (G.cover[i] === 1 ? (composition.livelihood === 'forestry' ? 120 : 35) : 0) + (G.cover[i] === 2 ? 400 : 0);
       // Meadow: low ground along water, gently sloping, mown rather than ploughed.
-      if (G.waterDist[i] <= 55 && s < S.hilly) meadow[i] = 1;
+      if (G.waterDist[i] <= hay && s < S.hilly) meadow[i] = 1;
     }
-    return { key, meadow };
+    return { key, meadow, rough: noise };
   };
 
   // Final allocation of the land raster: labels and the furlong of every ploughed cell.
   V.allocateLand = function* (P, zones) {
     const { site, occ } = P, { n, G, S, nx, ny, c } = site, cellHa = c * c / 1e4, label = new Uint8Array(n), D = P.demand;
-    const free = (i) => occ[i] === 0 && site.open(i) && !G.wet[i];
+    const free = (i) => occ[i] === 0 && site.open(i) && !G.wet[i], CP = P.composition ?? {}, plan = V.landPlan(CP);
+    // Ground a mine has opened is never ploughed: the workings lie in rough heath, wider round a mining village's own mine.
+    const works = P.mine?.h?.ring, workAt = works && V.ringPoint(works), workReach = CP.livelihood === 'mining' ? 165 : 105, worked = new Uint8Array(n);
+    if (works) for (let i = 0; i < n; i++) if (free(i)) { const d = Math.hypot(site.x(i) - workAt[0], site.y(i) - workAt[1]); if (d < workReach * (.8 + .4 * zones.rough(site.x(i) / 60, site.y(i) / 60, 2))) worked[i] = 1; }
     let cultivable = 0; const candidates = [];
-    for (let i = 0; i < n; i++) if (free(i) && !zones.meadow[i] && site.slope[i] < S.steep && Number.isFinite(zones.key[i])) { cultivable++; candidates.push(i); }
+    for (let i = 0; i < n; i++) if (free(i) && !zones.meadow[i] && site.slope[i] < S.steep && Number.isFinite(zones.key[i])) { cultivable++; if (!worked[i]) candidates.push(i); }
     candidates.sort((a, b) => zones.key[a] - zones.key[b] || a - b);
-    const wanted = Math.min(D.arableHa / cellHa, cultivable * V.ARABLE_SHARE) | 0;
+    const wanted = Math.min(D.arableHa / cellHa, cultivable * plan.arable, candidates.length) | 0;
     for (let k = 0; k < wanted; k++) label[candidates[k]] = ARABLE;
-    const edge = wanted ? zones.key[candidates[wanted - 1]] : 0, CP = P.composition ?? {}, pastoral = CP.livelihood === 'pastoral';
-    // A pastoral settlement: hedged closes beyond its small infield, and grazing far beyond the fields (its common demand,
-    // up to half the cultivable ground). Others keep the band of common between the fields and the woods.
-    const closes = pastoral ? Math.min(D.farmsteads * 2 / cellHa, cultivable * .18) | 0 : 0, extra = pastoral ? Math.max(0, Math.min((D.commonHa - D.population * V.LAND.commonHead) / cellHa, cultivable * .5)) | 0 : 0;
-    for (let k = wanted; k < Math.min(candidates.length, wanted + closes); k++) label[candidates[k]] = PASTURE;
-    const reach = Math.min(candidates.length - 1, wanted + closes + extra), clearing = Math.max(edge * 1.08 + 25, extra && reach >= 0 ? zones.key[candidates[reach]] : 0);
+    const edge = wanted ? zones.key[candidates[wanted - 1]] : 0;
+    // Beyond the fields: hedged closes, then open grazing, then heath, each no larger than its people and beasts would use.
+    // The band of common between the fields and the woods follows as before.
+    const closes = plan.closes ? Math.min((D.farmsteads * 2 + D.households * .35) / cellHa, cultivable * plan.closes) | 0 : 0, extra = plan.grazing ? Math.min(D.households * (CP.livelihood === 'pastoral' ? 3.2 : 1.5) / cellHa, cultivable * plan.grazing) | 0 : 0, rough = plan.heath ? Math.min(D.households * 1.3 / cellHa, cultivable * plan.heath) | 0 : 0;
+    // Near surroundings bring some of the closes in among the houses' own fields, nearest the village first.
+    const home = plan.near ? closes * .45 | 0 : 0;
+    if (home) { const by = candidates.slice(0, wanted).sort((a, b) => Math.hypot(site.x(a) - P.core.x, site.y(a) - P.core.y) - Math.hypot(site.x(b) - P.core.x, site.y(b) - P.core.y) || a - b); for (const i of by.slice(0, home)) label[i] = PASTURE; }
+    for (let k = wanted; k < Math.min(candidates.length, wanted + closes); k++) label[candidates[k]] = home && k >= wanted + closes - home ? ARABLE : PASTURE;
+    const reach = Math.min(candidates.length - 1, wanted + closes + extra), bare = Math.min(candidates.length - 1, reach + rough), clearing = Math.max(plan.near ? edge * 1.03 + 12 : edge * 1.08 + 25, (extra || closes) && reach >= 0 ? zones.key[candidates[reach]] : 0);
+    // Herds graze slopes no plough reaches, so grazing is counted over all open ground: on steep land a share of the
+    // cultivable ground alone left a pastoral village almost none.
+    let grazed = 0;
+    if (plan.grazing) { const keys = []; for (let i = 0; i < n; i++) if (free(i) && Number.isFinite(zones.key[i])) keys.push(zones.key[i]); keys.sort((a, b) => a - b);
+      grazed = keys[Math.min(keys.length - 1, wanted + closes + Math.min(D.households * (CP.livelihood === 'pastoral' ? 3.2 : 1.5) / cellHa, keys.length * plan.grazing) | 0)] ?? 0; }
+    if (rough) for (let k = reach; k <= bare; k++) if (!label[candidates[k]]) label[candidates[k]] = HEATH;
+    for (let i = 0; i < n; i++) if (worked[i] && !zones.meadow[i]) label[i] = HEATH;
     // A forest village composes woods of its own beyond the clearing where the Region maps none (disclosed), and works
     // the nearest of them as coppice.
     const forest = CP.livelihood === 'forestry', coppice = forest || CP.supporting === 'forestry' || CP.secondary === 'forestry';
@@ -59,14 +93,15 @@
     for (let i = 0; i < n; i++) {
       if (label[i] || !free(i)) continue;
       if (zones.meadow[i] && zones.key[i] <= clearing * 1.1) label[i] = MEADOW;
-      else if (zones.key[i] <= clearing) label[i] = COMMON;
+      else if (zones.key[i] <= Math.max(clearing, grazed)) label[i] = COMMON;
       else if (G.cover[i] === 1 || forest && Number.isFinite(zones.key[i])) label[i] = coppice && zones.key[i] <= clearing * 1.45 + 60 ? COPPICE : WOOD;
     }
     // The home common: grazing close to the village where a track or lane leaves the nucleus, on the
     // poorest near ground (damp, sloping or wooded), so the beasts go out to it and back by a way.
     // One contiguous piece, sized to the village, taken from the ploughland before it is divided.
     {
-      const want = Math.round(Math.min(8, Math.max(1.5, D.households * .08)) / cellHa), ways = new Set(P.routes.filter(r => r.class === 'track' || r.class === 'lane' || r.class === 'drove').map(r => r.seq));
+      // Beasts decide its size: a herding village keeps more of it, a mining or fishing one less.
+      const herd = Math.min(2, Math.max(.7, D.commonHa / Math.max(1e-9, D.population * V.LAND.commonHead))), want = Math.round(Math.min(8, Math.max(1.5, D.households * .08)) * (herd === 1 ? 1 : herd) / cellHa), ways = new Set(P.routes.filter(r => r.class === 'track' || r.class === 'lane' || r.class === 'drove').map(r => r.seq));
       const poor = (i) => Math.min(200, G.waterDist[i]) * .6 - 40 * site.slope[i] - (G.cover[i] === 1 ? 30 : 0), reach = D.coreRadius * 1.8;
       // Candidates: ploughland beside a track or lane, from the nucleus edge out; best first.
       const candidates = [];
@@ -171,13 +206,13 @@
       while (q.size) { const i = q.pop(); if (q.key > dist2[i] + 1e-9) continue; const x = i % nx, y = (i - x) / nx;
         for (const [dx, dy, w] of STEPS) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= nx || yy >= ny) continue; const j = yy * nx + xx; if (label[j] !== PASTURE) continue; const d = dist2[i] + w; if (d < dist2[j] - 1e-9) { dist2[j] = d; closeOf[j] = closeOf[i]; q.push(d, j); } } }
       const size = new Int32Array(at.length); for (let i = 0; i < n; i++) if (label[i] === PASTURE && closeOf[i] >= 0) size[closeOf[i]]++;
-      for (let i = 0; i < n; i++) if (label[i] === PASTURE && (closeOf[i] < 0 || size[closeOf[i]] < .3 / cellHa)) label[i] = FREE;
+      for (let i = 0; i < n; i++) if (label[i] === PASTURE && (closeOf[i] < 0 || size[closeOf[i]] < .3 / cellHa)) label[i] = COMMON;
       // A one-cell hedge-bank between neighbouring closes.
       for (let i = 0; i < n; i++) { if (label[i] !== PASTURE) continue; const x = i % nx, y = (i - x) / nx;
         for (const [dx, dy] of [[1, 0], [0, 1]]) { const xx = x + dx, yy = y + dy; if (xx >= nx || yy >= ny) continue; const j = yy * nx + xx; if (label[j] === PASTURE && closeOf[j] !== closeOf[i]) { label[i] = BALK; break; } } }
     }
     yield 'holdings';
-    return { label, owner, seeds, zones, closeOf, cultivableHa: cultivable * cellHa, clearing, codes: { FREE, ARABLE, MEADOW, COMMON, WOOD, BALK, COPPICE, PASTURE } };
+    return { label, owner, seeds, zones, closeOf, cultivableHa: cultivable * cellHa, clearing, codes: { FREE, ARABLE, MEADOW, COMMON, WOOD, BALK, COPPICE, PASTURE, HEATH } };
   };
 
   // Ground a trimmed or dropped track no longer holds takes the use around it.
@@ -214,6 +249,16 @@
     // The cleared ground: farmland, balks, holdings, reservations and the ways within the clearing.
     const open = new Uint8Array(n);
     for (let i = 0; i < n; i++) if (label[i] && label[i] !== WOOD && label[i] !== COPPICE || occ[i] > 0 || occ[i] === V.RESERVED || occ[i] === V.ROUTE && zones.key[i] <= clearing) open[i] = 1;
+    // Specks of ground no use took, wholly inside the clearing, belong to it. Left out, they showed the bare Region ground
+    // through the fields and commons of every village on uneven land.
+    {
+      const seen = new Uint8Array(n), { nx, ny } = site, most = 1.2 / (site.c * site.c / 1e4);
+      for (let i = 0; i < n; i++) { if (open[i] || seen[i] || label[i] || occ[i] || !site.open(i)) continue;
+        const cells = [i]; seen[i] = 1; let outside = false;
+        for (let q = 0; q < cells.length; q++) { const a = cells[q], x = a % nx, y = (a - x) / nx; if (!x || !y || x === nx - 1 || y === ny - 1) outside = true;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const j = (y + dy) * nx + x + dx; if (x + dx < 0 || y + dy < 0 || x + dx >= nx || y + dy >= ny || open[j] || seen[j] || label[j] || occ[j] || !site.open(j)) continue; seen[j] = 1; cells.push(j); } }
+        if (!outside && cells.length <= most) for (const a of cells) open[a] = 1; }
+    }
     const units = [{ use: 'open', areas: V.traceAreas(site, (i) => open[i] === 1, 4, 2500) }];
     for (const place of P.places ?? []) units.push({ use: place.kind, areas: [{ outer: place.ring.map(p => p.slice()), holes: [] }] });
     for (const f of furlongs) {
@@ -230,7 +275,7 @@
     const closeCells = new Map(); for (let i = 0; i < n; i++) if (label[i] === PASTURE) { if (!closeCells.has(closeOf[i])) closeCells.set(closeOf[i], []); closeCells.get(closeOf[i]).push(i); }
     for (const k of [...closeCells.keys()].sort((a, b) => a - b)) { const areas = V.traceAreas(site, (i) => label[i] === PASTURE && closeOf[i] === k, 2.5, 1500, true, closeCells.get(k)); if (areas.length) units.push({ use: 'pasture', areas }); }
     yield 'holdings';
-    for (const [use, value, tol] of [['meadow', MEADOW, 3], ['common', COMMON, 3], ['wood', WOOD, 5], ['coppice', COPPICE, 4]]) {
+    for (const [use, value, tol] of [['meadow', MEADOW, 3], ['common', COMMON, 3], ['heath', HEATH, 4], ['wood', WOOD, 5], ['coppice', COPPICE, 4]]) {
       const areas = V.traceAreas(site, (i) => label[i] === value, tol);
       if (areas.length) units.push({ use, areas });
       yield 'holdings';

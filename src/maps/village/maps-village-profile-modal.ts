@@ -1,23 +1,43 @@
 import { Notice, Setting, type App } from 'obsidian';
 import type { MapDocument } from '../maps-model';
 import { writeVillageStatistics } from './maps-village-statistics-modal';
-import { VILLAGE_CHOICES, villageEffectivePopulation, validateVillageRecord, type VillageParameter, type VillageRecord } from './maps-village';
+import { VILLAGE_CHOICES, villageEffectivePopulation, villageFrameKm, validateVillageRecord, type VillageParameter, type VillageProfile, type VillageRecord } from './maps-village';
 import { editVillageParameter, suggestVillageRecord, villageCreationLink, villageProfileContext } from './maps-village-profile';
 import { card, information, openConfiguration, type ConfigurationDialog, type ConfigurationSection } from '../configuration/maps-configuration-modal';
 
 const LABELS: Record<VillageParameter, string> = { form: 'Settlement form', livelihood: 'Primary livelihood', supporting: 'Supporting activity', compactness: 'Cluster compactness', dispersion: 'Satellite dispersion', age: 'Development history', prosperity: 'Building character', countryside: 'Surroundings', palisade: 'Palisade', core: 'Village core' };
 const HELP: Record<VillageParameter, string> = {
-	form: 'Clustered, linear, common-centred, dispersed or planned growth. Each uses the same terrain and access safeguards.',
-	livelihood: 'Changes working destinations, routes, accommodation and productive ground. Fishing requires a usable real shore; generation refuses incompatible ground.',
-	supporting: 'Adds working destinations at a smaller scale. Must differ from the primary livelihood.',
-	compactness: 'Changes clearances, private frontage and garden demand within each nucleus. Satellite dispersion is a separate choice.',
-	dispersion: 'None, a few or many satellite hamlets, with their own access and share of household demand. Difficult ground can limit how many are reached.',
-	age: 'Young settlements favour private frontage; older settlements favour shared accommodation and infill. Nothing adds a modern grid.',
-	prosperity: 'Changes roof materials in the same accepted building fabric. Roads, holdings and household capacity stay independent of this choice.',
-	countryside: 'Near frames the village closely; Productive includes more nearby fields and working landscape. Set it here and regenerate the map to apply the requested frame. Population, compactness, dispersion and form also affect its size. No map changes while this dialog is open.',
-	palisade: 'Timber encloses a compact village core with a broad setback and road gates. It may cross streams without creating a road crossing. Open or widely dispersed villages, or cores without a safe enclosing line, report why no palisade fits.',
-	core: 'Natural keeps the existing terrain-led layout. Dense plans a concentrated residential core with internal lanes and shared working ground before outward development. Available with Clustered form; a few peripheral holdings may remain outside a requested palisade.',
+	form: 'How the village is laid out. Clustered: homes along streets that follow the ground. Linear: one long street. Green: homes round a central green. Dispersed: a small main cluster with hamlets and outlying farms. Planned: a straight street, parallel back lanes and even plots.',
+	livelihood: 'What most people live by. It decides the work places, the homes and how the land is used: farming villages plough most of it, pastoral ones keep hedged closes and wide grazing, mining and fishing villages have few fields and rough heath, forestry villages work the woods round them. Fishing needs a usable shore; generation refuses ground without one.',
+	supporting: 'A second activity at a smaller scale. It adds its own work place and changes some of the land, for example closes for grazing or heath round a mine. It must differ from the primary livelihood.',
+	compactness: 'How closely homes stand together: the space between them, the width of their plots and the size of their gardens. Satellite dispersion is a separate choice.',
+	dispersion: 'Whether some of the households live in satellite hamlets with their own lanes. Difficult ground can limit how many are reached.',
+	age: 'How long the village has been settled. In a Young one most homes have a plot of their own; in an Old one plots have been divided and more homes share yards.',
+	prosperity: 'How well off the village is: its roofs, gardens, fences and walls, yards and outbuildings. Modest is mostly thatch and vegetable patches, Comfortable adds kitchen gardens, orchards and fences, Wealthy adds tile and slate, garden walls and formal gardens. Roads, plots, homes and the number of households stay the same.',
+	countryside: 'The land round the village. Near frames it closely, among hedged closes with fewer open fields. Productive shows a wider map with large open fields. Regenerate the map to apply it. Population, compactness, dispersion and form also affect the size of the map.',
+	palisade: 'A timber wall with a bank, a ditch and road gates. It encloses the whole village where one line can, otherwise its core, with the other homes outside. It can cross a stream. Messages says so when no safe line exists.',
+	core: 'Natural lets homes spread as the ground suggests. Dense packs them round the centre on narrower plots and shared yards. Works with every settlement form.',
 };
+/** Choices whose word alone does not tell them apart. */
+const CHOICE_LABELS: Partial<Record<VillageParameter, Record<string, string>>> = { countryside: { near: 'Near (hedged closes)', productive: 'Productive (open fields)' } };
+/** What Automatic comes to for this profile, so choosing the same value by hand is no surprise. */
+export function villageAutomatic(key: VillageParameter, profile: VillageProfile, population: number, roads: boolean): string {
+	const livelihood = profile.livelihood ?? 'agriculture', form = profile.form ?? (livelihood === 'pastoral' ? 'dispersed' : livelihood === 'fishing' || livelihood === 'forestry' || livelihood === 'trade' && roads ? 'linear' : 'clustered');
+	return key === 'form' ? words(form) : key === 'livelihood' ? 'Agriculture' : form === 'dispersed' || population >= 1000 ? 'by size' : 'None';
+}
+/** What the other choices of this profile do to a parameter: where one limits it or changes what it applies to. Shown under
+ * the parameter's row, so a choice that cannot act fully is never silent. An ordinary profile shows none. */
+export function villageProfileNotes(profile: VillageProfile, population: number): Partial<Record<VillageParameter, string>> {
+	const notes: Partial<Record<VillageParameter, string>> = {}, scattered = profile.form === 'dispersed';
+	if (profile.livelihood === 'religious' && population < 60) notes.livelihood = 'Too few people for a religious house: the village has a chapel.';
+	if (profile.supporting === 'religious' && population < 120) notes.supporting = 'Too few people for a religious house: the village has a chapel.';
+	if (profile.palisade === 'timber' && (profile.compactness === 'open' || profile.dispersion === 'many' || scattered)) notes.palisade = 'Encloses the core only: the rest of this village is spread out.';
+	if (profile.core === 'dense' && (scattered || profile.dispersion === 'many')) notes.core = 'Applies to the main cluster; hamlets and farms stay apart.';
+	if (profile.dispersion === 'none' && profile.livelihood === 'mixed') notes.dispersion = 'A mixed village keeps one hamlet at its second work place.';
+	else if (profile.dispersion === 'none' && scattered) notes.dispersion = 'Without hamlets, only outlying farms are dispersed.';
+	if (profile.countryside === 'near' && villageFrameKm(population, profile)[1] === villageFrameKm(population, { ...profile, countryside: 'productive' })[1]) notes.countryside = 'The map is already at its smallest size: this changes the land only.';
+	return notes;
+}
 /** The Village parameters' sections of the Map configuration dialog, in the order the dialog shows them. */
 const SECTIONS: readonly { id: string; label: string; icon: string; cards: readonly { title: string; icon: string; parameters: readonly VillageParameter[] }[] }[] = [
 	{ id: 'village-population', label: 'Population', icon: 'users', cards: [] },
@@ -25,7 +45,7 @@ const SECTIONS: readonly { id: string; label: string; icon: string; cards: reado
 	{ id: 'village-economy', label: 'Economy', icon: 'wheat', cards: [{ title: 'Livelihood', icon: 'wheat', parameters: ['livelihood', 'supporting'] }] },
 	{ id: 'village-character', label: 'Character', icon: 'landmark', cards: [{ title: 'Development and buildings', icon: 'landmark', parameters: ['age', 'prosperity'] }] },
 	{ id: 'village-surroundings', label: 'Surroundings', icon: 'trees', cards: [{ title: 'Surroundings', icon: 'trees', parameters: ['countryside'] }] }];
-const words = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+function words(s: string): string { return s.charAt(0).toUpperCase() + s.slice(1); }
 const DEFAULTS: Partial<Record<VillageParameter, string>> = { supporting: 'none', palisade: 'none', core: 'natural', compactness: 'balanced', age: 'established', prosperity: 'modest', countryside: 'productive' };
 const SIZES = [{id:'hamlet',label:'Hamlet',people:100,max:249},{id:'small',label:'Small village',people:350,max:499},{id:'village',label:'Village',people:1000,max:2000},{id:'large',label:'Large village',people:3500,max:5000},{id:'exceptional',label:'Exceptional village',people:7500,max:10000}] as const;
 export interface VillageProfileRequest {
@@ -70,13 +90,14 @@ export function villageStatus(request: VillageProfileRequest): { text: string; r
 /** The Village parameters as dialog sections; Setting rows with information, lock and reroll per parameter. */
 export function villageSections(request: VillageProfileRequest, editor: VillageEditor): ConfigurationSection[] {
 	const fixed = request.lorePopulation !== undefined, context = () => villageProfileContext(request.document, editor.draft().population.value);
-	const row = (el: HTMLElement, key: VillageParameter) => {
+	const row = (el: HTMLElement, key: VillageParameter, note?: string) => {
 		const r = editor.draft(), locked = r.locked?.includes(key) ?? false, line = new Setting(el).setName(LABELS[key]); information(line, LABELS[key], HELP[key]);
-		line.addDropdown(d => { if (key === 'form' || key === 'livelihood' || key === 'dispersion') d.addOption('', 'Automatic'); for (const choice of VILLAGE_CHOICES[key]) d.addOption(choice, words(choice));
+		line.addDropdown(d => { if (key === 'form' || key === 'livelihood' || key === 'dispersion') d.addOption('', `Automatic (${villageAutomatic(key, r.profile, r.population.value, context().roads)})`); for (const choice of VILLAGE_CHOICES[key]) d.addOption(choice, CHOICE_LABELS[key]?.[choice] ?? words(choice));
 			d.setValue(r.profile[key] ?? DEFAULTS[key] ?? ''); d.selectEl.setAttribute('data-village-focus', key); d.selectEl.setAttribute('aria-label', LABELS[key]); d.onChange(value => editor.change(key, () => editVillageParameter(editor.draft(), key, value))); });
 		line.addExtraButton(b => { b.setIcon(locked ? 'lock' : 'lock-open').setTooltip(`${locked ? 'Unlock' : 'Lock'} ${LABELS[key].toLowerCase()}`).onClick(() => editor.change(`lock:${key}`, () => ({ ...editor.draft(), locked: locked ? (editor.draft().locked ?? []).filter(k => k !== key) : [...(editor.draft().locked ?? []), key] })));
 			b.extraSettingsEl.setAttribute('aria-pressed', String(locked)); b.extraSettingsEl.setAttribute('data-village-focus', `lock:${key}`); });
 		line.addExtraButton(b => { b.setIcon('dices').setTooltip(`Reroll ${LABELS[key].toLowerCase()}`).setDisabled(locked).onClick(() => editor.change(`reroll:${key}`, () => suggestVillageRecord(editor.draft(), request.seed, context(), key))); b.extraSettingsEl.setAttribute('data-village-focus', `reroll:${key}`); });
+		if (note) el.createDiv({ cls: 'saga-maps-muted saga-maps-city-parameter-note', text: note });
 	};
 	const sections: ConfigurationSection[] = SECTIONS.map(section => ({ id: section.id, label: section.label, icon: section.icon,
 		render: el => {
@@ -95,7 +116,8 @@ export function villageSections(request: VillageProfileRequest, editor: VillageE
 						input.value = String(editor.draft().population.value); if (preset) preset.value = SIZES.find(s => editor.draft().population.value <= s.max)?.id ?? 'exceptional';
 					}); });
 			}
-			let body = el; for (const group of section.cards) { body = card(el, { title: group.title, icon: group.icon }); for (const key of group.parameters) row(body, key); }
+			const notes = villageProfileNotes(r.profile, r.population.value);
+			let body = el; for (const group of section.cards) { body = card(el, { title: group.title, icon: group.icon }); for (const key of group.parameters) row(body, key, notes[key]); }
 			if (section.id === 'village-surroundings') { const frame = villageFrame(request, r); if (frame) { const line = new Setting(body).setName('Frame');
 				information(line, 'Frame', 'The requested frame follows population, compactness, dispersion, form and Surroundings, fitted to the Region ground. Regenerate applies a required frame change automatically, including all physical layers. Kept Locations retain physical positions; an out-of-frame conflict refuses the resize.');
 				if (frame.km) line.controlEl.createSpan({ text: `${frame.km.join(' × ')} km` }); else line.setDesc(frame.issue); } }
@@ -107,7 +129,7 @@ export function villageSections(request: VillageProfileRequest, editor: VillageE
 /** The Visual detail control, shown under Generation: roofs, gardens and yard objects on the same roads, parcels and footprints. */
 export function villageDetailRow(el: HTMLElement, editor: VillageEditor): void {
 	const detail = new Setting(el).setName('Visual detail');
-	information(detail, 'Visual detail', 'Changes roof materials, gardens, field detail, vegetation and yard objects on the same accepted roads, parcels and building footprints. Reroll changes this draft; accepting redraws it immediately without a structural regeneration. Cancel discards it.');
+	information(detail, 'Visual detail', 'Changes roof materials, gardens, field detail, vegetation and yard objects on the same roads, plots and homes. Reroll changes this draft; accepting redraws it immediately without regenerating the village. Cancel discards it.');
 	detail.addButton(b => { b.setButtonText('Reroll detail').onClick(() => editor.change('detail', () => ({ ...editor.draft(), detailSalt: ((editor.draft().detailSalt ?? 0) + 1) >>> 0 }))); b.buttonEl.setAttribute('data-village-focus', 'detail'); });
 }
 export function rerollVillage(request: VillageProfileRequest, editor: VillageEditor): void { editor.set(suggestVillageRecord(editor.draft(), request.seed, villageProfileContext(request.document, editor.draft().population.value))); }

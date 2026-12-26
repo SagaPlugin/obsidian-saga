@@ -2,10 +2,41 @@ import type { MapDocument } from '../../maps-model';
 import type { GenerationOptions } from '../../landscape/maps-generator';
 import type { RegenerationPlan } from '../../generation/maps-regeneration';
 import type { Checkpoint } from '../../landscape/maps-v2-mesh';
-import type { CityFrameSuggestion } from '../maps-city';
+import { cityFrameKm, refitSettlement, settlementFrameNeed, type CityFrameSuggestion } from '../maps-city';
+import { cityCapabilities, cityCapabilityInput } from '../engine/maps-city-lab-profile';
+import { urbanNeed } from '../maps-city-profile';
+import { villageFrameKm, type VillageProfile } from '../../village/maps-village';
+import { normalizeCityRecipe, type CityRecipe, type V2Recipe } from '../../landscape/maps-v2-recipe';
 import { runCityLab } from '../engine/maps-city-lab';
 import { generateCityV2 } from './maps-city-v2';
 import { pointFrame, toParent } from '../../landscape/maps-continuity';
+
+/** The frame a standalone settlement asks for now, as a recipe to generate its whole map from, or null while `recipe` already has that frame, the settlement cannot be
+ * generated on it, or the map is not standalone. Such a map makes its own ground, so its frame is the author's to choose: it is offered and never follows by itself. */
+export function standaloneFrameRecipe(doc: MapDocument, recipe: V2Recipe, lorePopulation?: number): CityRecipe | null {
+	const config = doc.generator.v2; if (!config || config.inherited || recipe.scale !== 'city' || !recipe.local) return null;
+	const need = config.settlement ? settlementFrameNeed(doc, lorePopulation) : null, size = config.village ? villageFrameKm(config.village.population.value, config.village.profile) : need ? cityFrameKm(need) : null;
+	if (!size || size[0] === recipe.extent.widthKm && size[1] === recipe.extent.heightKm) return null;
+	const next = normalizeCityRecipe({ ...recipe, extent: { widthKm: size[0], heightKm: size[1] }, ...(config.village ? { surroundings: config.village.profile.countryside !== 'near' } : {}) });
+	return config.settlement && cityCapabilities(cityCapabilityInput({ generator: { ...doc.generator, v2: { ...config, recipe: next } }, layers: [] })).issues.length ? null : next;
+}
+/** Whether the author chose the frame a standalone map has: it is another one than its streets or Village layout, as last generated, asked for. Derived from the
+ * inputs their key holds; false where they say nothing. */
+export function standaloneFrameOwn(doc: MapDocument): boolean {
+	const recipe = doc.generator.v2?.recipe, village = !!doc.generator.v2?.village; if (recipe?.scale !== 'city') return false;
+	let inputs: unknown; try { const key: unknown = JSON.parse(doc.layers.find(layer => layer.kind === (village ? 'village' : 'urban'))?.generatedWith?.key ?? 'null'); inputs = Array.isArray(key) && Array.isArray(key[5]) ? key[5][1] : null; } catch { return false; }
+	let size: [number, number] | null = null;
+	if (village) { const [profile, people] = Array.isArray(inputs) ? inputs as [Partial<VillageProfile> | undefined, { value?: number } | undefined] : []; if (profile && typeof people?.value === 'number') size = villageFrameKm(people.value, profile); }
+	else { const need = urbanNeed(inputs); if (need) size = cityFrameKm({ ...need, surroundings: recipe.surroundings, profiled: true }); }
+	return !!size && [recipe.extent.widthKm, recipe.extent.heightKm].some((km, k) => Math.abs(size[k]! / km - 1) > .02);
+}
+/** A standalone settlement generated as a whole on another frame. A City's built-up area may have been capped by the frame it had, so its profile is accepted
+ * again: for the new frame before it is founded, and on the ground it is founded on before its streets, as when it was created. */
+export function generateResizedSettlement(input: MapDocument, plan: RegenerationPlan, options: GenerationOptions, lorePopulation?: number): Promise<MapDocument> {
+	if (!plan.v2?.settlement) return generateCityV2(input, plan, options);
+	const fitted = { ...input, generator: { ...input.generator, v2: structuredClone(plan.v2) }, layers: [] }; refitSettlement(fitted, lorePopulation, true);
+	return generateCityV2({ ...input, generator: fitted.generator }, { ...plan, v2: fitted.generator.v2 }, options, undefined, physical => refitSettlement(physical, lorePopulation, true));
+}
 
 /** Measure actual geographical founding before urban generation. The frame follows
  * that site and nearby usable ground; the Region point retains its identity. No

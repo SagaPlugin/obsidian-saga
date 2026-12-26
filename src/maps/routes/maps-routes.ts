@@ -1,5 +1,6 @@
-import { validMapName, type MapDocument, type MapLayer, type MapLayerKind, type MapPoint } from '../maps-model';
-import { distanceProvider, v2LayerKey } from '../landscape/maps-v2-recipe';
+import { validMapName, type MapDocument, type MapLayer, type MapPoint } from '../maps-model';
+import { distanceProvider, holdsHandedRoads, v2CurrentKey } from '../landscape/maps-v2-recipe';
+import { looseRoads } from '../landscape/maps-continuity';
 import { routeGeometryOnGround, routeGround, type RouteGround } from './maps-route-terrain';
 
 export const ROUTE_CLASSES = ['primary', 'secondary', 'trail'] as const;
@@ -33,8 +34,8 @@ export interface RouteConnection {
 	attempt?: { inputs: RouteInputs; result: 'no-land-path' | 'protected-conflict' };
 }
 export interface RouteGraph { version: 1; nodes: RouteNode[]; edges: RouteEdge[]; connections: RouteConnection[]; }
-/** Region and Country hold routes. A Continent or World holds them only when imported, with the roads its source drew: neither generates a network. */
-export function routesSupported(doc: MapDocument): boolean { return !!doc.generator.v2 && (doc.scale === 'region' || doc.scale === 'country' || !!doc.generator.v2.imported && (doc.scale === 'continent' || doc.scale === 'world')); }
+/** Region and Country hold routes. A Continent or World holds them only when imported, with the roads its source drew, and a Continent also when its World handed it some, which it keeps after a detach. Neither generates a network. */
+export function routesSupported(doc: MapDocument): boolean { return !!doc.generator.v2 && (doc.scale === 'region' || doc.scale === 'country' || !!doc.generator.v2.imported && (doc.scale === 'continent' || doc.scale === 'world') || holdsHandedRoads(doc)); }
 export function routesLayer(doc: MapDocument): MapLayer | undefined { return doc.layers.find(layer => layer.kind === 'routes'); }
 export function routeLength(doc: MapDocument, points: readonly MapPoint[]): number {
 	const extent = doc.generator.v2?.recipe.extent; if (!extent || !routesSupported(doc)) throw new Error('Routes require a Region or Country V2 map.');
@@ -59,7 +60,7 @@ export function routeSourceCurrent(doc: MapDocument, edge: RouteEdge): boolean {
 /** Used by routing and review, including transitive physical-layer dependencies. */
 export function routeGroundCurrent(doc: MapDocument): boolean {
 	const physical = doc.layers.filter(l => ['boundary', 'elevation', 'water', 'rivers', 'climate', 'terrain'].includes(l.kind));
-	return physical.length === 6 && physical.every(l => l.generatedWith?.key === v2LayerKey(doc.generator.seed, doc.generator.v2!, l.kind as MapLayerKind)
+	return physical.length === 6 && physical.every(l => l.generatedWith?.key === v2CurrentKey(doc.generator.seed, doc.generator.v2!, l)
 		&& l.dependsOn.every(ref => doc.layers.find(other => other.id === ref.layerId)?.revision === ref.revision));
 }
 /** Review derives from consumed inputs and bindings; preserved geometry is never silently rerouted. */
@@ -69,7 +70,7 @@ export function routeIssueReader(doc: MapDocument): (edge: RouteEdge) => string[
 	let ground: RouteGround | null | undefined;
 	const stale = (id: string): boolean => {
 		const known = states.get(id); if (known !== undefined) return known; states.set(id, false);
-		const l = layers.get(id), result = !l || !!doc.generator.v2 && l.generatedWith?.key !== v2LayerKey(doc.generator.seed, doc.generator.v2, l.kind as MapLayerKind)
+		const l = layers.get(id), result = !l || !!doc.generator.v2 && l.generatedWith?.key !== v2CurrentKey(doc.generator.seed, doc.generator.v2, l)
 			|| l.dependsOn.some(ref => layers.get(ref.layerId)?.revision !== ref.revision || stale(ref.layerId));
 		states.set(id, result); return result;
 	};
@@ -78,7 +79,7 @@ export function routeIssueReader(doc: MapDocument): (edge: RouteEdge) => string[
 		const issues: string[] = [];
 		const inherited = doc.generator.v2?.inherited;
 		if ([nodes.get(edge.from), nodes.get(edge.to)].some(n => n?.lineage?.mapId === inherited?.parentMapId && n?.lineage
-			&& !inherited?.anchors.some(a => a.ref.id === n.lineage!.crossingId && a.ref.hash === n.lineage!.hash && a.geometry.shape === 'point' && a.geometry.point.every((v,k) => Math.abs(v-n.point[k]!) < 2e-9))))
+			&& !inherited?.anchors.some(a => a.ref.id === n.lineage!.crossingId && a.ref.hash === n.lineage!.hash && a.geometry.shape === 'point' && (a.attributes?.sourceMapId === doc.mapId && looseRoads(doc, inherited.parentMapId) || a.geometry.point.every((v,k) => Math.abs(v-n.point[k]!) < 2e-9)))))
 			issues.push('An accepted route crossing changed or was removed. Sync route crossings or detach geography before editing its anchor.');
 		if (edge.inputs.layers.some(ref => { const l = layers.get(ref.layerId); return !l || l.revision !== ref.revision || l.generatedWith?.key !== ref.key || stale(ref.layerId); })) issues.push('Accepted ground changed or is stale; review this preserved route.');
 		const moved = (objectId: string, point: MapPoint) => { const object = objects.get(objectId), geometry = object?.geometry; return !!object?.needsAttention || !geometry || geometry.type !== 'point' || !samePoint(point, geometry.point); };
@@ -170,7 +171,7 @@ export function validateRoutes(doc: MapDocument, registerId: (id: unknown) => vo
 			check((ROUTE_CLASSES as readonly unknown[]).includes(raw.class) && typeof raw.origin === 'string' && ['generated', 'authored'].includes(raw.origin) && typeof raw.placementState === 'string' && ['generated', 'pinned'].includes(raw.placementState)
 				&& (raw.origin !== 'authored' || raw.placementState === 'pinned') && lineage(raw.lineage) && (raw.routedByTerrain === undefined || raw.routedByTerrain === true && raw.origin === 'authored') && (raw.load === undefined || typeof raw.load === 'number' && Number.isFinite(raw.load) && raw.load >= 0) && (raw.name === undefined || validMapName(raw.name)), 'invalid class, origin, protection or metadata.');
 			const inputs = raw.inputs; check(record(inputs) && Array.isArray(inputs.layers) && Array.isArray(inputs.locations), 'missing consumed inputs.');
-			check(raw.terrainException === undefined || typeof raw.terrainException === 'string' && raw.terrainException.length > 0 && raw.terrainException.length <= 1000 && raw.origin === 'authored' && raw.placementState === 'pinned', 'invalid manual terrain exception.');
+			check(raw.terrainException === undefined || typeof raw.terrainException === 'string' && raw.terrainException.length > 0 && raw.terrainException.length <= 1000 && (raw.origin === 'authored' && raw.placementState === 'pinned' || raw.lineage !== undefined), 'invalid manual terrain exception.');
 			const refs = new Set<string>();
 			for (const ref of inputs.layers) { check(record(ref) && typeof ref.layerId === 'string' && doc.layers.some(l => l.id === ref.layerId && l.kind !== 'routes' && Number(ref.revision) <= l.revision)
 				&& !refs.has(ref.layerId) && Number.isSafeInteger(ref.revision) && Number(ref.revision) > 0 && (ref.key === undefined || typeof ref.key === 'string'), 'invalid upstream input.'); refs.add(ref.layerId); }

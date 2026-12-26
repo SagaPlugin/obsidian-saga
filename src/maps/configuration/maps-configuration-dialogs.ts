@@ -2,7 +2,8 @@ import { Setting, type App } from 'obsidian';
 import { card, information, openConfiguration, type ConfigurationDialog, type ConfigurationSection } from './maps-configuration-modal';
 import { landscapeStatistics, randomizeRecipe, recipeChanges, recipeEffects, seededRandom, type RecipeProtection, type RecipeSection } from './maps-configuration';
 import { recipeSections, type RecipeControlOptions } from '../rendering/maps-v2-controls';
-import { normalizeCityRecipe, normalizeRecipe, REGION_DETAILS, v2LayerKey, type CityRecipe, type GenerationV2, type V2Recipe } from '../landscape/maps-v2-recipe';
+import { landformLimit, type PlacementLimits } from '../landscape/maps-v2-patches';
+import { normalizeCityRecipe, normalizeRecipe, recipeSize, REGION_DETAILS, v2LayerKey, type CityRecipe, type GenerationV2, type V2Recipe } from '../landscape/maps-v2-recipe';
 import { cityProfileChanged, cityProfileChanges, cityProfileEditor, cityProfileSections, cityProfileStatus, rerollCityProfile, type CityProfileRequest } from '../city/configuration/maps-city-profile-modal';
 import { rerollVillage, villageChanges, villageDetailRow, villageEditor, villageFrame, villageSections, villageStatus, type VillageProfileRequest } from '../village/maps-village-profile-modal';
 import { cityCapabilities, type CityCapabilityInput } from '../city/engine/maps-city-lab-profile';
@@ -18,7 +19,7 @@ export interface RecipeState { recipe(): V2Recipe; set(recipe: V2Recipe): void; 
 export const freshSeed = (): number => Math.floor(Math.random() * 2 ** 32);
 /** The recipe's sections for the Map configuration dialog, each with its own draft-only randomization within valid ranges. */
 export function recipeConfigurationSections(state: RecipeState, options: Omit<RecipeControlOptions, 'update' | 'listen' | 'busy'> & { busy?: boolean }, dialog: () => ConfigurationDialog | null): ConfigurationSection[] {
-	const protection: RecipeProtection = { linked: !!options.linked, boundaryOnly: !!options.boundaryOnly };
+	const protection: RecipeProtection = { linked: !!options.linked, boundaryOnly: !!options.boundaryOnly, limits: options.limits ?? null };
 	return recipeSections(state.recipe(), { ...options, busy: !!options.busy, update: (recipe, redraw) => { state.set(recipe); if (redraw) dialog()?.refresh(); }, listen: (el, type, run) => el.addEventListener(type, run) })
 		.map(view => ({ id: view.id, label: view.label, icon: view.icon, render: el => view.render(el), randomize: () => state.set(randomizeRecipe(state.recipe(), [view.id], protection, seededRandom(freshSeed()))) }));
 }
@@ -115,11 +116,17 @@ export interface MapConfigurationContext {
 	title: string; kind: string; /** The section to show first, such as Statistics from a details shortcut. */ section?: string;
 	document: MapDocument; /** The draft to start from: a pending recipe the author applied earlier, or the accepted one. */ recipe: V2Recipe;
 	linked: boolean; boundaryOnly: boolean; village: boolean; capabilityInput?: CityCapabilityInput;
+	/** What the land of a map measures whose size its parent or boundary fixes. */ land?: { widthKm: number; heightKm: number };
 	layers: readonly MapLayerKind[]; layerLabel(kind: string): string;
 	city?: CityProfileRequest; villageRequest?: VillageProfileRequest;
 	/** Review lines only the view can state for a proposal: influence drawing, frame requests. */ notes(proposed: ConfigurationProposal): string[];
 	/** Why regenerating this proposal is refused (a City's capability), if it is. */ regenerationIssue?(proposed: ConfigurationProposal): string;
+	/** What the child maps under this map leave its parameters. Read while the dialog is already open. */ placements?: Promise<ChildPlacements | null>;
 }
+/** `limits` make a parameter that would contradict a child map unavailable where it is chosen. `refused` says why a recipe can hold a child map this map
+ * already holds nowhere, for what no single control can rule out or what the map had before. `start` is what a map without geography or a pending recipe
+ * begins with: the climate and cover of the child maps it will be made around (`preferencesAround`), and their titles. */
+export interface ChildPlacements { limits: PlacementLimits | null; refused(recipe: V2Recipe): readonly string[]; start?: { preferences: V2Recipe['preferences']; from: readonly string[] }; }
 export interface ConfigurationProposal { recipe: V2Recipe; city?: CityProfileDraft; village?: VillageRecord; }
 /** What the author accepted: the drafts that differ from the map, and the regeneration to run after saving them, if any. */
 export interface MapConfigurationOutcome { recipe: V2Recipe | null; city: CityProfileDraft | null; village: VillageRecord | null; regenerate: 'region' | MapLayerKind | null; }
@@ -134,7 +141,16 @@ export function configureMap(app: App, context: MapConfigurationContext): Promis
 		let recipe = structuredClone(context.recipe), result: MapConfigurationOutcome | null = null, dialog: ConfigurationDialog | null = null;
 		const refresh = (focus?: string) => dialog?.refresh(focus), state: RecipeState = { recipe: () => recipe, set: next => { recipe = next; } };
 		const city = context.city ? cityProfileEditor(context.city, refresh) : null, village = context.villageRequest ? villageEditor(context.villageRequest, refresh) : null;
-		const protection: RecipeProtection = { linked: context.linked, boundaryOnly: context.boundaryOnly };
+		let placed: ChildPlacements | null = null, filled = false;
+		/** Takes over what the child maps show, once and only where the author changed nothing yet. Every redraw begins here, so no control on screen still holds the earlier value. */
+		const fill = () => {
+			const start = placed?.start; if (!start || filled) return; filled = true;
+			const now = recipe.preferences, opened = context.recipe.preferences, untouched = Object.entries(start.preferences).filter(([key]) => now[key as keyof typeof now] === opened[key as keyof typeof now]);
+			recipe = { ...recipe, preferences: { ...now, ...Object.fromEntries(untouched) } };
+		};
+		// A map without geography keeps a recipe the author has seen, also when it equals the one it was created with: otherwise generation would fit it to the child maps again.
+		const settled = () => !doc.layers.length && (filled || context.recipe !== accepted);
+		const protection = (): RecipeProtection => ({ linked: context.linked, boundaryOnly: context.boundaryOnly, limits: placed?.limits ?? null });
 		const recipeChanged = () => !recipeIssue(recipe) && !same(normalizeRecipe(recipe), accepted);
 		// A City whose accepted statistics need review, or that has none, can be accepted as it is: accepting derives them again.
 		const cityChanged = () => !!city && !!context.city && (cityProfileChanged(context.city, city.draft()) || context.city.review.state !== 'current');
@@ -154,9 +170,19 @@ export function configureMap(app: App, context: MapConfigurationContext): Promis
 			for (const only of ['routes', 'settlements', 'subdivisions'] as const) if (recipeKinds.every(kind => kind === only)) return only;
 			return 'region';
 		};
-		const issues = () => [recipeIssue(recipe), ...(city && context.city ? (context.city.capabilities?.(city.draft()) ?? { issues: [] as string[] }).issues : []), ...(village && context.villageRequest ? [villageFrame(context.villageRequest, village.draft())?.issue ?? ''] : [])].filter(Boolean);
+		/** A value the child maps rule out, typed in or chosen before they were read. What the map had before is not refused here. */
+		const limited = (): string => {
+			const limits = placed?.limits; if (!limits || recipeIssue(recipe)) return '';
+			const next = normalizeRecipe(recipe), form = next.constraints.landform, own = recipeSize(next) ?? next.extent, was = recipeSize(accepted) ?? accepted.extent;
+			return form !== accepted.constraints.landform && landformLimit(limits, form, next) || own.widthKm !== was.widthKm && own.widthKm < limits.minimum.widthKm && limits.minimum.width || own.heightKm !== was.heightKm && own.heightKm < limits.minimum.heightKm && limits.minimum.height || '';
+		};
+		const contradicted = () => placed && !recipeIssue(recipe) && !limited() ? placed.refused(normalizeRecipe(recipe)) : [];
+		const issues = () => [recipeIssue(recipe), limited(), ...(city && context.city ? (context.city.capabilities?.(city.draft()) ?? { issues: [] as string[] }).issues : []), ...(village && context.villageRequest ? [villageFrame(context.villageRequest, village.draft())?.issue ?? ''] : [])].filter(Boolean);
 		const effects = (): string[] => {
 			const lines: string[] = [];
+			const start = filled ? placed?.start : undefined, next = recipe.preferences, before = accepted.preferences;
+			const taken = start ? ([['biome', 'Biome'], ['temperature', 'Temperature'], ['moisture', 'Moisture']] as const).filter(([key]) => next[key] === start.preferences[key] && next[key] !== before[key]).map(([, label]) => label) : [];
+			if (start && taken.length) lines.push(`${listed(taken)} ${taken.length === 1 ? 'starts' : 'start'} from what ${start.from.length > 3 ? `the ${start.from.length} maps under this one show` : `${listed(start.from)} ${start.from.length === 1 ? 'shows' : 'show'}`}. You can change ${taken.length === 1 ? 'it' : 'them'}.`);
 			if (recipeChanged()) {
 				const e = recipeEffects(doc, normalizeRecipe(recipe), context.layers), label = (kinds: readonly MapLayerKind[]) => listed(kinds.map(kind => context.layerLabel(kind)));
 				if (!doc.layers.length) lines.push('Nothing has been generated yet: generating creates every layer from this recipe.');
@@ -165,7 +191,7 @@ export function configureMap(app: App, context: MapConfigurationContext): Promis
 					if (e.dependents.length) lines.push(`These read them and become stale with them: ${label(e.dependents)}.`);
 					if (!e.changed.length && !e.dependents.length) lines.push(`No generated layer reads the changed values yet; they apply when ${label(e.missing) || 'those layers'} ${e.missing.length === 1 ? 'is' : 'are'} generated.`);
 				}
-				if (e.frame) lines.push(`${recipe.scale === 'world' ? 'The circumference' : recipe.scale === 'country' || recipe.scale === 'continent' ? 'The size' : 'The frame'} changes from ${e.frame.from.map(n => n.toLocaleString()).join(' × ')} km to ${e.frame.to.map(n => n.toLocaleString()).join(' × ')} km${recipe.scale === 'country' || recipe.scale === 'continent' ? '; the map frame around it follows when its boundary is generated' : ''}.`);
+				if (e.frame) lines.push(`${recipe.scale === 'world' ? 'The circumference' : recipeSize(recipe) ? 'The size' : 'The frame'} changes from ${e.frame.from.map(n => n.toLocaleString()).join(' × ')} km to ${e.frame.to.map(n => n.toLocaleString()).join(' × ')} km${recipeSize(recipe) ? '; the map frame around it follows when its boundary is generated' : ''}.`);
 				lines.push('A recipe is applied by regeneration. Apply keeps it as this map’s pending recipe, and the map stays as it is until you regenerate; Apply and regenerate opens the regeneration review now.');
 			}
 			if (cityChanged()) {
@@ -183,7 +209,8 @@ export function configureMap(app: App, context: MapConfigurationContext): Promis
 		};
 		const changes = () => [...(recipeIssue(recipe) ? [] : recipeChanges(accepted, normalizeRecipe(recipe))), ...(cityChanged() ? cityProfileChanges(context.city!.accepted, city!.draft()) : []), ...(cityChanged() && context.city!.accepted && !cityProfileChanged(context.city!, city!.draft()) ? ['City statistics: derived again for the current population and ground'] : []), ...(villageChanged() && villageStart ? villageChanges(villageStart, village!.draft()) : [])];
 		const sections = (): ConfigurationSection[] => {
-			const own = recipeConfigurationSections(state, { linked: context.linked, boundaryOnly: context.boundaryOnly, village: context.village, ...(context.capabilityInput ? { capabilityInput: context.capabilityInput } : {}) }, () => dialog);
+			fill();
+			const own = recipeConfigurationSections(state, { linked: context.linked, boundaryOnly: context.boundaryOnly, village: context.village, limits: placed?.limits ?? null, ...(context.land ? { land: context.land } : {}), ...(context.capabilityInput ? { capabilityInput: context.capabilityInput } : {}) }, () => dialog);
 			const profile = city && context.city ? cityProfileSections(context.city, city) : village && context.villageRequest ? villageSections(context.villageRequest, village) : [];
 			const statistics = profile.find(section => section.id === 'statistics') ?? { id: 'statistics', label: 'Statistics', icon: 'bar-chart-2', lazy: true, render: (el: HTMLElement) => {
 				statisticsList(el, recipeChanged() ? 'This draft recipe' : 'This recipe', landscapeStatistics(recipeIssue(recipe) ? accepted : normalizeRecipe(recipe)));
@@ -200,14 +227,14 @@ export function configureMap(app: App, context: MapConfigurationContext): Promis
 			} };
 			return [...own, ...profile.filter(section => section.id !== 'statistics'), generation, statistics];
 		};
-		const offered = () => { const issue = issues(), regenerate = mode(), refusal = regenerate ? context.regenerationIssue?.(proposal()) ?? '' : '', changed = recipeChanged() || cityChanged() || villageChanged();
+		const offered = () => { const issue = issues(), regenerate = mode(), refusal = regenerate ? [context.regenerationIssue?.(proposal()) ?? '', ...contradicted()].filter(Boolean).join(' ') : '', changed = recipeChanged() || cityChanged() || villageChanged();
 			return { issue, regenerate, refusal, changed }; };
 		dialog = openConfiguration(app, { title: context.title, kind: context.kind, ...(context.section ? { initial: context.section } : {}), modalClass: ['saga-maps-city-profile-modal'],
 			...(village ? { footerClass: 'saga-maps-village-parameters-footer' } : {}), sections,
 			status: () => [...(same(context.recipe, accepted) ? [] : [{ text: 'This map has recipe changes waiting for regeneration; they are shown here.' }]),
 				...(city && context.city ? cityProfileStatus(context.city, city.draft()) : []), ...(context.villageRequest ? villageStatus(context.villageRequest) : [])],
 			randomizeAll: () => {
-				randomizeAllRecipe(state, sections().map(section => section.id).filter((id): id is RecipeSection => (['general', 'geography', 'terrain', 'counts'] as string[]).includes(id)), protection);
+				randomizeAllRecipe(state, sections().map(section => section.id).filter((id): id is RecipeSection => (['general', 'geography', 'terrain', 'counts'] as string[]).includes(id)), protection());
 				if (city && context.city) rerollCityProfile(context.city, city);
 				if (village && context.villageRequest) rerollVillage(context.villageRequest, village);
 			},
@@ -215,11 +242,13 @@ export function configureMap(app: App, context: MapConfigurationContext): Promis
 			actions: () => {
 				const { issue, regenerate, refusal, changed } = offered(), pending = !same(context.recipe, accepted), blocked = issue.join(' ');
 				const finish = (regenerating: boolean) => {
-					result = { recipe: recipeChanged() || pending ? normalizeRecipe(recipe) : null, city: cityChanged() ? city!.draft() : null, village: villageChanged() ? village!.draft() : null, regenerate: regenerating ? regenerate : null };
+					result = { recipe: recipeChanged() || pending || settled() ? normalizeRecipe(recipe) : null, city: cityChanged() ? city!.draft() : null, village: villageChanged() ? village!.draft() : null, regenerate: regenerating ? regenerate : null };
 					dialog?.close(); };
-				return [{ label: 'Apply', ...(regenerate ? {} : { cta: true }), ...(blocked || !changed && !pending ? { disabled: blocked || 'Nothing has changed.' } : {}), run: () => finish(false) },
+				return [{ label: 'Apply', ...(regenerate ? {} : { cta: true }), ...(blocked || !changed && !pending && !filled ? { disabled: blocked || 'Nothing has changed.' } : {}), run: () => finish(false) },
 					...(regenerate ? [{ label: doc.layers.length ? 'Apply and regenerate' : 'Apply and generate', cta: true, ...(blocked || refusal ? { disabled: blocked || refusal } : {}), run: () => finish(true) }] : [])];
 			},
 			onClose: () => resolve(result) });
+		// Drawn as soon as they are known; a value being typed is never interrupted, the next redraw shows them then.
+		void context.placements?.then(found => { placed = found; if (found && dialog && !dialog.closed && (dialog.page === 'review' || !dialog.typing)) dialog.refresh(); }, () => { /* The placement step still refuses what cannot be held. */ });
 	});
 }

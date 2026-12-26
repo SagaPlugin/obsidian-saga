@@ -23,7 +23,7 @@ export interface MapOwner { kind: 'project' | 'series'; id: string; }
  * placed Mountain semantic areas. `cartography-areas` / `cartography-areas-hidden` show or hide the Forest and Mountain
  * semantic areas themselves (fills, outlines, labels, hit testing) independently of Areas; with neither, those areas follow
  * Areas, as every view saved before the choice existed did (`cartographyAreasShown`). `ground-cartography-hidden` is a City
- * view's choice to leave out its ground cartography, which is drawn unless the view says so. V2 only; absent means none. */
+ * or Village view's choice to leave out its ground cartography, which is drawn unless the view says so. V2 only; absent means none. */
 export const MAP_OVERLAYS = ['contours', 'empty-outside', 'districts', 'forest-cartography', 'mountain-cartography', 'cartography-areas', 'cartography-areas-hidden', 'ground-cartography-hidden'] as const;
 export type MapOverlay = typeof MAP_OVERLAYS[number];
 /** Overlays that only decide which areas are drawn: they never change the physical presentation. */
@@ -176,7 +176,7 @@ export function validateMap(value: unknown): asserts value is MapDocument {
 	const layers = new Map<string, number>(), kinds = new Set<string>();
 	for (const layer of value.layers as unknown[]) {
 		requireValue(record(layer), 'invalid layer.'); id(layer.id);
-		const allowed = value.scale === 'city' ? [...REGION_V2_PHYSICAL_LAYERS, 'municipal', 'urban', 'village'] : v2 ? [...REGION_V2_LAYERS, ...(value.scale === 'region' || value.scale === 'country' || record(value.generator.v2) && value.generator.v2.imported !== undefined && (value.scale === 'continent' || value.scale === 'world') ? ['routes'] : [])] : value.scale === 'region' ? REGION_LAYER_KINDS : value.scale === 'country' ? COUNTRY_LAYER_KINDS : value.scale === 'continent' ? CONTINENT_LAYER_KINDS : WORLD_LAYER_KINDS;
+		const allowed = value.scale === 'city' ? [...REGION_V2_PHYSICAL_LAYERS, 'municipal', 'urban', 'village'] : v2 ? [...REGION_V2_LAYERS, ...(value.scale === 'region' || value.scale === 'country' || record(value.generator.v2) && (value.generator.v2.imported !== undefined && (value.scale === 'continent' || value.scale === 'world') || value.scale === 'continent' && value.generator.v2.inherited !== undefined) || v2 && value.scale === 'continent' && record(layer.generatedWith) && layer.kind === 'routes' ? ['routes'] : [])] : value.scale === 'region' ? REGION_LAYER_KINDS : value.scale === 'country' ? COUNTRY_LAYER_KINDS : value.scale === 'continent' ? CONTINENT_LAYER_KINDS : WORLD_LAYER_KINDS;
 		requireValue(v2 || layer.simulation === undefined && layer.areas === undefined, 'V2 simulation and area topology require an explicit V2 generator.');
 		requireValue(layer.municipal === undefined || value.scale === 'city' && layer.kind === 'municipal', 'a municipal area belongs to a City map’s municipal layer.');
 		requireValue(layer.urban === undefined || value.scale === 'city' && layer.kind === 'urban', 'urban geometry belongs to a City map’s urban layer.');
@@ -351,6 +351,12 @@ export function emptyMap(scale: MapScale, owner: MapOwner, locationPath: string,
 	if (scale === 'city') { doc.scale = 'city'; doc.generator = { ...doc.generator, id: 'city-v2', v2: generationV2(DEFAULT_CITY_RECIPE) }; }
 	if (forestCartographySupported(doc)) for (const view of doc.views) view.overlays = [...CARTOGRAPHY_OVERLAYS];
 	return doc;
+}
+/** A Region, Country, Continent or World primary as opening its Location left it: nothing generated, placed, linked, imported or drawn, and
+ * the recipe it began with. Only such a map is filled as a child map (`replaceEmpty`), so nothing an author made can be lost. */
+export function isEmptyLandscapeMap(doc: MapRecord): boolean {
+	return !isImageMap(doc) && doc.scale !== 'city' && !doc.layers.length && !doc.objects.length && !doc.childMaps.length
+		&& sameMapData(doc.generator, emptyMap(doc.scale, doc.owner, doc.locationPath, doc.generator.seed).generator);
 }
 
 /** Stored icon identity only; never SVG/markup or a remote asset. */

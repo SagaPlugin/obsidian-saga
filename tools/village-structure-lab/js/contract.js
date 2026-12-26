@@ -30,9 +30,8 @@
       supporting:['none','none',...(context.forest?['forestry']:[]),...(context.roads?['trade']:[]),'pastoral'],
       compactness:context.population>2000?['balanced','compact']:['open','balanced','compact'],dispersion:context.population<250?['none']:context.population>2000?['few','many']:['none','few'],
       age:['young','established','old'],prosperity:context.roads?['modest','comfortable','wealthy']:['modest','comfortable'],countryside:['near','productive'],palisade:['none'],core:['natural']};
-    if(previous.core==='dense'&&(only||locked.includes('core')))candidates.form=['clustered'];
-    if(only==='core'&&(out.form==='clustered'||!out.form&&(!out.livelihood||out.livelihood==='agriculture')))candidates.core=['natural','dense'];
-    for(const key of Object.keys(V.PROFILE_CHOICES))if(!locked.includes(key)&&(!only||only===key))out[key]=pick(key,key==='palisade'&&out.compactness!=='open'&&out.dispersion!=='many'?['none','none','timber']:candidates[key]);
+    if(only==='core')candidates.core=['natural','dense'];
+    for(const key of Object.keys(V.PROFILE_CHOICES))if(!locked.includes(key)&&(!only||only===key))out[key]=pick(key,key==='palisade'?['none','none','timber']:candidates[key]);
     if(out.supporting===out.livelihood&&!locked.includes('supporting')&&(!only||only==='supporting'))out.supporting='none';
     return out;
   };

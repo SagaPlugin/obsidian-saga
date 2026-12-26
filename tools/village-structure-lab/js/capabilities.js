@@ -15,7 +15,6 @@
   V.capabilities = function ({ profile, population, ground, composition, landing }) {
     const issues = [...population.issues], disclosures = [...population.disclosures];
     const g = ground, water = g.water.lakes > 0 || g.water.coastal || g.water.inheritedChannels > 0;
-    if(profile.core==='dense'&&composition?.form!=='clustered')issues.push('Dense village core requires the Clustered settlement form; the selected form has not been changed.');
     if (g.buildableHa <= 0) issues.push('The frame has no buildable ground: water, wetland, ice or sea cliff cover all of it.');
     else if (!g.point.buildable && g.point.nearestBuildableM > V.REACH_M) issues.push('No buildable ground lies within ' + V.REACH_M + ' m of the Village point; the point is not moved.');
     else if (!g.point.buildable) disclosures.push('The Village point is on unbuildable ground; the nearest buildable ground is ' + Math.round(g.point.nearestBuildableM) + ' m away.');

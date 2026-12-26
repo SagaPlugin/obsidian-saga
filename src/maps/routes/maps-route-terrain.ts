@@ -1,9 +1,10 @@
 import type { MapDocument, MapPoint } from '../maps-model';
-import { inRouteTerritory, onRouteBorder, routeTerritory } from './maps-route-continuity';
-import type { PolygonArea } from '../landscape/maps-v2-mesh';
+import { inIndexedTerritory, linkedTerritory, onIndexedBorder, routeTerritory } from './maps-route-continuity';
+import { ringIndex, type RingIndex } from '../landscape/maps-v2-rings';
 import { routeGroundCurrent, routeInputs, routeLength, routesSupported, samePoint, validateRouteIntersections, type RouteClass, type RouteEdge, type RouteGraph, type RouteRole } from './maps-routes';
 import { acceptedTerrain, aspectOf, runoff, type V2Simulation } from '../landscape/maps-region-v2';
 import { cellLocator, type CellLocator } from '../rendering/maps-v2-area-tools';
+import { looseRoads } from '../landscape/maps-continuity';
 import { smoothstep } from '../landscape/maps-v2-fields';
 import { semanticResolution } from '../landscape/maps-v2-recipe';
 import { REGION_V2_TERRAIN, TERRAIN_SLOPE } from '../landscape/maps-v2-taxonomy';
@@ -27,7 +28,7 @@ export interface RouteGround {
 	n: number; sites: readonly MapPoint[]; neighbours: readonly (readonly number[])[]; aspect: number; widthKm: number; heightKm: number;
 	/** Mean site spacing, in map heights and in kilometres. */ spacing: number; spacingKm: number;
 	/** Land that is neither lake nor foreign ground. */ passable: Uint8Array;
-	/** Exact linked territory bounds routes; short gate connectors may reach a foreign mesh cell inside it. */ territory?: readonly PolygonArea[]; borderLand?: Uint8Array;
+	/** Exact linked territory bounds routes; short gate connectors may reach a foreign mesh cell inside it. */ territory?: RingIndex; borderLand?: Uint8Array;
 	/** Minimum explicit exception: cliff (1), water/lake (2), foreign ground (3); zero is ordinary land. */ barrier: Uint8Array;
 	/** Cost of a kilometre across the cell: cell slope, wetness, cover, river banks and valley floors. */ factor: Float64Array;
 	heights: readonly number[]; slope: readonly number[];
@@ -44,13 +45,13 @@ export function routeGround(doc: MapDocument): RouteGround {
 	const n = d?.kind === 'domain' ? d.mask.length : 0;
 	if (d?.kind !== 'domain' || e?.kind !== 'elevation' || w?.kind !== 'drainage' || r?.kind !== 'rivers' || c?.kind !== 'climate' || !key
 		|| e.heights.length !== n || w.receiver.length !== n || r.siteCount !== n || c.moisture.length !== n) throw new Error('Terrain routing needs current ground. Regenerate the stale layers first.');
-	const recipe = doc.generator.v2!.recipe, territory = doc.scale === 'region' && doc.generator.v2?.inherited ? routeTerritory(doc) : undefined,
+	const recipe = doc.generator.v2!.recipe, territory = linkedTerritory(doc) ? routeTerritory(doc) : undefined,
 		inputs = [e, w, r, c, key, recipe.extent.widthKm, recipe.extent.heightKm, territory], known = grounds.get(d);
 	if (known && known.inputs.every((value, i) => value === inputs[i])) return known.ground;
-	const t = acceptedTerrain(doc, d, e, w, c, key), aspect = aspectOf(recipe), spacing = Math.sqrt(aspect / n), spacingKm = spacing * recipe.extent.heightKm;
+	const bounds = territory && ringIndex(territory), t = acceptedTerrain(doc, d, e, w, c, key), aspect = aspectOf(recipe), spacing = Math.sqrt(aspect / n), spacingKm = spacing * recipe.extent.heightKm;
 	const outside = new Set(d.outside ?? []), lake = new Set(w.lakes.flat()), total = runoff(d.mask, w) || 1, near = d.mesh.neighbours;
 	const passable = new Uint8Array(n), barrier = new Uint8Array(n), factor = new Float64Array(n), fee = new Float64Array(n), major = new Uint8Array(n);
-	for (let i = 0; i < n; i++) { barrier[i] = outside.has(i) || territory && !inRouteTerritory(d.mesh.sites[i]!, territory) ? 3 : d.mask[i]! <= 0 || lake.has(i) ? 2 : t.slope[i]! > 9 ? 1 : 0; passable[i] = barrier[i] === 0 ? 1 : 0; }
+	for (let i = 0; i < n; i++) { barrier[i] = outside.has(i) || bounds && !inIndexedTerritory(d.mesh.sites[i]!, bounds) ? 3 : d.mask[i]! <= 0 || lake.has(i) ? 2 : t.slope[i]! > 9 ? 1 : 0; passable[i] = barrier[i] === 0 ? 1 : 0; }
 	// A river is crossed where a route passes through one of its cells; a greater river costs a longer detour to avoid.
 	for (const path of r.paths) for (const i of path) if (passable[i]) {
 		const share = Math.min(1, w.accumulation[i]! / total); fee[i] = Math.max(fee[i]!, spacingKm * (2.5 + 14 * smoothstep(0, .3, Math.sqrt(share)))); if (share >= .04) major[i] = 1;
@@ -70,7 +71,7 @@ export function routeGround(doc: MapDocument): RouteGround {
 	}
 	const ground: RouteGround = { n, sites: d.mesh.sites, neighbours: near, aspect, widthKm: recipe.extent.widthKm, heightKm: recipe.extent.heightKm, spacing, spacingKm, passable, barrier, factor,
 		heights: e.heights, slope: t.slope, fee, major, steep: semanticResolution(recipe).slope ?? 1, locator: cellLocator(d.mesh, aspect),
-		...(territory ? { territory, borderLand: Uint8Array.from(barrier, (b, i) => b === 3 && !lake.has(i) && t.slope[i]! <= 9 ? 1 : 0) } : {}) };
+		...(bounds ? { territory: bounds, borderLand: Uint8Array.from(barrier, (b, i) => b === 3 && !lake.has(i) && t.slope[i]! <= 9 ? 1 : 0) } : {}) };
 	grounds.set(d, { inputs, ground }); return ground;
 }
 /** Physical credibility of accepted geometry, including its endpoints. River crossings are allowed;
@@ -81,10 +82,10 @@ export function routeGeometryOnGround(g: RouteGround, points: readonly MapPoint[
 		let gate: boolean | undefined;
 		for (let k = 0; k <= steps; k++) {
 			const p: MapPoint = [a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps], cell = g.locator.at(p);
-			if (g.territory && relax < 3 && !inRouteTerritory(p, g.territory)) return false;
+			if (g.territory && relax < 3 && !inIndexedTerritory(p, g.territory)) return false;
 			if (!g.passable[cell] && g.barrier[cell]! > relax) {
-				gate ??= !!g.territory && run <= g.spacing * 3 && (onRouteBorder(a, g.territory) || onRouteBorder(b, g.territory));
-				if (!gate || !g.borderLand?.[cell] || !inRouteTerritory(p, g.territory!)) return false;
+				gate ??= !!g.territory && run <= g.spacing * 3 && (onIndexedBorder(a, g.territory) || onIndexedBorder(b, g.territory));
+				if (!gate || !g.borderLand?.[cell] || !inIndexedTerritory(p, g.territory!)) return false;
 			}
 			if (g.slope[cell]! > 9 && relax < 1) return false;
 		}
@@ -142,11 +143,13 @@ export class RouteNet {
 		const rng = random(`routes:${choices.key ?? ''}`);
 		this.preference = Float64Array.from({ length: g.n }, () => choices.key === undefined ? 1 : 1 + ROUTE_VARIATION * (2 * rng() - 1));
 		for (const node of graph.nodes) { const v = this.vertexAt(node.point); this.nodeVertex.set(node.id, v); if (!this.vertexNode.has(v)) this.vertexNode.set(v, node.id); }
+		// A handed road offers no place to join nearer to its ends than elsewhere: a bypass there would run through the town's own City map (contract 2).
+		const above = doc.generator.v2?.inherited?.parentMapId, given = above !== undefined && looseRoads(doc, above);
 		for (const edge of graph.edges) {
-			const factor = reuse(edge); if (factor === null) continue;
+			const factor = reuse(edge); if (factor === null) continue; const whole = given && edge.lineage?.mapId === above ? Math.floor : Math.ceil;
 			const vertices = [this.nodeVertex.get(edge.from)!], original = [true], last = edge.points.length - 1;
 			for (let i = 1; i <= last; i++) {
-				const a = edge.points[i - 1]!, b = edge.points[i]!, pieces = Math.max(1, Math.ceil(Math.hypot((b[0] - a[0]) * g.aspect, b[1] - a[1]) / (g.spacing * .75)));
+				const a = edge.points[i - 1]!, b = edge.points[i]!, pieces = Math.max(1, whole(Math.hypot((b[0] - a[0]) * g.aspect, b[1] - a[1]) / (g.spacing * .75)));
 				for (let k = 1; k < pieces; k++) { vertices.push(this.vertexAt([a[0] + (b[0] - a[0]) * k / pieces, a[1] + (b[1] - a[1]) * k / pieces])); original.push(false); }
 				vertices.push(i === last ? this.nodeVertex.get(edge.to)! : this.vertexAt(b)); original.push(true);
 			}
@@ -173,7 +176,7 @@ export class RouteNet {
 		for (let x = 0; x < this.extraPoints.length; x++) {
 			const v = g.n + x, p = this.extraPoints[x]!, cell = g.locator.at(p);
 			// A node on water or foreign ground is no terrain destination; a kept edge across it is still joined along its length.
-			const gate = !!g.territory && !!g.borderLand?.[cell] && onRouteBorder(p, g.territory);
+			const gate = !!g.territory && !!g.borderLand?.[cell] && onIndexedBorder(p, g.territory);
 			if (!g.passable[cell] && !this.sample.has(v) && !gate) continue;
 			for (const t of gate ? g.locator.within(p, g.spacing * 3) : [cell, ...g.neighbours[cell]!]) {
 				if (!g.passable[t]) continue;

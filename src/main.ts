@@ -35,6 +35,10 @@ import { MapsView, VIEW_TYPE_MAPS } from './views/maps-view';
 import { releaseAtlasRenderer } from './maps/atlas/maps-atlas-stage';
 import { removeOwnerAtlas } from './maps/locations/maps-location-actions';
 import { MapsStorage } from './maps/storage/maps-storage';
+import { MapsFollower } from './maps/storage/maps-follow';
+import { MapsChecks } from './maps/storage/maps-checks';
+import { MapsChecksDatabase } from './maps/storage/maps-checks-database';
+import { MAPS_CHECK_CODE } from './maps/workers/maps-read-worker-source';
 import { MapsJourneySummary } from './maps/timeline/maps-journey-summary';
 import { configuredMapsOwners, mapsConfigurationPaths, resolveMapsOwner, type MapsOwnerScope } from './maps/storage/maps-owner';
 import { LoreHistoryStorage } from './lore/history/storage/lore-history-storage';
@@ -46,7 +50,7 @@ import { LoreDetailsView, VIEW_TYPE_LORE_DETAILS } from './views/lore-details-vi
 import { LoreImagePathMigrations } from './lore/images/lore-images';
 import { effectiveLoreCatalog } from './core/projects';
 import { renameCatalogType } from './lore/types/lore-type-identity';
-import { Plugin, MarkdownView, TAbstractFile, TFile, TFolder, Menu, Notice, requireApiVersion, type Editor, type WorkspaceLeaf } from 'obsidian';
+import { FileSystemAdapter, Plugin, MarkdownView, TAbstractFile, TFile, TFolder, Menu, Notice, requireApiVersion, type Editor, type WorkspaceLeaf } from 'obsidian';
 import { BinderView, VIEW_TYPE_MANUSCRIPT_BINDER } from './views/binderview';
 import { ManuscriptView, VIEW_TYPE_MANUSCRIPT_STACK } from './views/manuscriptview';
 import type { StackReview } from './snapshots/review/stack-review';
@@ -331,6 +335,7 @@ export default class SagaPlugin extends Plugin {
 	lorePreparation!: LoreApplicabilityPreparation;
 	geography!: GeographyService;
 	maps!: MapsStorage;
+	mapsFollow?: MapsFollower;
 	/** Journey distances for statistics, over the Maps Timeline's own derivation; read-only. */
 	mapsJourneys!: MapsJourneySummary;
 	loreHistory!: LoreHistoryStorage;
@@ -467,7 +472,9 @@ export default class SagaPlugin extends Plugin {
 			await this.writingHistory.store.flush();
 		})));
 		this.lorePreparation = new LoreApplicabilityPreparation(this.app);
-		this.maps = new MapsStorage(this.app.vault, file => trashVaultEntry(this.app, file));
+		const adapter = this.app.vault.adapter;
+		this.maps = new MapsStorage(this.app.vault, file => trashVaultEntry(this.app, file), MAPS_CHECK_CODE && adapter instanceof FileSystemAdapter
+			? new MapsChecks(MAPS_CHECK_CODE, new MapsChecksDatabase(adapter.getBasePath()), () => this.app.workspace.layoutReady) : null);
 		this.mapsJourneys = new MapsJourneySummary(this.app, this);
 		this.geography = new GeographyService(this.app, this.lorePreparation, () => ({ scope: this.getActiveEffectiveLoreScope(), catalog: this.getActiveLoreCatalog() }));
 		this.loreIndex = new EffectiveLoreIndex(this.app, this.lorePreparation, this.settings);
@@ -551,6 +558,8 @@ export default class SagaPlugin extends Plugin {
 		this.loreImageMigrations = new LoreImagePathMigrations(this.app, this.loreIndex, this.lorePreparation, () => this.getActiveEffectiveLoreScope(),
 			() => this.settings.projects.map(project => resolveEffectiveLoreScope(this.settings, project.id, path => this.vaultPathKind(path))));
 		this.register(() => this.loreImageMigrations.dispose());
+		this.mapsFollow = new MapsFollower(this.maps, () => { const active = this.getMapsOwner(); return active.status === 'ready' ? active.owner : null; },
+			mapId => this.app.workspace.getLeavesOfType(VIEW_TYPE_MAPS).some(leaf => leaf.view instanceof MapsView && leaf.view.occupies(mapId)));
 		this.mapsLore = new MapsLoreService(this.app, this.maps, this.lorePreparation, this.geography, this.loreIndex, () => ({ owner: this.getMapsOwner(), catalog: this.getActiveLoreCatalog() }));
 		this.loreAliases = new LoreAliasAssignment(this.lorePreparation);
 		this.loreLinker = new LoreLinker(this);
@@ -3145,6 +3154,7 @@ export default class SagaPlugin extends Plugin {
 		this.historyUI?.dispose();
 		this.harperCompatibility?.dispose();
 		this.mapsJourneys?.dispose();
+		this.mapsFollow?.dispose();
 		this.maps?.dispose();
 		this.planning?.dispose();
 		this.internalLinks?.dispose();

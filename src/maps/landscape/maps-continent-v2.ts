@@ -8,14 +8,19 @@ import { hash, random } from '../maps-primitives';
 import { CONTINENT_V2_DEPENDENCIES, CONTINENT_V2_LAYERS, DETAIL_SITES, PROTECTED_SHARE, divisionCount, frameExtent, v2LayerKey, v2LocationPlacementKey, v2SeedKey, type V2Recipe } from './maps-v2-recipe';
 import { areasCurrent, areasLayer, dropGeneratedFeatures, regenerateAreas, setAreaCells, type GivenArea } from './maps-v2-areas';
 import { cellLocator } from '../rendering/maps-v2-area-tools';
+import { inlandWaterIssues, withInlandWater } from './maps-v2-inland-water';
 import { irregularMesh, signedArea, type Checkpoint } from './maps-v2-mesh';
 import { clamp, components, fbm, gradient, hops, relax, smoothstep } from './maps-v2-fields';
 import { climateBand, elevationBand, riverClass, REGION_V2_TERRAIN } from './maps-v2-taxonomy';
 import { meshHolds, placementIssues, patchClimate } from './maps-v2-patches';
 import { toParent, type InheritedGeography } from './maps-continuity';
-import { applyDrawnWater, drawnRelief, drawnWater, polygonDomain, areas, aspectOf, bands, cooperative, drainage, elevation, generatedLocations, locationGround, resetPlacements, reviewWater, riverNetwork, riverPoints, runoff, seaOf, simulation, spacingOf, terrainFields, waterLabels,
+import { applyDrawnWater, besideLake, withLake, drawnRelief, drawnWater, polygonDomain, areas, aspectOf, bands, cooperative, drainage, elevation, generatedLocations, meetParent, locationGround, resetPlacements, reviewWater, riverKinds, riverLines, riverNetwork, runoff, seaOf, simulation, spacingOf, terrainFields, waterLabels,
 	paintOutweighs, type Climate, type Domain, type Drainage, type Elevation, type FixedRelief, type Rivers, type V2Simulation } from './maps-region-v2';
-import { countryConstraintIssues, frameShare, keepRelief, keptAreas, keptGround, keptRelief, keptWater, linkedDomain, missedExits, openSeas, rankLocations, type Kept } from './maps-country-v2';
+import { takesWaters } from './maps-v2-courses';
+import { continueChildAreas, givenAreaCells, placeHandedAreas, receivesAreas } from './maps-natural-areas';
+import { nameWaters } from './maps-v2-water-names';
+import { asSea, lakeLost, lakesFromSeas, shoreLakes, withHandedShore } from './maps-v2-shore-lake';
+import { LAKE_LOST, NO_OUTLET, holdLakes, countryConstraintIssues, frameShare, heldGround, keepRelief, keptAreas, keptGround, steadyAreas, keptRelief, keptWater, linkedDomain, missedExits, openSeas, rankLocations, type Kept } from './maps-country-v2';
 
 /** `continent-v2`: a landmass in its ocean, holding continent-scale physical geography and the Countries and direct Regions
  * that divide it. It runs the physical stage functions every V2 scale runs (`maps-region-v2.ts`) under its own
@@ -98,7 +103,7 @@ export async function continentDomain(recipe: V2Recipe, key: string, checkpoint:
 	const mass = fbm(key + ':mass', 5, 1.9), shore = fbm(key + ':shore', 4, 8), warp = fbm(key + ':warp', 3, 1.1), twist = fbm(key + ':twist', 2, 2.3), spacing = spacingOf(n, aspect);
 	const skeleton = tectonicSkeleton(rng), latitude = continentLatitude(recipe); let cx = aspect / 2, cy = .5;
 	// Land reaches out to a kept child from its land side; on its sea side the ocean is left to come in.
-	const given = kept ? new Set([...kept.land, ...kept.other]) : undefined, beside = given ? hops(near, mesh.sites.map((_, i) => given.has(i))) : undefined, seaward = kept ? hops(near, mesh.sites.map((_, i) => kept.state.get(i) === 0)) : undefined;
+	const given = kept ? new Set([...kept.land, ...kept.other, ...kept.inland]) : undefined, beside = given ? hops(near, mesh.sites.map((_, i) => given.has(i))) : undefined, seaward = kept ? hops(near, mesh.sites.map((_, i) => kept.state.get(i) === 0 && !kept.inland.has(i))) : undefined;
 	const minimum = Math.max(3, Math.round(n * .0025));
 	// A drawing's steer is the same on every pass, so it is read once per site.
 	const steers = drawing ? mesh.sites.map(p => drawing.land(p) * INFLUENCE_CONTINENT_COAST) : null;
@@ -169,7 +174,7 @@ export async function continentDomain(recipe: V2Recipe, key: string, checkpoint:
 			if (landOf(made) <= landOf(stay.made)) ({ made, share, kx, ky, cx, cy } = stay);
 		}
 	}
-	const enclosed = kept ? !openSeas(made, kept, aspect) : false;
+	const enclosed = kept ? !openSeas(made, kept, aspect, key) : false;
 	await checkpoint(); return { domain: made, share: kept ? frameShare(made) : share, ...(kept ? { enclosed } : {}) };
 }
 /** The latitude, in degrees, of each row of the map: north is up. The frame's height in kilometres is the span, and the
@@ -225,6 +230,7 @@ export function continentConstraintIssues(doc: MapDocument, regenerated: readonl
 	if (regenerated.includes('boundary') && !doc.generator.v2!.authoredBoundary) {
 		if (land < n * MINIMUM_LAND) issues.push('the Continent is too small for its frame');
 		if (d.mesh.boundary.some((frame, i) => frame && d.mask[i]! > 0)) issues.push('the Continent must lie inside its frame');
+		issues.push(...inlandWaterIssues(doc.generator.v2!, d));
 	}
 	// The counts of ranges, rivers and lakes are read as a Country reads them: what a child map that existed first brought with it is not the
 	// Continent's own. As with rivers, the ranges it shows of its children count towards the least it must show: a Continent built around
@@ -338,13 +344,13 @@ export async function orogeny(d: Domain, e: Elevation, recipe: V2Recipe, key: st
  * cover to a size between a quarter and a little over half of an average Country, mostly inside that cover and a little
  * way across its edge where the ground beside it is nearer than the far end of the mass. A large mass gives two. They
  * overlay the Countries and Regions and own nothing. Returns how many were made. */
-function continentFeatures(out: MapDocument, key: string, limit: number): number {
+function continentFeatures(out: MapDocument, key: string, limit: number, sameMesh: boolean): number {
 	if (limit <= 0 || !areasCurrent(out)) return 0;
 	const d = simulation(out, 'boundary', 'domain'), g = locationGround(out), near = d.mesh.neighbours, n = d.mask.length, recipe = out.generator.v2!.recipe, aspect = aspectOf(recipe);
 	const size = d.mesh.cells.map(cell => Math.abs(signedArea(cell))), land = g.mask.map(v => v > 0), total = land.reduce((sum, v, i) => sum + (v ? size[i]! : 0), 0), country = total / Math.max(1, areasLayer(out)?.areas.administrative.length ?? divisionCount(recipe));
 	const family = (i: number) => REGION_V2_TERRAIN[g.labels[i]!]?.family ?? '', rng = random(key + ':features'), rough = d.mask.map(() => .8 + rng() * .4);
 	const apart = (a: number, b: number) => Math.hypot((d.mesh.sites[a]![0] - d.mesh.sites[b]![0]) * aspect, d.mesh.sites[a]![1] - d.mesh.sites[b]![1]);
-	const held = new Set((areasLayer(out)?.areas.semantic ?? []).flatMap(area => area.cells));
+	const held = new Set((areasLayer(out)?.areas.semantic ?? []).flatMap(area => area.cells)), given = givenAreaCells(out, sameMesh);
 	/** A compact part of a mass around `core`, of about `target` area. */
 	const part = (member: readonly boolean[], core: number, target: number): number[] => {
 		const cost = new Array<number>(n).fill(Infinity), done = new Array<boolean>(n).fill(false), heap: number[] = [core], cells: number[] = []; cost[core] = 0; let area = 0;
@@ -358,7 +364,7 @@ function continentFeatures(out: MapDocument, key: string, limit: number): number
 		}
 		return cells.sort((a, b) => a - b);
 	};
-	const candidates = (feature: string, member: (i: number) => boolean): { feature: string; cells: number[]; area: number }[][] => components(near, land.map((v, i) => v && member(i) ? feature : ''))
+	const candidates = (feature: string, member: (i: number) => boolean): { feature: string; cells: number[]; area: number }[][] => components(near, land.map((v, i) => v && !given.has(i) && member(i) ? feature : ''))
 		.map(cells => ({ cells, area: cells.reduce((sum, i) => sum + size[i]!, 0) })).filter(mass => mass.area >= total * .012).sort((a, b) => b.area - a.area || a.cells[0]! - b.cells[0]!).map(mass => {
 			const inside = d.mask.map(() => false); for (const i of mass.cells) inside[i] = true;
 			const target = country * (.25 + rng() * .3); if (mass.area <= target * 1.3) return [{ feature, cells: [...mass.cells].sort((a, b) => a - b), area: mass.area }];
@@ -385,14 +391,14 @@ function continentFeatures(out: MapDocument, key: string, limit: number): number
  * About a third of its cities are its great cities (importance 1); the others, and the natural features and sites, rank
  * below them as on a Country. Kept objects are kept exactly. No population is read, invented or written. A World runs the
  * same stage with its own counts, which ask for no cities. */
-export function continentLocations(out: MapDocument, key: string, reset: boolean, locationInputs?: ReadonlySet<string>): MapObject[] {
+export function continentLocations(out: MapDocument, key: string, reset: boolean, locationInputs?: ReadonlySet<string>, sameMesh = false): MapObject[] {
 	key = v2LocationPlacementKey(key);
-	const wanted = out.generator.v2!.recipe.locations, made = reset ? 0 : continentFeatures(out, key, Math.ceil(wanted.naturalFeatures / 2));
+	const wanted = out.generator.v2!.recipe.locations, ground = reset || !receivesAreas(out) ? null : locationGround(out), given = ground ? placeHandedAreas(out, ground) + continueChildAreas(out, ground) : 0, most = Math.ceil(wanted.naturalFeatures / 2), made = reset ? 0 : Math.min(given, most) + continentFeatures(out, key, Math.max(0, most - given), sameMesh);
 	out.objects = generatedLocations(out, key, reset, { ...wanted, naturalFeatures: wanted.naturalFeatures - made }, locationInputs);
 	if (reset) return out.objects;
 	const fresh = out.objects.filter(o => o.kind === 'city' && o.geometry?.type === 'point' && o.origin === 'generated' && o.placementState === 'generated' && o.importance === undefined), great = Math.max(1, Math.ceil(fresh.length / 3));
 	for (const object of fresh) { const order = /^generated-[a-z-]+-[0-9a-f]+-(\d+)$/u.exec(object.id); if (order && Number(order[1]) < great) { object.importance = 1; object.feature = 'metropolis'; } }
-	rankLocations(out, key, 'metropolis');
+	rankLocations(out, key, 'metropolis'); nameWaters(out, key, reset);
 	return out.objects;
 }
 
@@ -405,7 +411,7 @@ export async function generateContinentV2(input: MapDocument, plan: Regeneration
 	if (unfit.length) throw new Error(`${unfit.join(' ')} No output was committed.`);
 	const { cancel, checkpoint } = cooperative(options); cancel(); let lastIssues: string[] = [], waived: MapDocument | undefined;
 	// Generated terrain masses belong to the locations stage and to one mesh: they go when either is replaced.
-	const replace = plan.regenerated.includes('boundary') || plan.regenerated.includes('settlements'), source = replace ? structuredClone(input) : input; if (replace) dropGeneratedFeatures(source);
+	const replace = plan.regenerated.includes('boundary') || plan.regenerated.includes('settlements'), source = replace ? structuredClone(input) : input; if (replace) dropGeneratedFeatures(source, false, !plan.regenerated.includes('boundary'));
 	candidates: for (let attempt = 0; attempt < 4; attempt++) {
 		let out = structuredClone(source); out.generator.seed = plan.seed; out.generator.v2 = structuredClone(plan.v2);
 		// The recipe of the output: the boundary stage writes the frame's extent into it, and every later stage reads it there.
@@ -416,7 +422,7 @@ export async function generateContinentV2(input: MapDocument, plan: Regeneration
 		const held = plan.v2.inherited, drawing = influenceGuide(plan.v2.influence, aspectOf(recipe), !!plan.v2.authoredBoundary);
 		/** The kept children on the mesh this Continent has; a mesh made before they were placed does not hold their cells. */
 		const keptOn = (d: Domain): Kept | undefined => {
-			if (!given.length) return undefined; kept ??= keptGround(recipe, given);
+			if (!given.length) return undefined; kept ??= heldGround(recipe, given, d);
 			if (!meshHolds(d.mesh, aspectOf(recipe), kept.fixed)) throw new Error('This Continent’s mesh was made before its existing child maps were placed. Regenerate the Continent as a whole. No output was committed.');
 			return kept;
 		};
@@ -432,29 +438,35 @@ export async function generateContinentV2(input: MapDocument, plan: Regeneration
 				// `size` is the Continent the author asked for, coast to coast. The frame of ocean around it follows from how much of the
 				// frame the land spans. Around kept children the frame stays at its first size: their place in it is fixed in kilometres.
 				const size = recipe.scale === 'continent' && !held && !plan.v2.authoredBoundary ? recipe.size : undefined; if (size) recipe.extent = frameExtent(size, PROTECTED_SHARE);
-				if (given.length) kept = keptGround(recipe, given);
-				const { domain: d, share, enclosed: shut } = plan.v2.authoredBoundary ? { domain: await polygonDomain(recipe, plan.v2.authoredBoundary.polygons, rngKey, checkpoint, drawing ? { bias: p => drawing.land(p) * INFLUENCE_COAST } : undefined), share: [0, 0] as [number, number], enclosed: false } : held ? { domain: await linkedDomain(recipe, held, rngKey, checkpoint, kept), share: [0, 0] as [number, number], enclosed: false } : await continentDomain(recipe, rngKey, checkpoint, kept, drawing ?? undefined); data = d; enclosed = !!shut; features = await areas(d, d.mask.map(v => v > 0 ? 'land' : ''), kind, checkpoint);
+				if (given.length) kept = keptGround(recipe, given, steadyAreas(input));
+				const { domain: closed, share, enclosed: shut } = plan.v2.authoredBoundary ? { domain: await polygonDomain(recipe, plan.v2.authoredBoundary.polygons, rngKey, checkpoint, drawing ? { bias: p => drawing.land(p) * INFLUENCE_COAST } : undefined), share: [0, 0] as [number, number], enclosed: false } : held ? { domain: await linkedDomain(recipe, held, rngKey, checkpoint, kept), share: [0, 0] as [number, number], enclosed: false } : await continentDomain(recipe, rngKey, checkpoint, kept, drawing ?? undefined), laid = lakesFromSeas(closed, kept); if (!shut && lakeLost(laid, kept)) { lastIssues = [LAKE_LOST]; continue candidates; }
+				const d = withInlandWater(withHandedShore(laid, held), plan.v2, aspectOf(recipe), rngKey, drawing, kept ? new Set([...kept.shown, ...kept.other, ...kept.inland]) : undefined); data = d; enclosed = !!shut; features = await areas(d, d.mask.map(v => v > 0 ? 'land' : ''), kind, checkpoint);
 				if (size && share[0] > 0 && !given.length) recipe.extent = frameExtent(size, Math.max(share[0], share[1]));
 			} else {
 				const d = simulation(out, 'boundary', 'domain'), around = keptOn(d), aspect = aspectOf(recipe);
+				// A lake that is the sea of a child map makes its shore as a sea does, and is held at its level afterwards.
+				const shore = shoreLakes(d, around, held), shown = asSea(d, shore);
 				if (kind === 'elevation') {
 					// The ranges are tectonic belts read from the land, given to the shared relief stage as its crests: it makes no range of its own.
 					// Inside a World the ranges are the World's: its crests are the spines, its heights the ground, and no belt is read or raised here.
-					const spines = around ? keptRelief(around) : undefined, range = recipe.constraints.mountainRanges, draw = random(rngKey + ':ranges'), asked = range.min + Math.floor(draw() * (range.max - range.min + 1));
+					const spines = around ? keptRelief(around, shown, aspect, false, rngKey) : undefined, range = recipe.constraints.mountainRanges, draw = random(rngKey + ':ranges'), asked = range.min + Math.floor(draw() * (range.max - range.min + 1));
 					// Painted ranges stand for the recipe's belts, Strong ones for all above its minimum, and the belts keep off them. Water waits for the finished relief, because `orogeny` still moves ground.
-					const painted: FixedRelief | undefined = drawing ? { ...drawnRelief(drawing, d, recipe, rngKey, plan.seed), water: undefined } : undefined, drawnSpines = painted?.spines ?? [];
-					const belts = held ? [] : await tectonicBelts(d, recipe, rngKey, painted ? Math.max(asked - (painted.claims ?? 0), range.min - drawnSpines.length) : asked, drawing ? p => drawing.massif([p[0] / aspect, p[1]]) > .1 : spines?.relief.avoid, undefined, checkpoint);
+					const painted: FixedRelief | undefined = drawing ? { ...drawnRelief(drawing, shown, recipe, rngKey, plan.seed), water: undefined } : undefined, drawnSpines = painted?.spines ?? [];
+					// A Continent that existed before its World makes its own ranges again, on its own ground.
+					const from = held?.first ? undefined : held, lakeside = besideLake(shown, aspect), clear = drawing ? (p: MapPoint) => drawing.massif([p[0] / aspect, p[1]]) > .1 : spines?.relief.avoid, belts = from ? [] : await tectonicBelts(shown, recipe, rngKey, painted ? Math.max(asked - (painted.claims ?? 0), range.min - drawnSpines.length) : asked, lakeside ? p => lakeside(p) || !!clear?.(p) : clear, undefined, checkpoint);
 					const relief: FixedRelief = { ...painted, spines: [...(spines?.relief.spines ?? []), ...drawnSpines, ...belts.map(points => ({ points, extend: [false, false] as [boolean, boolean] }))], avoid: spines?.relief.avoid ?? (() => false) };
-					const e = await elevation(d, { ...recipe, constraints: { ...recipe.constraints, mountainRanges: { min: 0, max: 0 } } }, rngKey, checkpoint, held, relief); data = e;
-					if (!held) await orogeny(d, e, recipe, rngKey, [...drawnSpines.map(spine => spine.points), ...belts], continentLatitude(recipe), undefined, checkpoint);
-						if (drawing) await applyDrawnWater(d, e.heights, d.mask.map(v => v > 0), drawnWater(drawing, d, recipe, plan.seed), checkpoint);
+					const e = await elevation(shown, { ...recipe, constraints: { ...recipe.constraints, mountainRanges: { min: 0, max: 0 } } }, rngKey, checkpoint, from, relief); data = e;
+					if (!from) await orogeny(shown, e, recipe, rngKey, [...drawnSpines.map(spine => spine.points), ...belts], continentLatitude(recipe), undefined, checkpoint);
+						const given = withLake(drawing ? drawnWater(drawing, shown, recipe, plan.seed) : undefined, shown); if (given) await applyDrawnWater(shown, e.heights, shown.mask.map(v => v > 0), given, checkpoint);
+					if (held?.first) await meetParent(shown, e, recipe, held, checkpoint);
 					// Inherited crests come first, then the spines of child maps that existed first.
-					if (around && spines) { const inherited = e.lineage ?? []; keepRelief(d, e, around, aspect); e.lineage = e.ridges.map((_, k) => inherited[k] ?? spines.ids[k - inherited.length] ?? ''); }
+					if (around && spines) { const inherited = e.lineage ?? []; await keepRelief(shown, e, around, aspect, false, rngKey, checkpoint); e.lineage = e.ridges.map((_, k) => inherited[k] ?? spines.ids[k - inherited.length] ?? ''); }
+					if (!holdLakes(d, shown, shore, e.heights, around, held, aspect, rngKey)) { lastIssues = [NO_OUTLET]; continue candidates; }
 					features = await areas(d, bands(d, e.heights.map((h, i) => d.mask[i]! > 0 ? elevationBand(h) : '')), kind, checkpoint);
 					features.push(...e.ridges.map((points, i): MapFeature => ({ id: `v2-ridge-${i}`, kind: 'ridge', geometry: { type: 'polyline', points } })));
-				} else if (kind === 'water') { const heights = simulation(out, 'elevation', 'elevation').heights, w = await drainage(d.mesh, d.mask, heights, recipe, rngKey, checkpoint, held, held ? d.outside : undefined, around ? keptWater(d, around, heights, aspect) : undefined, undefined, drawing ? drawnWater(drawing, d, recipe, plan.seed) : undefined); data = w;
-					features = await areas(d, waterLabels(d, w, aspect), kind, checkpoint);
-				} else if (kind === 'rivers') { const water = simulation(out, 'water', 'drainage'), courses = around ? keptWater(d, around, simulation(out, 'elevation', 'elevation').heights, aspect) : undefined, rivers = await riverNetwork(d, water, recipe, rngKey, checkpoint, held, courses, drawing ? drawnWater(drawing, d, recipe, plan.seed) : undefined); data = rivers;
+				} else if (kind === 'water') { const heights = simulation(out, 'elevation', 'elevation').heights, w = await drainage(d.mesh, d.mask, heights, recipe, rngKey, checkpoint, held, held ? d.outside : undefined, around ? keptWater(shown, around, heights, aspect) : undefined, undefined, withLake(drawing ? drawnWater(drawing, d, recipe, plan.seed) : undefined, d)); data = w;
+					features = await areas(d, waterLabels(d, w, aspect, held), kind, checkpoint);
+				} else if (kind === 'rivers') { const water = simulation(out, 'water', 'drainage'), courses = around ? keptWater(shown, around, simulation(out, 'elevation', 'elevation').heights, aspect) : undefined, rivers = await riverNetwork(d, water, recipe, rngKey, checkpoint, held, courses, drawing ? drawnWater(drawing, d, recipe, plan.seed) : undefined); data = rivers;
 					// A course is given to the drainage, so this holds by construction; it is checked where that drainage was made now.
 					if (courses && plan.regenerated.includes('water')) missed = missedExits(courses, rivers);
 					const total = runoff(d.mask, water) || 1;
@@ -462,7 +474,7 @@ export async function generateContinentV2(input: MapDocument, plan: Regeneration
 					// An inherited river keeps the class its World gives it, as on any linked child.
 					const handed = (i: number) => { const id = rivers.lineage?.[i], value = id ? held?.anchors.find(anchor => anchor.ref.id === id)?.attributes?.class : undefined; return typeof value === 'string' ? value : undefined; };
 					const classed = (i: number) => { const own = riverClass(rivers.flow[i]! / total, rivers.order![i]!); return handed(i) ?? (rivers.lineage?.[i] && own === 'stream' ? 'river' : own); };
-					features = rivers.paths.map((path, i) => ({ id: `v2-river-${i}`, kind: classed(i), geometry: { type: 'polyline', points: riverPoints(d, path) }, flow: rivers.flow[i]! }));
+					const kinds = takesWaters(held) ? riverKinds(d, rivers, total, held) : classed, lines = riverLines(d, rivers, aspect, held); features = rivers.paths.map((_, i) => ({ id: `v2-river-${i}`, kind: kinds(i), geometry: { type: 'polyline', points: lines[i]! }, flow: rivers.flow[i]! }));
 				} else if (kind === 'climate') { const raw = await continentClimate(d, simulation(out, 'elevation', 'elevation'), simulation(out, 'water', 'drainage'), simulation(out, 'rivers', 'rivers'), recipe, rngKey, checkpoint, continentLatitude(recipe, held, around)); await refineClimate(d, simulation(out, 'elevation', 'elevation'), raw, recipe, checkpoint, held, around, simulation(out, 'water', 'drainage'), simulation(out, 'rivers', 'rivers')); const c = drawing ? { ...raw, ...influenceCover(drawing, d.mesh.sites, d.mask, raw, undefined, INFLUENCE_WIDE_DESERT_CURVE) } : raw; data = c;
 					features = await areas(d, bands(d, c.temperature.map((t, i) => d.mask[i]! > 0 ? climateBand(t) : '')), kind, checkpoint);
 				} else if (kind === 'terrain') features = await areas(d, terrainFields(d, simulation(out, 'elevation', 'elevation'), simulation(out, 'water', 'drainage'), simulation(out, 'climate', 'climate'), recipe, key).labels, kind, checkpoint);
@@ -472,7 +484,7 @@ export async function generateContinentV2(input: MapDocument, plan: Regeneration
 					out.childMaps = out.childMaps.filter(binding => out.objects.some(object => object.id === binding.objectId));
 					if (result === 'skip' || result === 'retain') continue;
 					topology = result;
-				} else { continentLocations(out, key, reset, options.locationInputs); out.childMaps = out.childMaps.filter(binding => out.objects.some(object => object.id === binding.objectId)); }
+				} else { continentLocations(out, key, reset, options.locationInputs, !plan.regenerated.includes('boundary')); out.childMaps = out.childMaps.filter(binding => out.objects.some(object => object.id === binding.objectId)); }
 			}
 			const previous = source.layers.find(l => l.kind === kind), layer: MapLayer = { id: previous?.id ?? `layer-${kind}`, kind, revision: (previous?.revision ?? 0) + 1, features,
 				generatedWith: { seed: plan.seed, settings: { ...input.generator.settings }, key }, dependsOn: CONTINENT_V2_DEPENDENCIES[kind].map(upstream => { const l = out.layers.find(l => l.kind === upstream)!; return { layerId: l.id, revision: l.revision }; }), ...(data ? { simulation: data } : {}), ...(topology ? { areas: topology } : {}) };

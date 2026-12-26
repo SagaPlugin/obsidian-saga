@@ -32,7 +32,7 @@ export interface ConfigurationSpec {
 	/** Randomize every applicable section at once. Absent: each section's own randomization in turn. */ randomizeAll?(): void;
 	onClose?(): void;
 }
-export interface ConfigurationDialog { refresh(focus?: string): void; close(): void; readonly closed: boolean; section: string; page: 'configure' | 'review'; randomize(scope: 'section' | 'all'): void; }
+export interface ConfigurationDialog { refresh(focus?: string): void; close(): void; readonly closed: boolean; /** A value is being entered, which a redraw would lose. */ readonly typing: boolean; section: string; page: 'configure' | 'review'; randomize(scope: 'section' | 'all'): void; }
 
 let opened = 0;
 /** Every control the dialog may need to focus again after a redraw carries one of these attributes. */
@@ -44,6 +44,7 @@ export function openConfiguration(app: App, spec: ConfigurationSpec): Configurat
 	class Configuration extends Modal implements ConfigurationDialog {
 		section = spec.initial ?? ''; page: 'configure' | 'review' = 'configure'; closed = false;
 		private controller = new AbortController(); private scroll = 0; private readonly ids = `saga-maps-config-${++opened}`;
+		get typing(): boolean { return this.contentEl.ownerDocument?.activeElement?.tagName === 'INPUT'; }
 		onOpen(): void { this.modalEl.addClass('saga-maps-config-modal', ...(spec.modalClass ?? [])); this.titleEl.setText('Map configuration'); this.refresh(); }
 		onClose(): void { this.closed = true; this.controller.abort(); this.contentEl.empty(); spec.onClose?.(); }
 		refresh(focus?: string): void {

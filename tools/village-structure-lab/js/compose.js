@@ -37,6 +37,8 @@
     const roads = frame.roads.length, through = frame.roads.some(r => r.class !== 'trail'), L = V.LIVELIHOOD[composition.livelihood] ?? V.LIVELIHOOD.agriculture, sup = composition.supporting;
     const religious = composition.livelihood === 'religious', trade = composition.livelihood === 'trade', specials = [];
     if (religious && P >= 60) specials.push('precinct');
+    // A religious house needs people to keep it. A smaller place has a chapel of its own instead.
+    if (religious && P < 60 || sup === 'religious' && P < 120) specials.push('chapel');
     if (P >= 120 && !religious) specials.push('church');
     if (P >= 250 && !religious) specials.push('manor');
     if (P >= 120 && !religious) specials.push(sup === 'religious' ? 'precinct' : 'parsonage');
@@ -46,7 +48,10 @@
     if (trade) for (let k = 0; k < Math.min(3, 1 + Math.floor(households / 90)); k++) specials.push('storehouse');
     if (trade || sup === 'trade') for (let k = 0; k < Math.min(trade ? 14 : 3, Math.round(households * (trade ? .1 : .04))); k++) specials.push('workshop');
     if (religious && P >= 150) specials.push('guesthouse');
-    const share = Math.min(.6, (hamlet ? Math.max(L.farm, Math.min(.55, L.farm * 1.7)) : L.farm) + (sup === 'agriculture' ? .1 : 0));
+    // A small place is mostly farms. The extra share falls away evenly between 100 and 400 people, so a village that grows
+    // never loses farms at a threshold.
+    const small = 1 + .7 * Math.max(0, Math.min(1, (400 - P) / 300));
+    const share = Math.min(.75, Math.max(L.farm, Math.min(.68, L.farm * small)) + (sup === 'agriculture' ? .1 : 0));
     const farmsteads = Math.max(1, Math.round(households * share)), more = (k) => sup === 'agriculture' && k === 'arable' ? 1.3 : sup === 'pastoral' && k !== 'arable' ? 1.6 : 1;
     const arable = (farmsteads * V.LAND.farmstead + Math.max(0, households - farmsteads) * V.LAND.cottage) * L.arable * more('arable');
     // The nucleus's own ground: tofts and crofts, a little more for a farmstead, and a reach for its streets.
@@ -134,6 +139,9 @@
   V.frontMid = (h) => { const L = V.line(V.frontLine(h)), p = L.at(L.length / 2); return [p.x, p.y]; };
   // Whether segment AB stays clear of a polygon by at least `d` metres: exact geometry, finer than the planning raster.
   V.segmentClear = function (a, b, ring, d) {
+    // Boxes farther apart than `d` need no edge tests; most calls end here.
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of ring) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+    const m = Math.max(0, d) + 1e-6; if (Math.max(a[0], b[0]) < x0 - m || Math.min(a[0], b[0]) > x1 + m || Math.max(a[1], b[1]) < y0 - m || Math.min(a[1], b[1]) > y1 + m) return true;
     if (GM.pip(a[0], a[1], ring) || GM.pip(b[0], b[1], ring)) return false;
     for (let k = 0; k < ring.length; k++) {
       const p = ring[k], q = ring[(k + 1) % ring.length];

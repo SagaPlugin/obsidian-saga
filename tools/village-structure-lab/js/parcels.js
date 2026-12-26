@@ -81,12 +81,12 @@
     const F = V.deriveFabric({ holdings: [{ id:'trial', kind, ...lot }], sites: [], landUse: [] }, P.seed);
     return F.buildings.some(b => ['house','longhouse','hall','inn','guesthouse','range'].includes(b.role));
   }
-  function specialsFirst(P, specials, cluster, centre, radius, budget) {
+  function specialsFirst(P, specials, cluster, centre, radius, budget, only) {
     let housed = 0;
     for (const kind of [...specials]) {
       const hh = V.HOUSEHOLDS[kind]; if (hh > budget - housed) continue;
-      const size = V.lotSize(P, kind), w = size.w[0], candidates = [];
-      for (const f of P.fronts) if ((f.cluster ?? 'nucleus') === cluster && !f.reserve) for (const side of f.sides)
+      const size = V.LOTS[kind], w = size.w[0], candidates = [];
+      for (const f of P.fronts) if ((f.cluster ?? 'nucleus') === cluster && !f.reserve && (!only || f === only)) for (const side of f.sides)
         for (let s = f.start[side]; s + w < f.line.length - 8; s += 8) {
           const p = f.line.at(s+w/2), d = Math.hypot(p.x-centre[0],p.y-centre[1])*(f.weight??1);
           if(d<=radius && V.sited(P,kind,f,d,[p.x,p.y])) candidates.push({f,side,s,d});
@@ -130,7 +130,7 @@
   }
   // The free side of a street is a continuous piece of land. Runs end at a real
   // obstruction, a junction or a strong bend, never at a repeated development length.
-  function bandsOf(P,cluster,centre,radius) {
+  function bandsOf(P,cluster,centre,radius,only) {
     const bands=[],fixed=spatial();for(const h of P.holdings)fixed.add(h,h.ring);
     const clear=(f,side,s)=>{
       const q=pointOn(f,side,s),back=pointOn(f,side,s,12).p;
@@ -138,11 +138,13 @@
       const road=f.line.at(s);if(!V.waterClear(P.site.F,[road.x,road.y],back,true,.3))return false;
       for(let d=0;d<=12;d+=3){const p=pointOn(f,side,s,d).p,i=P.site.at(...p);if(i<0||!P.site.open(i)||P.site.G.wet[i]||P.occ[i]===V.RESERVED)return false;}
       if(fixed.near(boxOf([q.p,back]),1).some(h=>!V.segmentClear(q.p,back,h.ring,.3)))return false;
-      for(const r of P.routes)if(r!==f.route)for(let k=0;k+1<r.points.length;k++)if(!V.segmentClear(r.points[k],r.points[k+1],rectangle(middle([q.p,back]),q.t,2.4,12),V.halfWidth(r)+1))return false;
+      const strip=rectangle(middle([q.p,back]),q.t,2.4,12);
+      for(const r of P.routes)if(r!==f.route)for(let k=0;k+1<r.points.length;k++)if(!V.segmentClear(r.points[k],r.points[k+1],strip,V.halfWidth(r)+1))return false;
       return true;
     };
-    const strips=P.composition.form==='planned'||P.composition.form==='linear'&&P.composition.livelihood==='agriculture';
-    const cap=strips?108:Math.max(38,Math.min(86,P.demand.coreRadius*.32+24));
+    // A dense street village builds behind its frontage instead of giving every home its own strip.
+    const strips=P.composition.form==='planned'||P.composition.form==='linear'&&P.composition.livelihood==='agriculture'&&P.composition.core!=='dense';
+    const cap=P.style?.regular?P.style.depth:strips?108:Math.max(38,Math.min(86,P.demand.coreRadius*.32+24));
     const append=(f,side,start,end,level=0)=>{
       if(end-start<12)return;
       const raw=V.lotRing(P,f,side,start,end-start,cap,{verge:VERGE,least:10,meanLeast:10,
@@ -151,7 +153,7 @@
       // A folded ribbon is split for topology, not used as a repeated housing block.
       if(level<4&&end-start>27){const mid=(start+end)/2;append(f,side,start,mid,level+1);append(f,side,mid,end,level+1);}
     };
-    for(const f of P.fronts)if((f.cluster??'nucleus')===cluster&&(!f.reserve||P.reserveOpen))for(const side of f.sides){
+    for(const f of P.fronts)if((f.cluster??'nucleus')===cluster&&(!f.reserve||P.reserveOpen)&&(!only||f===only))for(const side of f.sides){
       let start=null,last=null,heading=null;
       const end=Math.min(f.line.length-5,P.demand.reach*2);
       for(let s=f.start[side];s<=end;s+=3){
@@ -180,11 +182,11 @@
     const gable=R()<((activity==='mining'?.5:.28)*(1-relief)+down*relief);
     const w=gable?R.range(5.6,7.2):R.range(work?7:8.5,work?11.5:13),d=gable?R.range(9,12.5):R.range(5.2,7.8);
     const compact={open:1.45,balanced:1,compact:.65}[P.composition.compactness??'balanced'];
-    return {w,d,clear:(work?R.range(2.5,4.5):R.range(3,6))*compact,garden:work?0:R.range(5,13)*compact,R,work};
+    return {w,d,clear:(work?R.range(2.5,4.5):R.range(3,6))*compact,garden:work?0:R.range(5,13)*compact,R,work,fishing:activity==='fishing'};
   }
   function blockedDraft(index,ring,margin=.7) {
     const box=boxOf(ring);
-    return index.near(box,margin).some(o=>V.ringsOverlap(ring,o.ring,.02)||ring.some(p=>GM.distPoly(...p,o.ring)<margin)||o.ring.some(p=>GM.distPoly(...p,ring)<margin));
+    return index.near(box,margin).some(o=>o.line?o.line.some((p,k)=>k&&!V.segmentClear(o.line[k-1],p,ring,0)):V.ringsOverlap(ring,o.ring,.02)||ring.some(p=>GM.distPoly(...p,o.ring)<margin)||o.ring.some(p=>GM.distPoly(...p,ring)<margin));
   }
   function dryBuilding(P,band,ring,index) {
     if(!V.simpleRing(ring)||!V.insideSite(band.raw.ring,[...ring,ring[0]])||blockedDraft(index,ring))return false;
@@ -200,7 +202,7 @@
     if(!V.insideSite(band.raw.ring,path))return false;
     for(let k=0;k+1<path.length;k++){
       const a=path[k],b=path[k+1];if(!V.waterClear(P.site.F,a,b,true,.2))return false;
-      if(index.near(boxOf([a,b]),.2).some(o=>!((o.yard||o.path)&&o.unit===own)&&!V.segmentClear(a,b,o.ring,.1)))return false;
+      if(index.near(boxOf([a,b]),.2).some(o=>!o.line&&!((o.yard||o.path)&&o.unit===own)&&!V.segmentClear(a,b,o.ring,.1)))return false;
     }
     return true;
   }
@@ -219,6 +221,9 @@
   }
   function reservePath(index,unit,path) {
     for(const ring of pathGround(path))index.add({ring,unit,path:true},ring);
+    // The reserved strip starts just inside the gate. The door's own centreline, gate included, bars later houses too:
+    // one placed over that first metre left an earlier home with no way out to the street.
+    index.add({line:path,unit},path);
   }
   function protectedLines(u) {
     if(u.protected)return u.protected;
@@ -232,27 +237,34 @@
     const st=stock(P,band,s),R=st.R,at=pointOn(band.f,band.side,s),near=dist(at.p,band.centre);
     const rear=pointOn(band.f,band.side,s+16,30).p;
     const farm=farms>0&&!band.f.market&&band.f.homes!=='fisher'&&GM.pip(...rear,band.raw.ring)&&R()<Math.min(.8,farms/Math.max(1,left)*(near<P.demand.coreRadius*.5?.7:1.25));
-    const privateChance=(P.composition.core==='dense'?{young:.6,established:.4,old:.2}:{young:.8,established:.55,old:.25})[P.composition.age??'established'];
-    const privatePlot=farm||band.strips||!st.work&&R()<privateChance;
-    const kind=farm?'farmstead':privatePlot?'cottage':'frontage';
-    const scale={open:1.22,balanced:1,compact:.85}[P.composition.compactness??'balanced'];
-    const width=farm?R.range(27,42)*Math.max(.95,scale):privatePlot?Math.max(st.w+st.clear+3,R.range(13,23)*scale):st.w+st.clear+3;
+    // How a village has aged shows in who has a plot of their own. A young one gives most homes a plot; an old one has
+    // divided its plots and built on shared yards. Strips stay whole until they are old; working villages, which share
+    // their yards, gain private cottages while they are young.
+    const age=P.composition.age??'established',dense=P.composition.core==='dense';
+    const privateChance=(band.strips?dense?{young:1,established:.8,old:.45}:{young:1,established:1,old:.6}:st.work?dense?{young:.35,established:.1,old:0}:{young:.62,established:.2,old:0}:dense?{young:.6,established:.4,old:.2}:{young:.8,established:.55,old:.25})[age];
+    const privatePlot=farm||privateChance>=1||privateChance>0&&R()<privateChance;
+    const kind=farm?'farmstead':privatePlot?st.fishing?'fisher':'cottage':'frontage';
+    const scale={open:1.22,balanced:1,compact:.85}[P.composition.compactness??'balanced']*(band.strips?{young:1.2,established:1,old:.82}[age]:1)*(dense?.86:1);
+    const regular=P.style?.regular;
+    // A planned plot is one module wide and a farmstead two; both run back to the lane behind.
+    const width=regular?Math.max(farm?31:st.w+3.4,P.style.module*(farm?2:1)):farm?R.range(27,42)*Math.max(.95,scale):privatePlot?Math.max(st.w+st.clear+3,R.range(13,23)*scale):st.w+st.clear+3;
     if(s+width>band.end)return null;
     const centre=s+width/2,frame=pointOn(band.f,band.side,centre),entry=pointOn(band.f,band.side,s+1.7).p;
     const houseW=farm?R.range(13,18.5):st.w,houseD=farm?R.range(6.2,7.8):st.d;
     let best=null;
     // Ground and work clearance choose a setback. The frontage is not an even
     // sequence of two-metre offsets, and a steep side can use the better bench.
-    for(const b of [1.5,3.5,6.5]){
+    for(const b of regular?[2,1.2]:[1.5,3.5,6.5]){
       const c=[frame.p[0]+frame.n[0]*(b+houseD/2),frame.p[1]+frame.n[1]*(b+houseD/2)],ring=rectangle(c,frame.t,houseW,houseD);
       if(!dryBuilding(P,band,ring,index))continue;
       const door=round([frame.p[0]+frame.n[0]*b,frame.p[1]+frame.n[1]*b]),path=[round(entry),door];
       if(!openPath(P,band,path,index))continue;
       const i=P.site.at(...c),score=P.site.slope[i]*12+b*.45;
       if(!best||score<best.score)best={ring,door,path,score};
+      if(regular)break;
     }
     if(!best)return null;
-    const depth=farm?houseD+R.range(27,43):privatePlot?houseD+st.garden+8:houseD+10;
+    const depth=regular?P.style.depth:farm?houseD+R.range(27,43):privatePlot?houseD+st.garden+8:houseD+10;
     let working=null;
     if(privatePlot){
       const rear=dot([middle(best.ring)[0]-frame.p[0],middle(best.ring)[1]-frame.p[1]],frame.n)+houseD/2;
@@ -267,7 +279,7 @@
   // and a useful patch of ground exist. There is no requested row/court size or
   // two-column arrangement: additions compete with founding another household.
   function infillProposal(P,unit,index) {
-    if(!unit.site||unit.households>=8||unit.band.strips)return null;
+    if(!unit.site||unit.households>=8)return null;
     const {band,frame}=unit,st=stock(P,band,unit.s,unit.households),entry=unit.entry;
     let hub=unit.hub,spine=unit.spine,court=unit.court;
     if(!hub){
@@ -463,15 +475,24 @@
         return Math.max(12,weight?sum/weight:12,...required.map(p=>p.d+5-Math.abs(s-p.s)*.55));
       };
       const most=Math.min(120,Math.max(...list.map(u=>u.need))+45);
-      const raw=V.lotRing(P,b.f,b.side,first,last-first,most,{verge:VERGE,least:10,meanLeast:10,depthAt:s=>Math.min(most,need(s))});
-      b.final=raw&&list.every(u=>u.buildings.every(r=>V.insideSite(raw.ring,[...r,r[0]]))&&u.access.every(p=>V.insideSite(raw.ring,p))&&(!u.working||V.insideSite(raw.ring,[...u.working,u.working[0]]))&&(!u.court||V.insideSite(raw.ring,[...u.court,u.court[0]])))?raw:b.raw;
+      // The band's rear follows what its homes and yards need. Its street edge is sampled again here, and on a bend a gate
+      // could fall centimetres outside the new samples; the whole band then kept its full reach, which gave every plot
+      // along it a long, empty, fan-shaped tail. The gates are therefore samples of their own, and a corner that still
+      // falls outside asks for a few metres more.
+      b.final=null;
+      const marks=list.map(u=>b.f.line.nearest(...u.entry).s);
+      for(const [more,pinned] of [[0],[0,marks],[6,marks],[14,marks],[26,marks]]){
+        const raw=V.lotRing(P,b.f,b.side,first,last-first,most,{verge:VERGE,least:10,meanLeast:10,marks:pinned,depthAt:s=>Math.min(most,need(s)+more)});
+        if(raw&&list.every(u=>u.buildings.every(r=>V.insideSite(raw.ring,[...r,r[0]]))&&u.access.every(p=>V.insideSite(raw.ring,p))&&(!u.working||V.insideSite(raw.ring,[...u.working,u.working[0]]))&&(!u.court||V.insideSite(raw.ring,[...u.court,u.court[0]])))){b.final=raw;break;}
+      }
+      b.final??=b.raw;
       b.front=V.frontLine(b.final);
     }
     const protectedGround=spatial();
     for(const u of units){for(const ring of [...u.buildings,...(u.working?[u.working]:[]),...(u.court?[u.court]:[])])protectedGround.add({ring,unit:u},ring);
       for(const path of u.access)reservePath(protectedGround,u,path);}
     for(const u of units)u.seeds=seedsOf(P,u).filter(p=>(GM.pip(...p,u.band.final.ring)||GM.distPoly(...p,u.band.final.ring)<.15)
-      &&!protectedGround.near([p[0],p[1],p[0],p[1]],.25).some(o=>o.unit!==u&&(GM.pip(...p,o.ring)||GM.distPoly(...p,o.ring)<.25)));
+      &&!protectedGround.near([p[0],p[1],p[0],p[1]],.25).some(o=>!o.line&&o.unit!==u&&(GM.pip(...p,o.ring)||GM.distPoly(...p,o.ring)<.25)));
     let rings=[];
     for(let pass=0;pass<=3;pass++){
       const index=spatial();for(const u of units)for(const p of u.seeds)index.add({p,unit:u},[p]);
@@ -480,10 +501,12 @@
         for(const p of u.seeds){
           const span=120,box=[p[0]-span,p[1]-span,p[0]+span,p[1]+span];let r=u.band.final.ring;
           for(const [n,c] of [[[1,0],box[2]],[[-1,0],-box[0]],[[0,1],box[3]],[[0,-1],-box[1]]])r=V.cutParcel(r,n,c);
-          for(const other of index.near(box,span*2)){
-            const q=other.p;if(dist(p,q)<.01)continue;
+          // Nearest neighbours first: once half the way to the next one lies beyond the cell, no farther one can cut it.
+          const others=index.near(box,span*2).map(o=>({q:o.p,d:dist(p,o.p)})).sort((a,b)=>a.d-b.d||a.q[0]-b.q[0]||a.q[1]-b.q[1]);let far=0;for(const v of r)far=Math.max(far,dist(p,v));
+          for(const {q,d} of others){
+            if(d<.01)continue;if(d*.5>far)break;
             const n=[q[0]-p[0],q[1]-p[1]],c=dot([(p[0]+q[0])/2,(p[1]+q[1])/2],n);
-            r=V.cutParcel(r,n,c);if(r.length<3)break;
+            r=V.cutParcel(r,n,c);if(r.length<3)break;far=0;for(const v of r)far=Math.max(far,dist(p,v));
           }
           if(r.length>=3&&Math.abs(GM.area(r))>.02)cells.push(r);
         }
@@ -520,9 +543,9 @@
   V.fillFrontage = function(P,households,radius,specials,opts={}) {
     if(households<=0)return 0;
     const centre=opts.centre??[P.core.x,P.core.y],cluster=opts.cluster??'nucleus';
-    let housed=specialsFirst(P,specials,cluster,centre,radius,households),left=households-housed;
+    let housed=specialsFirst(P,specials,cluster,centre,radius,households,opts.only),left=households-housed;
     if(!left)return housed;
-    const bands=bandsOf(P,cluster,centre,radius),drafts=spatial(),units=[],queue=new C.Heap();let serial=0;
+    const bands=bandsOf(P,cluster,centre,radius,opts.only),drafts=spatial(),units=[],queue=new C.Heap();let serial=0;
     for(const h of P.holdings)drafts.add({ring:h.ring},h.ring);
     let farms=(opts.farmsteads??P.need.farmsteads)-P.holdings.filter(h=>h.kind==='farmstead'&&h.cluster===cluster).length;
     const enqueueFront=(band,s)=>{
