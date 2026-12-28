@@ -34,7 +34,7 @@ export function* villageGroundSteps(doc: MapDocument): Generator<void, PhysicalP
 	const layer = villageLayer(doc); if (!layer) return null;
 	let g: PhysicalGround; try { g = physicalGroundOf(doc); } catch { return null; }
 	yield;
-	return groundArtRows(yield* placeGroundArt(yield* villageGroundSite(layer, g, drawnRivers(doc))), g.W, g.H, 'village');
+	const { tones, marks } = groundArtRows(yield* placeGroundArt(yield* villageGroundSite(layer, g, drawnRivers(doc))), g.W, g.H, 'village'); return [...tones, ...marks];
 }
 
 export function* villageGroundSite(layer: VillageLayer, g: PhysicalGround, rivers: readonly { points: readonly MapPoint[]; half: number }[]): Generator<void, GroundArtSite> {

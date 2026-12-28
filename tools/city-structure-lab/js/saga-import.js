@@ -294,7 +294,8 @@
     need(Array.isArray(industries) && industries.every(i => i && typeof i.id === 'string' && finite(i.workers) && i.workers >= 0), 'Invalid accepted industry statistics.');
     const farmlandKm2 = settlement.statistics.food?.farmlandKm2 ?? 0;
     need(finite(farmlandKm2) && farmlandKm2 >= 0, 'Invalid accepted farmland statistics.');
-    const institutions = L.institutionDemand(settlement.statistics.requirements);
+    const institutions = L.institutionDemand(settlement.statistics.requirements), warehouses = settlement.statistics.requirements?.commercial?.warehouses ?? Math.round(settlement.statistics.population / 3000);
+    need(integer(warehouses), 'Invalid accepted warehouse requirement.');
     // Only urban *provenance* is consulted, never payload/features/municipal geometry.
     const urban = doc.layers.find(l => l.kind === 'urban');
     let urbanRevision = 'city-v2:1/no-applied-urban';
@@ -309,7 +310,7 @@
     need(!patternIssue.length,patternIssue.join(' '));
     return {
       info: { mode: 'saga', filename, mapId: doc.mapId, locationPath: doc.locationPath, revision: doc.revision, widthM: W, heightM: H, mapSeed: doc.generator.seed, urbanSalt: salt, urbanRevision, urbanSeed, profileSeed: settlement.seed, targetAreaHa: target * 100, transform: structuredClone(tr), physicalRevisions: Object.fromEntries(Object.entries(layers).map(([k, l]) => [k, l.revision])), recognized: ['accepted elevation mesh', standing ? 'physical coast/lake contours and drainage' : inland ? channels.length ? 'inland minor drainage; no principal river' : 'dry inland ground; no mapped water' : 'physical river course and runoff width', 'terrain exclusions', 'city-centre', roads.length + ' inherited roads', roads.reduce((s, r) => s + r.entrances.length, 0) + ' frame entrances'] },
-      W, H, sites, triangles, heights, profile, target, R, M, roads, exclusions, covers, industries: industries.map(i => ({ id: i.id, workers: i.workers })), farmlandKm2, institutions, roles:settlement.statistics.districts.map(d=>d.role),density:settlement.statistics.density,population:settlement.statistics.population, ...(channels.length > 1 || inland && channels.length ? { channels } : {}),
+      W, H, sites, triangles, heights, profile, target, R, M, roads, exclusions, covers, industries: industries.map(i => ({ id: i.id, workers: i.workers })), farmlandKm2, institutions, warehouses, roles:settlement.statistics.districts.map(d=>d.role),density:settlement.statistics.density,population:settlement.statistics.population, ...(channels.length > 1 || inland && channels.length ? { channels } : {}),
       ...(inland ? { founding: 'crossroads' } : {}), ...(standing ? { standing, drySites:mask.map((v,i)=>v>0&&!lakeCells.has(i)) } : {}),
       ...(held ? {} : { standalone: true }),
       riverMouth:!!R&&rivers.mouths[0]==='sea'&&Math.hypot(R.at(-1).x-M[0],R.at(-1).y-M[1])<Math.max(1000,Math.sqrt(target*1e6)),
@@ -806,6 +807,102 @@
     return [...groups.values()].filter(g=>g.cells*T.c*T.c>=Math.max(18000,Math.min(300000,T.imported.target*1e6*.08))&&g.distance<reach).sort((a,b)=>a.distance-b.distance||a.land-b.land).slice(0,2).map(g=>({...L.sagaGeographicalAnchor(T,cfg,g.land,g.point),land:g.land}));
   };
 
+  // Docks, metres. `least` and `most` bound what stands over the water and the whole stored dock (which starts at a quay street
+  // and may span 200 m); `pitch` and `clear` are the least distances between two of a group at the quay and over the water,
+  // `open` the water a dock keeps to any shore, `link` the furthest neighbour in a group and `gap` the open quay between
+  // groups; `second` is the number from which a City may lay out a second harbour.
+  const DOCK = { least: 14, most: 190, pitch: 27, clear: 26, open: 24, link: 95, gap: 120, max: 30, second: 6 };
+  // How many docks a City keeps: about the square root of the warehouses its accepted population and trade ask for (shipping
+  // already adds to those), more for a waterfront foundation and for fishing. The shore decides how many of them find room.
+  L.sagaDockDemand = (input) => Math.max(1, Math.min(DOCK.max, Math.round(1.25 * Math.sqrt(input.warehouses) * (input.profile.pattern === 'waterfront' ? 1.15 : 1) * (input.profile.industries?.includes('fishing') ? 1.15 : 1))));
+  // The dock a dry point near standing water allows, or null: square to the shore as it runs some sixty metres to either side,
+  // over one shoreline and no channel, and drawing away from the shore as it goes, so it never skirts it. `longest` is the most
+  // it may stand over the water; `from` is where it reaches the water and `length` how far it can go, from the point.
+  L.sagaDockSite = function (T, p, longest) {
+    const i = T.idx(...p), home = i >= 0 ? T.shore[T.shoreIdx[i]] : null;
+    if (!home || T.wetPoint(...p)) return null;
+    const foot = GM.ptSeg(...p, ...home.a, ...home.b); if (foot.d > 62) return null;
+    const near = T.shore.map((s) => ({ s, d: GM.ptSeg(foot.x, foot.y, ...s.a, ...s.b).d })).filter((q) => q.d < longest + 60);
+    let nx = 0, ny = 0;
+    for (const { s, d } of near) if (s.water === home.water && d < 60) { const w = Math.min(60, Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1])) * (1 - d / 70); nx += s.normal[0] * w; ny += s.normal[1] * w; }
+    const l = Math.hypot(nx, ny), eased = l > 1e-6 ? [-nx / l, -ny / l] : null, own = [-home.normal[0], -home.normal[1]];
+    for (const u of eased && eased[0] * own[0] + eased[1] * own[1] > .5 ? [eased, own] : [own]) {
+      const at = (t) => [p[0] + u[0] * t, p[1] + u[1] * t];
+      let from = 0; while (from <= 70 && !T.wetPoint(...at(from))) from++;
+      if (from > 70) continue;
+      let length = 0;
+      for (let t = from + 2; t <= Math.min(DOCK.most, from + longest); t += 2) {
+        const q = at(t), tip = at(t + 8), held = (v) => v[0] >= 6 && v[1] >= 6 && v[0] <= T.W - 6 && v[1] <= T.H - 6;
+        // Open water lies ahead of its end too, as far as the map shows any.
+        if (!held(tip) || !T.wetPoint(...q) || [8, 16, DOCK.open].some((s) => held(at(t + s)) && !T.wetPoint(...at(t + s)))) break;
+        const wide = Math.min((t - from) * .6, DOCK.open);
+        if (near.some(({ s }) => GM.ptSeg(...q, ...s.a, ...s.b).d < wide)) break;
+        length = t;
+      }
+      if (length - from >= DOCK.least && T.validPier(p, at(length))) return { u, from, length, at };
+    }
+    return null;
+  };
+  // Places a City's docks on its finished quays: no street, node or random draw of the City changes for them. The largest group
+  // stands by the dockside market and the others follow along the quays in twos to fours. Every length and group size comes
+  // from the position. Where a wall runs between quay and water one dock of each group passes it by a gate; the others stand
+  // below the wall (Saga draws them from the shore, joined by a landing). A shore with too little room holds fewer docks.
+  L.sagaDocks = function (T, S, nodes, streets, walls) {
+    if (!T.shore || !S.harbours?.length) return [];
+    const seed = T.imported.info.urbanSeed, demand = L.sagaDockDemand(T.imported), longest = 44 + 6.5 * Math.sqrt(T.imported.warehouses), draw = (p, k) => L.localRng(seed, p[0], p[1], k)();
+    const ids = new Set(streets.filter((e) => e.quay).flatMap((e) => [e.a, e.b])), sides = walls.flatMap((w) => L.wallSegments({ ...w, closed: w.closed ?? true }).map(([a, b]) => ({ w, a, b })));
+    const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const between = (A, B) => GM.segInt(...A[0], ...A[1], ...B[0], ...B[1]) ? 0 : Math.min(GM.ptSeg(...A[0], ...B[0], ...B[1]).d, GM.ptSeg(...A[1], ...B[0], ...B[1]).d, GM.ptSeg(...B[0], ...A[0], ...A[1]).d, GM.ptSeg(...B[1], ...A[0], ...A[1]).d);
+    const sites = [];
+    for (const n of nodes) {
+      if (!ids.has(n.id)) continue;
+      const p = [n.x, n.y], site = L.sagaDockSite(T, p, longest); if (!site) continue;
+      const end = site.at(site.length);
+      const crossed = streets.some((e) => { if (e.a === n.id || e.b === n.id) return false; const a = nodes[e.a], b = nodes[e.b];
+        return !(Math.max(a.x, b.x) < Math.min(p[0], end[0]) || Math.min(a.x, b.x) > Math.max(p[0], end[0]) || Math.max(a.y, b.y) < Math.min(p[1], end[1]) || Math.min(a.y, b.y) > Math.max(p[1], end[1])) && !!GM.segInt(...p, ...end, a.x, a.y, b.x, b.y); });
+      if (crossed) continue;
+      // A wall is crossed once, squarely, on the way to the water; beyond it the dock stands clear of the whole course.
+      const hits = []; for (const s of sides) { const hit = GM.segInt(...p, ...end, ...s.a, ...s.b); if (hit) hits.push({ ...s, x: hit.x, y: hit.y, t: hit.t * site.length, corner: Math.min(apart([hit.x, hit.y], s.a), apart([hit.x, hit.y], s.b)), square: Math.abs((s.b[0] - s.a[0]) * site.u[1] - (s.b[1] - s.a[1]) * site.u[0]) / apart(s.a, s.b) }); }
+      if (hits.length > 1 && hits.some((h) => Math.hypot(h.x - hits[0].x, h.y - hits[0].y) > .5) || hits.some((h) => T.wetPoint(h.x, h.y) || h.square < .5)) continue;
+      const hit = hits[0], over = site.at(Math.max(site.from, hit ? hit.t : 0) + 9);
+      if (sides.some((s) => between([over, end], [s.a, s.b]) < 7)) continue;
+      sites.push({ id: n.id, p, land: T.landComponent[T.idx(...p)], site, hit: hit ? { ...hit, room: hit.w.gates.some((g) => Math.hypot(g.x - hit.x, g.y - hit.y) < 24) ? 0 : Math.round(Math.min(11, hit.corner)) } : null });
+    }
+    const placed = [], out = [], line = (s, length) => [s.site.at(s.site.from), s.site.at(length)];
+    const homes = [...new Set(S.harbours.map((h) => h.land))];
+    for (const [k, land] of homes.entries()) {
+      const own = sites.filter((s) => s.land === land), markets = S.harbours.filter((h) => h.land === land), aside = Math.max(1, Math.round(demand * .12));
+      let left = k ? aside : Math.max(1, demand - aside * (homes.length - 1));
+      const most = left <= 3 ? left : Math.min(9, Math.ceil(left * .45)), used = new Set();
+      for (let g = 0; left > 0; g++) {
+        const free = own.filter((s) => !used.has(s)), market = markets[g]?.at, reach = (s, to) => apart(s.p, to);
+        // A group begins at its market or, for the later ones, at the nearest place beyond an open stretch of quay.
+        const start = market ? free.slice().sort((a, b) => reach(a, market) - reach(b, market) || a.id - b.id)
+          : free.map((s) => ({ s, d: Math.min(Infinity, ...placed.map((q) => apart(s.p, q.s.p))) })).filter((q) => q.d >= DOCK.gap).sort((a, b) => a.d - b.d || a.s.id - b.s.id).map((q) => q.s);
+        const first = start.find((s) => !placed.some((q) => between(line(s, s.site.length), line(q.s, q.length)) < DOCK.clear));
+        if (!first) { if (market) continue; break; }
+        const size = g ? Math.min(left, 2 + Math.floor(draw(first.p, 71) * 3)) : Math.min(left, most), group = [], tried = new Set();
+        for (let next = first; next && group.length < size;) {
+          tried.add(next); used.add(next);
+          // The first dock of a group is its longest; no two that stand side by side are of a length.
+          const over = next.site.length - next.site.from, beside = group.slice().sort((a, b) => apart(a.s.p, next.p) - apart(b.s.p, next.p))[0];
+          let share = group.length ? .18 + .66 * draw(next.p, 72) : .85 + .15 * draw(next.p, 72);
+          if (beside && Math.abs(share - beside.share) < .18) share = share > .5 ? share - .3 : share + .3;
+          for (const part of [share, share * .55]) {
+            const length = Math.round(next.site.from + Math.max(DOCK.least, Math.min(over, longest * part))), own = line(next, length);
+            if (![...placed, ...group].some((q) => apart(q.s.p, next.p) < DOCK.pitch || between(own, line(q.s, q.length)) < DOCK.clear) && T.validPier(next.p, next.site.at(length))) { group.push({ s: next, length, share }); break; }
+          }
+          next = free.filter((s) => !tried.has(s) && !placed.some((q) => apart(q.s.p, s.p) < DOCK.gap * .6)).map((s) => ({ s, d: Math.min(Infinity, ...group.map((q) => apart(q.s.p, s.p))) })).filter((q) => q.d <= DOCK.link).sort((a, b) => a.d - b.d || a.s.id - b.s.id)[0]?.s;
+        }
+        // One gate for the docks below each wall, on a straight stretch and near the middle of the group where the wall allows it.
+        const gates = new Set([...new Set(group.flatMap((q) => q.s.hit ? [q.s.hit.w] : []))].map((w) => group.filter((q) => q.s.hit?.w === w).sort((a, b) => b.s.hit.room - a.s.hit.room || group.reduce((n, q) => n + apart(q.s.p, a.s.p) - apart(q.s.p, b.s.p), 0) || a.s.id - b.s.id)[0]));
+        for (const q of group) { placed.push(q); out.push({ access: q.s.id, piers: [q.s.p, q.s.site.at(q.length)], gate: gates.has(q) ? { wall: q.s.hit.w, x: q.s.hit.x, y: q.s.hit.y } : null }); }
+        left -= group.length;
+      }
+    }
+    return out.map((d) => ({ ...d, water: T.imported.standing.lakes.find((l) => inPoly(...d.piers[1], l))?.id || 'sea' }));
+  };
+
   // Insert principal shore streets and inland access before historical growth.
   // Their real public ground and development share organize the waterfront.
   L.sagaWaterfront = function(T,G,S,cfg,addRoute,validSquare) {
@@ -834,15 +931,17 @@
         S.centres.push({id,type:'secondary',identity:'access',role:'harbour',name:'Dockside market',x:centre[0],y:centre[1],purpose:'Waterfront exchange and inland access',justification:'Usable inherited shoreline connected to the principal street network.'});
         const o=S.foundation.origins[0],share=.12/(homes.length);o.share=(o.share??1)-share;S.foundation.origins.push({point:centre,component:bank,budget:'b1',share,distancePenalty:0,centre:id,access:true});
       }
-      // A pier is an explicit terminal dock, never a graph bridge. It may cross
-      // its one shoreline; it may not cross another shore or any channel.
-      for(const candidate of chosen.slice().sort((a,b)=>Math.hypot(a.p[0]-centre[0],a.p[1]-centre[1])-Math.hypot(b.p[0]-centre[0],b.p[1]-centre[1]))) {
-        const end=[candidate.p[0]-candidate.s.normal[0]*85,candidate.p[1]-candidate.s.normal[1]*85];
-        if(T.idx(...end)<0||!T.wetPoint(...end))continue;
-        let transitions=0,last=T.wetPoint(...candidate.p);for(let k=1;k<=85;k++){const wet=T.wetPoint(candidate.p[0]+(end[0]-candidate.p[0])*k/85,candidate.p[1]+(end[1]-candidate.p[1])*k/85);if(wet!==last)transitions++;last=wet;}
-        if(transitions!==1||!T.validPier(candidate.p,end))continue;
-        S.harbours.push({holding:homes.indexOf(home),access:candidate.p,piers:[candidate.p,end],water:T.imported.standing.lakes.find(p=>inPoly(...end,p))?.id||'sea'});
-      }
+      S.harbours.push({land:T.landComponent[T.idx(...M)],at:centre});
+      // Docks themselves are placed on the finished quays (`sagaDocks`). Where the City asks for clearly more of them than
+      // this shore has room for, the widest other stretch gets a quay and approaches of its own before the City grows.
+      const room=run=>{let held=0,last=null;for(const {p} of run)if((!last||Math.hypot(p[0]-last[0],p[1]-last[1])>=DOCK.pitch)&&L.sagaDockSite(T,p,DOCK.least)){held++;last=p;}return held;};
+      if(home!==homes[0]||L.sagaDockDemand(T.imported)<DOCK.second||room(chosen)*.75>=L.sagaDockDemand(T.imported)-1)continue;
+      const other=runs.slice(1).map(run=>({run,held:room(run),mid:run[Math.floor(run.length/2)].p})).filter(r=>r.held>=3&&chosen.every(q=>Math.hypot(q.p[0]-r.mid[0],q.p[1]-r.mid[1])>250)).sort((a,b)=>b.held-a.held||Math.hypot(a.mid[0]-M[0],a.mid[1]-M[1])-Math.hypot(b.mid[0]-M[0],b.mid[1]-M[1]))[0];
+      if(!other)continue;
+      for(let k=1;k<other.run.length;k++)G.insertSegment(...other.run[k-1].p,...other.run[k].p,attrs,.01);
+      for(const k of [...new Set([0,Math.floor(other.run.length/2),other.run.length-1])])addRoute(other.run[k].p,M,{kind:'primary',episode:0,route:-1},{disc:1,truncate:false});
+      S.harbours.push({land:T.landComponent[T.idx(...M)],at:other.mid});
+      S.notes?.push('Second harbour: the first quay has no room for every dock.');
     }
     for(const r of S.reserved)S.carve(r.poly,{kind:'local',plaza:true,episode:0});
   };

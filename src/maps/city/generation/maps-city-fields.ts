@@ -96,6 +96,37 @@ export function standBack(piece: Piece, ring: readonly Km[], way: number): Piece
 	for (let i = 0; rest && i < ring.length; i++) { const p = ring[i]!, q = ring[(i + 1) % ring.length]!, ex = q[0] - p[0], ey = q[1] - p[1], far = Math.hypot(ex, ey); if (far > 1e-9) rest = clip(rest, -ey / far, ex / far, (ey * p[0] - ex * p[1]) / far - way); }
 	return rest;
 }
+/** What is left of a convex ring outside another, both of positive area, as convex pieces. */
+export function carve(ring: Piece, hole: readonly Km[], out: Piece[]): void {
+	// A shared spatial bucket is only a candidate. Reject disjoint convex polygons before cutting: otherwise the extended sides of a hole
+	// outside the ring needlessly subdivide it into many thin fragments.
+	const separated = (a: readonly Km[], b: readonly Km[]): boolean => a.some((p, i) => { const q = a[(i + 1) % a.length]!, dx = q[0] - p[0], dy = q[1] - p[1]; return Math.hypot(dx, dy) > 1e-12 && b.every(r => dx * (r[1] - p[1]) - dy * (r[0] - p[0]) <= 0); });
+	if (separated(hole, ring) || separated(ring, hole)) { out.push(ring); return; }
+	let rest: Piece | null = ring;
+	for (let i = 0; i < hole.length && rest; i++) {
+		const a = hole[i]!, b = hole[(i + 1) % hole.length]!, nx = -(b[1] - a[1]), ny = b[0] - a[0], c = -(nx * a[0] + ny * a[1]), outside = clip(rest, -nx, -ny, -c);
+		if (outside === rest) { out.push(rest); return; }
+		if (outside) out.push(outside);
+		rest = clip(rest, nx, ny, c);
+	}
+}
+/** The part of a convex ring that lies on another of positive area, or null. */
+export function overlap(ring: Piece, other: readonly Km[]): Piece | null {
+	let rest: Piece | null = ring;
+	for (let i = 0; rest && i < other.length; i++) { const p = other[i]!, q = other[(i + 1) % other.length]!, ex = q[0] - p[0], ey = q[1] - p[1], far = Math.hypot(ex, ey); if (far > 1e-9) rest = clip(rest, -ey / far, ex / far, (ey * p[0] - ex * p[1]) / far); }
+	return rest;
+}
+/** The stretches of a side that lie on ground given as convex pieces of positive area, joined where the pieces meet. */
+export function stretches(a: Km, b: Km, pieces: readonly (readonly Km[])[]): [Km, Km][] {
+	const held: [number, number][] = [], far = Math.hypot(b[0] - a[0], b[1] - a[1]); if (far < 1e-9) return [];
+	for (const piece of pieces) { let from = 0, to = 1;
+		for (let i = 0; i < piece.length && to > from; i++) { const p = piece[i]!, q = piece[(i + 1) % piece.length]!, ex = q[0] - p[0], ey = q[1] - p[1], side = Math.hypot(ex, ey); if (side < 1e-9) continue;
+			const at = (ex * (a[1] - p[1]) - ey * (a[0] - p[0])) / side, end = (ex * (b[1] - p[1]) - ey * (b[0] - p[0])) / side; if (at < -1e-9 && end < -1e-9) { to = 0; break; } if (at < 0 && end > 0) from = Math.max(from, at / (at - end)); else if (at > 0 && end < 0) to = Math.min(to, at / (at - end)); }
+		if ((to - from) * far > 1e-6) held.push([from, to]); }
+	const at = (t: number): Km => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], out: [Km, Km][] = []; let run: [number, number] | null = null;
+	for (const [from, to] of held.sort((u, v) => u[0] - v[0])) { if (run && (from - run[1]) * far < 1e-4) run[1] = Math.max(run[1], to); else { if (run) out.push([at(run[0]), at(run[1])]); run = [from, to]; } }
+	if (run) out.push([at(run[0]), at(run[1])]); return out;
+}
 /** Closes: a piece halved, and halved again to `depth` where it is larger than `least`, each cut leaning as a hedge does. */
 export function closes(piece: Piece, name: string, least: number, depth = 2): Piece[] {
 	const out: Piece[] = [], draw = random(name), halve = (part: Piece, level: number): void => {

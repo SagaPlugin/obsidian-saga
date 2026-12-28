@@ -4,7 +4,55 @@ Notable changes to Saga are listed here, newest first. Until version 1.0, a rele
 both add features and fix problems. Any release that changes how your files or settings
 are stored will say so here, with what to back up first.
 
-## 0.9.3 — 2026-12-27
+## 0.9.4 — 2026-12-28
+
+A large update for City maps: six themes to choose from, redrawn buildings, streets, and
+land, and docks and river landings. The map toolbar is tidier, and zooming in on a City
+no longer freezes Obsidian.
+
+### Before you update
+
+Installing this version doesn't change your map files, and the Cities you already have get
+the new drawing without being regenerated. But a City with a **Theme** other than European
+**can't be opened in Saga 0.9.3 or earlier**. Update Saga on all your devices before you
+choose one, and back up your vault first. A City that you regenerate to get docks still opens
+there, but shows as out of date.
+
+### Added
+
+- **City themes.** Choose what a City is built like with **Theme**, beside **Style** in the
+  map toolbar: **European**, **Desert**, **Chinese**, **Fantasy**, **Classical**, or
+  **Norse**. Each has its own houses, shops, temples, government halls, forts, walls,
+  markets, docks, and farms, for rich and poor Cities, and its own colours on the Region
+  map. Your Cities stay European until you choose otherwise. Changing the theme redraws the
+  City at once, and never changes its streets, population, or land.
+- **Docks that fit the City.** A small town by a sea or a lake has one or two docks, and the
+  largest ports more than twenty. More trade gives more docks, and a large City may get a
+  second harbour. Cities by the water that you already have show as out of date, and get
+  their docks when you regenerate them.
+- **River landings.** Cities on larger rivers have timber landing stages with moored boats.
+
+### Changed
+
+- **Redrawn Cities.** Houses stand in closed rows that turn with the streets, with yards
+  and gardens behind them, and you can tell shops, inns, workshops, and stores apart. Town
+  walls have gatehouses and towers, main streets stand out from lanes, and bridges and quays
+  meet the water. Farms and hamlets have houses and barns of their own.
+- **City land to the edge of the map.** Woods, fields, marsh, snow, dunes, and rocks are
+  drawn on the whole map, following its terrain and climate.
+- **One map toolbar.** Every kind of map has the same row of icons in the same order. The
+  first button says what the map is made from, and its arrow holds the other sources and the
+  **Seed**. In a narrow pane, what doesn't fit moves into a **…** menu.
+- **An empty map shows how to start.** Its choices, such as **Generate** and **Import
+  image**, are in the middle of the map.
+- **Large maps respond faster.** In a project with very many maps, redrawing a large map
+  could take more than a minute. It now takes about two seconds.
+
+### Fixed
+
+- Zooming in on a City map no longer freezes Obsidian.
+
+## 0.9.3 — 2026-12-26
 
 A large update for the map generator: maps that open much faster, natural shapes and
 coasts, inland seas, forests and settlements in the cold, redrawn mountains and Villages,

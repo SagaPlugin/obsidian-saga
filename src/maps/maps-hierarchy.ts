@@ -1,6 +1,7 @@
 import { isEmptyLandscapeMap, isEmptySettlementMap, type ChildMapBinding, type MapDocument, type MapObject, type MapOwner, type MapScale } from './maps-model';
 import { isImageMap, type MapRecord } from './image/maps-image-model';
 import { isPlaceAnchor } from './landscape/maps-continuity';
+import type { CityTheme } from './city/maps-city-profile';
 import { CONTINUED_AREA, HANDED_AREA } from './landscape/maps-v2-areas';
 /** The scales a child map of a map of this scale may have. The chain World → Continent → Country → Region is not mandatory:
  * a Continent also holds Regions directly, with no Country between. Only the explicit binding says which chain a map is in.
@@ -9,7 +10,7 @@ export function childScales(scale: MapScale): readonly MapScale[] { return scale
 
 /** `settlement` marks a Village map (a settlement-scale map holding a Village request), so Lore Kind can be checked against it.
  * `standalone` marks a settlement map generated without a Region (Step 7A), which holds no physical link to any map. */
-export type HierarchyMap = Pick<MapDocument, 'mapId' | 'owner' | 'locationPath' | 'childMaps'> & { scale?: MapScale; source?: 'image'; settlement?: 'village'; standalone?: true; /** No source chosen yet: generating a child map for its Location fills it. */ empty?: true; /** A linked map's places and areas, each with the object of its parent map it is the same place as. */ lineage?: { parentMapId: string; places: [own: string, parent: string][] }; objects: { id: string; lorePath?: string; kind?: string; /** What it stands for, and the map's own name for it: a place reads the same on every map (`placeTitleReader`). */ feature?: string; name?: string; placed?: true }[] };
+export type HierarchyMap = Pick<MapDocument, 'mapId' | 'owner' | 'locationPath' | 'childMaps'> & { scale?: MapScale; source?: 'image'; settlement?: 'village'; standalone?: true; /** What a City is built as, where its author chose something other than European: its Region shows it in that theme's tones. */ theme?: CityTheme; /** No source chosen yet: generating a child map for its Location fills it. */ empty?: true; /** A linked map's places and areas, each with the object of its parent map it is the same place as. */ lineage?: { parentMapId: string; places: [own: string, parent: string][] }; objects: { id: string; lorePath?: string; kind?: string; /** What it stands for, and the map's own name for it: a place reads the same on every map (`placeTitleReader`). */ feature?: string; name?: string; placed?: true }[] };
 export interface ChildMapStatus {
 	parentMapId: string; objectId: string; childMapId?: string; locationPath?: string; status: 'valid' | 'unbound' | 'repair'; reason?: string;
 }
@@ -22,7 +23,7 @@ export function hierarchyMaps(documents: readonly MapRecord[]): HierarchyMap[] {
 	const lineage = (doc: MapRecord) => { const held = isImageMap(doc) ? undefined : doc.generator.v2?.inherited; if (isImageMap(doc) || !held) return {}; const present = new Set(doc.objects.map(object => object.id));
 		const places = held.anchors.flatMap((anchor): [string, string][] => { const parent = isPlaceAnchor(anchor.ref.type) || anchor.ref.type === HANDED_AREA ? anchor.ref.source.featureId : undefined, own = anchor.objectId ?? `inherited-${parent}`; return parent && present.has(own) ? [[own, parent]] : []; }); return places.length || held.first ? { lineage: { parentMapId: held.parentMapId, places } } : {}; };
 	return documents.map(doc => ({ mapId: doc.mapId, owner: { ...doc.owner }, locationPath: doc.locationPath, scale: doc.scale, ...(isImageMap(doc) ? { source: 'image' as const } : {}), ...((isImageMap(doc) ? doc.settlement === 'village' : doc.generator.v2?.village) ? { settlement: 'village' as const } : {}),
-		...(!isImageMap(doc) && doc.generator.v2?.recipe.scale === 'city' && doc.generator.v2.recipe.local ? { standalone: true as const } : {}), ...(isEmptyLandscapeMap(doc) || isEmptySettlementMap(doc) ? { empty: true as const } : {}), ...lineage(doc),
+		...(!isImageMap(doc) && doc.generator.v2?.recipe.scale === 'city' && doc.generator.v2.recipe.local ? { standalone: true as const } : {}), ...(!isImageMap(doc) && doc.generator.v2?.settlement?.profile.theme ? { theme: doc.generator.v2.settlement.profile.theme } : {}), ...(isEmptyLandscapeMap(doc) || isEmptySettlementMap(doc) ? { empty: true as const } : {}), ...lineage(doc),
 		objects: doc.objects.map(object => ({ id: object.id, lorePath: object.lorePath, kind: object.kind, ...('feature' in object && object.feature ? { feature: object.feature } : {}), ...('name' in object && object.name ? { name: object.name } : {}), ...(object.geometry ? { placed: true as const } : {}) })), childMaps: childBindings(doc) }));
 }
 /** One place as one of its maps shows it. */
@@ -118,7 +119,8 @@ export function mapNavigationStatuses(maps: readonly HierarchyMap[], owner: MapO
 	for (const map of maps) { const id = key(map); primaries.set(id, primaries.has(id) ? null : map); }
 	// The Lore of a place that has none on this map, from the map below it that shows the same place.
 	const below = new Map<string, { map: HierarchyMap; own: string }[]>(); for (const map of maps) for (const [own, parent] of map.lineage?.places ?? []) { const id = `${map.lineage!.parentMapId}|${parent}`; below.set(id, [...below.get(id) ?? [], { map, own }]); }
-	const loreOf = (map: HierarchyMap, objectId: string, seen = new Set<string>()): string | undefined => { const id = `${map.mapId}|${objectId}`; if (seen.has(id)) return undefined; seen.add(id); return map.objects.find(object => object.id === objectId)?.lorePath ?? below.get(id)?.map(item => loreOf(item.map, item.own, seen)).find(Boolean); };
+	const byMap = new Map<HierarchyMap, Map<string, HierarchyMap['objects'][number]>>(), objectOf = (map: HierarchyMap, id: string) => { let known = byMap.get(map); if (!known) byMap.set(map, known = new Map(map.objects.map(object => [object.id, object]))); return known.get(id); };
+	const loreOf = (map: HierarchyMap, objectId: string, seen = new Set<string>()): string | undefined => { const id = `${map.mapId}|${objectId}`; if (seen.has(id)) return undefined; seen.add(id); return objectOf(map, objectId)?.lorePath ?? below.get(id)?.map(item => loreOf(item.map, item.own, seen)).find(Boolean); };
 	const navigation = maps.map(parent => {
 		if (!parent.scale) return parent;
 		const scales = childScales(parent.scale), named = new Map<string, string>();

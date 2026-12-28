@@ -1,11 +1,16 @@
 import type { MapDocument } from '../../maps-model';
 import type { PhysicalPath } from '../../rendering/maps-render-model';
 import { urbanBlocks, urbanGeometry } from '../maps-city';
-import { cityFunctions, streetSides, wallSides } from '../generation/maps-city-buildings';
-import { CITY_CHOICES, cityEnvironment, type CityInstitution } from '../maps-city-profile';
+import { cityFunctions, streetSides, STREET_WIDTH, wallSides } from '../generation/maps-city-buildings';
+import { CITY_CHOICES, cityEnvironment, themeOf, type CityInstitution, type CityProfile, type CityTheme } from '../maps-city-profile';
 import { groundOf } from '../generation/maps-city-urban';
 import type { FabricStyle } from './maps-city-cartography';
 import { CityTextures, type CityTexture } from './maps-city-textures';
+import { drawnRivers } from '../../rendering/maps-v2-presentation';
+import { cityDocks } from './maps-city-docks';
+import { quayRuns, waterIndex, type WaterIndex } from './maps-city-water-art';
+import { riverLandings, type Deck, type LandingBarrier } from './maps-city-landings';
+import { type Spot } from './maps-city-art-geometry';
 import '../engine/maps-city-lab';
 
 /** Buildings and detailed urban morphology (Stage 4.5): parcels, buildings, yards, gardens, trees, stalls and carts derived by
@@ -13,10 +18,13 @@ import '../engine/maps-city-lab';
  * neighbourhood history, district roles, Profile and accepted statistics. Never stored: derived per document revision through
  * the City presentation cache, so the stored `lab-1` layer, its projection and its validation are unchanged. */
 export interface CityFabric {
-	version: 1;
+	version: 1; /** What the City is built as, where that is not European. Its own roofs, courts and fittings are among the parts and props below. */ theme?: CityTheme;
 	presentationYard?: Uint8Array; presentationGround?: Uint8Array; hiddenTrees?: Uint8Array; civicKind?: Uint8Array;
 	/** Building parts, six numbers each: centre x/y and unit axis in metres, half length along the axis and half width across. */
-	parts: Float32Array; roof: Uint8Array; material: Uint8Array; storeys: Uint8Array; owner: Uint32Array;
+	parts: Float32Array;
+	/** Each part's true corners, eight numbers: its rectangle's, moved where a side wall runs askew to meet a neighbour. `joined` marks a
+	 * wing whose roof runs into its building's first part. */
+	quads: Float32Array; joined: Uint8Array; roof: Uint8Array; material: Uint8Array; storeys: Uint8Array; owner: Uint32Array;
 	buildings: { fn: Uint8Array; form: Uint8Array; first: Uint32Array; count: Uint8Array; hood: Int32Array; parcel: Int32Array };
 	parcels: Float32Array; yard: Uint8Array; grounds: { kind: Uint8Array; offsets: Uint32Array; coords: Float32Array };
 	trees: Float32Array; stalls: Float32Array; stallColour: Uint8Array; carts: Float32Array; wells: Float32Array;
@@ -27,9 +35,17 @@ export interface CityFabric {
 	/** Close-up detail: props as rectangles with their kind (goods, steps, gates, rocks, tufts, cranes); quay stretches with the side
 	 * their water lies on (ax, ay, bx, by, ±1); each landmark composition's frame (centre, axis, half extents) with its kind and building. */
 	props: Float32Array; propKind: Uint8Array; quayEdges: Float32Array; landmarks: Float32Array; landmarkKind: Uint8Array; landmarkOf: Uint32Array;
+	/** Yard enclosures as segments (ax, ay, bx, by) with their kind (wall, paling, hedge), and the shadows taller houses cast on the
+	 * roofs of lower ones beside them, as rings. */
+	fences: Float32Array; fenceKind: Uint8Array; casts: { offsets: Uint32Array; coords: Float32Array };
 	summary: FabricSummary;
 }
 export interface FabricSummary { buildings: number; target: number; byFunction: Record<string, number>; wanted: Record<string, number>; outbuildings: number; landmarks: number; /** Terminal-site compositions. */ works: number; parcels: number; trees: number; stalls: number; carts: number; boats: number; extramural: number }
+/** How many ordinary buildings the map draws for a profile's estimates: a theme's courtyard house is the home of several households, so it
+ * draws fewer homes than the residential buildings Statistics asks for. Population and estimates are the same in every theme. */
+export function drawnBuildings(profile: Pick<CityProfile, 'theme'> | undefined, residential: number, others = 0): number {
+	const theme = themeOf(profile); return others + (theme === 'european' ? residential : Math.round(residential * engine().FABRIC_THEMES[theme].homes));
+}
 /** Read the accepted geometry and already prepared fabric; never derive buildings to show a warning. */
 export function cityOutputWarnings(doc: MapDocument, fabric?: Readonly<FabricSummary> | null): string[] {
 	const urban = urbanGeometry(doc); if (!urban) return [];
@@ -38,11 +54,12 @@ export function cityOutputWarnings(doc: MapDocument, fabric?: Readonly<FabricSum
 	if (urban.development.adaptations?.length) warnings.push(`This City was adapted to its ground. ${urban.development.adaptations.join(' ')} The accepted profile was kept; Configure shows it.`);
 	if (Math.abs(servedHa / targetHa - 1) > .1) warnings.push(`The generated City covers ${servedHa} ha against a ${targetHa} ha built-up target. Terrain and street access constrain the result.`);
 	const statistics = doc.generator.v2?.settlement?.statistics;
-	const target = statistics ? Object.entries(statistics.buildings).reduce((sum, [kind, count]) => sum + (kind === 'market' ? 0 : count), 0) : 0;
+	const others = statistics ? Object.entries(statistics.buildings).reduce((sum, [kind, count]) => sum + (kind === 'market' || kind === 'residential' ? 0 : count), 0) : 0;
+	const target = statistics ? drawnBuildings(doc.generator.v2?.settlement?.profile, statistics.buildings.residential, others) : 0;
 	if (fabric && target > 0 && fabric.buildings < target * .8) warnings.push(`The map draws ${fabric.buildings} buildings against ${target} requested by the profile. Available building plots cannot hold the full request. Dwellings in Statistics are housing units, which can share a building.`);
 	return warnings;
 }
-export interface FabricChunk { grounds: Uint32Array; parcels: Uint32Array; parts: Uint32Array; trees: Uint32Array; stalls: Uint32Array; carts: Uint32Array; wells: Uint32Array; docks: Uint32Array; boats: Uint32Array; cargo: Uint32Array; works: Uint32Array; clamps: Uint32Array; props: Uint32Array; quays: Uint32Array; landmarks: Uint32Array; box: [number, number, number, number] }
+export interface FabricChunk { grounds: Uint32Array; parcels: Uint32Array; parts: Uint32Array; trees: Uint32Array; stalls: Uint32Array; carts: Uint32Array; wells: Uint32Array; docks: Uint32Array; boats: Uint32Array; cargo: Uint32Array; works: Uint32Array; clamps: Uint32Array; props: Uint32Array; quays: Uint32Array; landmarks: Uint32Array; fences: Uint32Array; casts: Uint32Array; box: [number, number, number, number] }
 /** One drawn row: a layer of one spatial chunk, in metres; `scale` takes metres to the map's normalised frame. A row draws
  * only at tile resolutions from `range[0]` up to `range[1]` pixels per metre, and with a `fade` it is drawn fainter, from
  * nothing at `fade[0]` to full at `fade[1]` pixels per metre. */
@@ -50,13 +67,13 @@ export interface FabricRow { data: CityFabric; chunk: FabricChunk; layer: number
 type Ring = [number, number][];
 interface FabricInput {
 	civic?: { halls: number; courts: number; schools: number; granaries: number };
-	seed: number; profile: { density: number; prosperity: number; wealth: number; age: number; pressure: number; climate: string; /** Street regularity Regular: evener plots and street fronts in unsurveyed quarters. Absent otherwise, so other Cities keep their fabric. */ regular?: true };
+	theme?: CityTheme; /** The seat of a ruler, for a theme to show: civic importance Great. */ seat?: true; seed: number; profile: { density: number; prosperity: number; wealth: number; age: number; pressure: number; climate: string; /** Street regularity Regular: evener plots and street fronts in unsurveyed quarters. Absent otherwise, so other Cities keep their fabric. */ regular?: true };
 	hoods: { character: string; episode: number; role: string | null; target: number; functions: number[] | null; prosperity?: number }[];
 	blocks: { ring: Ring; front: number[]; setback: number[]; quay: boolean[]; hood: number }[];
 	spaces: { kind: string; ring: Ring }[]; institutions: { kind: CityInstitution; ring: Ring }[];
 	streets: [number, number, number, number, number][]; centres: [number, number][]; gates: [number, number][];
 	/** Closed wall circuits; piers as land end then water end; quays with each side's signed reach of open water. */
-	walls: Ring[]; piers: [number, number, number, number, number][]; quays: { pts: Ring; reach: number[] }[];
+	walls: Ring[]; piers: [number, number, number, number, number, number?][]; /** Timber landings along the water's edge, joining docks below a wall. */ landings?: Ring[]; /** River landing stages with their boats, already laid out, as rectangles and hulls. */ stages?: { decks: Deck[]; boats: Deck[]; /** Trodden ways down to them. */ paths: Ring[] }; quays: { pts: Ring; reach: number[] }[];
 	/** Spur lanes kept for a purpose, with each segment's way class and any terminal site facing along its lane; the built-up
 	 * footprint's rings (read even-odd) and every way with its class, which roadside plots and works stand on and clear. */
 	roadside: { purpose: string; pts: Ring; cls: number[]; hood: number; site?: { kind: string; x: number; y: number; dir: [number, number] } }[]; footprint: Ring[]; ways: [number, number, number, number, number][];
@@ -64,18 +81,26 @@ interface FabricInput {
 interface FabricSink { move(ink: number, x: number, y: number): void; line(x: number, y: number): void; close(): void; dot(ink: number, x: number, y: number, r: number): void; seg(ink: number, ax: number, ay: number, bx: number, by: number): void;
 	/** An item's area in square metres, spread evenly over its box of half extents `ex`, `ey` about `x`, `y`. */
 	splat?(ink: number, x: number, y: number, ex: number, ey: number, area: number): void }
+/** Hamlets and farmsteads as the engine builds them, in metres: the ways that meet at a site as directions, and whether ground is free. */
+export interface HomesteadInput { theme?: CityTheme; seed: number; prosperity: number; climate: string; sites: { kind: 'hamlet' | 'farm'; x: number; y: number; dirs: [number, number][] }[]; clear(x: number, y: number): boolean }
+/** A dwelling: its centre, axis, half length and half width in metres, and its site's index. */
+export type Homestead = [number, number, number, number, number, number, number];
 interface FabricEngine {
 	initialisers: Record<string, () => void>;
 	fabricSteps(input: FabricInput, progress?: (completed: number, total: number) => void): Generator<void, CityFabric>; fabricChunks(F: CityFabric, size: number): FabricChunk[];
+	homesteads(input: HomesteadInput): Partial<CityFabric> & { trees: Float32Array; homes: Homestead[] };
 	drawFabric(F: CityFabric, C: FabricChunk, layer: number, k: number, sink: FabricSink, style?: FabricStyle): void;
-	FABRIC: { INKS: string[]; STROKE: Record<string, number>; LAYERS: number; FUNCTIONS: string[]; MATERIALS: string[] };
-	streetSurface(cls: number, prosperity: number, extramural: boolean): StreetSurface;
+	FABRIC: { INKS: string[]; STROKE: Record<string, number>; LAYERS: number; FUNCTIONS: string[]; MATERIALS: string[]; ROOFS: string[] };
+	FABRIC_THEMES: Record<Exclude<CityTheme, 'european'>, { /** The share of a City's residential buildings it draws. */ homes: number }>;
+	streetSurface(cls: number, prosperity: number, extramural: boolean, theme?: CityTheme): StreetSurface;
+	sagaDockDemand(input: { warehouses: number; profile: { pattern?: string; industries?: readonly string[] } }): number; localRng(seed: number, x: number, y: number, salt: number): () => number;
 }
 // The classic engine shares the plugin window (see maps-city-lab.ts).
 const engine = (): FabricEngine => (window as unknown as { CityLab: FabricEngine }).CityLab;
-export type StreetSurface = 'flag' | 'cobble' | 'gravel' | 'dirt';
-/** The surface of a public way: its class (1 lane, 2 street, 3 main), the City's prosperity (0–3) and whether it lies beyond the walls. */
-export function streetSurface(cls: number, prosperity: number, extramural: boolean): StreetSurface { return engine().streetSurface(cls, prosperity, extramural); }
+/** `slab`, `pale`, `paved` and `logs` are themes': long grey stones laid down a street, pale paving, large sun-bleached slabs, and logs side by side. */
+export type StreetSurface = 'flag' | 'cobble' | 'gravel' | 'dirt' | 'slab' | 'pale' | 'paved' | 'logs';
+/** The surface of a public way: its class (1 lane, 2 street, 3 main), the City's prosperity (0–3), whether it lies beyond the walls and the City's theme. */
+export function streetSurface(cls: number, prosperity: number, extramural: boolean, theme: CityTheme = 'european'): StreetSurface { return engine().streetSurface(cls, prosperity, extramural, theme === 'european' ? undefined : theme); }
 /** Square chunks, metres: small enough that a close tile draws little it does not show, few enough to keep the row count
  * bounded. A distant reading, where each roof is a single tone, uses coarse chunks: a few large fills rather than many small. */
 export const FABRIC_CHUNK_M = 256, FABRIC_FAR_CHUNK_M = 640;
@@ -83,6 +108,8 @@ export const FABRIC_CHUNK_M = 256, FABRIC_FAR_CHUNK_M = 640;
 export const FABRIC_FAR_PX = .18;
 const FAR = FABRIC_FAR_PX;
 
+/** Half the width of a rural way, a lane, a street and a main street, metres. */
+const HALF = [2, STREET_WIDTH.lane / 2, STREET_WIDTH.street / 2, STREET_WIDTH.main / 2] as const;
 /** The neutral fabric input of a City map, or null where it has no graph-derived urban layer. */
 export function* cityFabricInput(doc: MapDocument): Generator<void, FabricInput | null> {
 	const u = urbanGeometry(doc), extent = doc.generator.v2?.recipe.extent, settlement = doc.generator.v2?.settlement;
@@ -105,12 +132,13 @@ export function* cityFabricInput(doc: MapDocument): Generator<void, FabricInput 
 	const profile = settlement?.profile, env = cityEnvironment(doc);
 	// A neighbourhood's prosperity is its accepted statistical district's.
 	const standing = (hood: number): number | undefined => { const bound = settlement?.statistics.districts.find(s => s.id === u.districts[u.neighbourhoods[hood]!.district]?.statistical); return bound ? level('prosperity', bound.prosperity, 1) : undefined; };
-	const hoods = u.neighbourhoods.map((hood, h) => { const counts = functions ? functions.counts.map(list => list[h]!) : null, prosperity = standing(h); return { character: hood.character, episode: hood.episode, role: u.districts[hood.district]?.role ?? null, target: counts ? counts.reduce((s, v) => s + v, 0) - counts[3]! : 0, functions: counts, ...(prosperity === undefined ? {} : { prosperity }) }; });
+	const hoods = u.neighbourhoods.map((hood, h) => { const counts = functions ? functions.counts.map(list => list[h]!) : null, prosperity = standing(h); return { character: hood.character, episode: hood.episode, role: u.districts[hood.district]?.role ?? null, target: counts ? drawnBuildings(profile, counts[0]!, counts.reduce((s, v) => s + v, 0) - counts[3]! - counts[0]!) : 0, functions: counts, ...(prosperity === undefined ? {} : { prosperity }) }; });
 	// Quays: how far open water reaches on either side of each stretch, from the stored physical water.
-	// Rivers count as open water within their nominal channel, which lies inside the drawn one.
-	let wet: ((x: number, y: number) => boolean) | null = null;
-	try { const g = groundOf(doc), channels = g.rivers.flatMap(r => r.points.slice(1).map((p, i) => [r.points[i]![0], r.points[i]![1], p[0], p[1], r.half] as const));
-		wet = (x, y) => { const kx = x / 1000, ky = y / 1000; if (g.wet(kx, ky)) return true; for (const [ax, ay, bx, by, half] of channels) { const ex = bx - ax, ey = by - ay, t = Math.max(0, Math.min(1, ((kx - ax) * ex + (ky - ay) * ey) / (ex * ex + ey * ey || 1))); if (Math.hypot(kx - ax - t * ex, ky - ay - t * ey) < half) return true; } return false; }; }
+	// Rivers count as open water within the channel that is drawn, so nothing moors on a bank or on a quay's paving.
+	let wet: ((x: number, y: number) => boolean) | null = null, water: WaterIndex | null = null, rivers: { points: Spot[]; half: number }[] = [];
+	try { const g = groundOf(doc), channels = drawnRivers(doc).flatMap(r => r.points.slice(1).map((p, i) => [r.points[i]![0] * extent.widthKm, r.points[i]![1] * extent.heightKm, p[0] * extent.widthKm, p[1] * extent.heightKm, (r.half - .0007) * extent.heightKm] as const));
+		wet = (x, y) => { const kx = x / 1000, ky = y / 1000; if (g.wet(kx, ky)) return true; for (const [ax, ay, bx, by, half] of channels) { const ex = bx - ax, ey = by - ay, t = Math.max(0, Math.min(1, ((kx - ax) * ex + (ky - ay) * ey) / (ex * ex + ey * ey || 1))); if (Math.hypot(kx - ax - t * ex, ky - ay - t * ey) < half) return true; } return false; };
+		rivers = drawnRivers(doc).map(r => ({ points: r.points.map(([x, y]): Spot => [x * Wm, y * Hm]), half: (r.half - .0007) * Hm })); water = waterIndex({ rivers, wet: ([x, y]) => g.wet(x / 1000, y / 1000), stretch: Wm / Hm }); }
 	catch { wet = null; }
 	const moorings: FabricInput['quays'] = [];
 	for (const q of u.quays) { const pts = q.nodes.map(at), reach: number[] = [];
@@ -118,11 +146,11 @@ export function* cityFabricInput(doc: MapDocument): Generator<void, FabricInput 
 			if (wet && l > 0) for (const side of [1, -1]) { let r = 0; for (const off of [6, 10, 14, 18]) { if (!wet(mx + nx * side * off, my + ny * side * off)) break; r = off; } if (r > Math.abs(best)) best = r * side; }
 			reach.push(best); }
 		moorings.push({ pts, reach }); }
-	const piers: FabricInput['piers'] = [];
-	for (const h of u.harbours) for (let i = 0; i + 1 < h.piers.length; i += 2) { const [ax, ay] = at(h.piers[i]!), [bx, by] = at(h.piers[i + 1]!), len = Math.hypot(bx - ax, by - ay); let from = len * .5;
+	const piers: FabricInput['piers'] = [], waterside = cityDocks(doc, u, extent.widthKm, extent.heightKm);
+	for (const { a: [ax, ay], b: [bx, by], start, wet: shore } of waterside.docks) { const len = Math.hypot(bx - ax, by - ay); let from = shore ?? len * .5;
 		// Where the pier first stands over stored water: boats moor only beyond it.
-		if (wet) for (let t = 0; t <= len; t += 2) if (wet(ax + (bx - ax) * t / len, ay + (by - ay) * t / len)) { from = t; break; }
-		piers.push([ax, ay, bx, by, from]); }
+		if (wet && shore === undefined) for (let t = 0; t <= len; t += 2) if (wet(ax + (bx - ax) * t / len, ay + (by - ay) * t / len)) { from = t; break; }
+		piers.push(start ? [ax, ay, bx, by, from, start] : [ax, ay, bx, by, from]); }
 	const pairs = (list: readonly number[], cls: number): FabricInput['streets'] => { const out: FabricInput['streets'] = []; for (let i = 0; i + 1 < list.length; i += 2) out.push([...at(list[i]!), ...at(list[i + 1]!), cls]); return out; };
 	const streets = [...u.streets.flatMap(s => { const out: FabricInput['streets'] = []; for (let i = 0; i + 1 < s.nodes.length; i++) out.push([...at(s.nodes[i]!), ...at(s.nodes[i + 1]!), 3]); return out; }), ...pairs(u.ways.street, 2)];
 	// Roadside lanes: frontage chains and terminal sites, owned by their stored neighbourhood.
@@ -133,14 +161,28 @@ export function* cityFabricInput(doc: MapDocument): Generator<void, FabricInput 
 	// that runs through a block rather than along its side (a plain Full wall between its inner and outer lanes).
 	const courses = u.walls.flatMap(w => { const out: FabricInput['streets'] = []; for (let i = 0; i + (w.closed ? 0 : 1) < w.nodes.length; i++) out.push([...at(w.nodes[i]!), ...at(w.nodes[(i + 1) % w.nodes.length]!), 4]); return out; });
 	const ways = [...streets, ...pairs(u.ways.lane, 1), ...courses];
+	// Landing stages on the rivers: as many as the City's trade asks for, less the docks it already keeps by a sea or lake.
+	const stages = { decks: [] as Deck[], boats: [] as Deck[], paths: [] as Ring[] }, river = water;
+	if (river && settlement) {
+		const demand = engine().sagaDockDemand({ warehouses: settlement.statistics.requirements.commercial.warehouses, profile: settlement.profile }), docks = waterside.docks.length, lines = moorings.flatMap(q => q.pts.slice(1).map((p, i): [Spot, Spot] => [q.pts[i]!, p]));
+		const along = new Set(lines.map(([a, b]) => `${a.join()}:${b.join()}`));
+		const own = (a: Spot, b: Spot) => along.has(`${a.join()}:${b.join()}`) || along.has(`${b.join()}:${a.join()}`), publicWays = function* () { for (const [ax, ay, bx, by, cls] of ways) { const a: Spot = [ax, ay], b: Spot = [bx, by]; if (cls < 4 && !own(a, b)) yield { a, b, half: HALF[cls]! }; } };
+		// Read one by one, so that a large City need not hold them all: every way but the quays themselves, walls, built and public ground, and docks.
+		const barriers = function* (): Generator<LandingBarrier> {
+			for (const list of [ways, pairs(u.ways.rural, 0)]) for (const [ax, ay, bx, by, cls] of list) { const a: Spot = [ax, ay], b: Spot = [bx, by]; if (cls === 4 || !own(a, b) || river.meets(a, b).length) yield { a, b, kind: cls === 4 ? 'wall' : 'way', half: HALF[cls] ?? 0 }; }
+			for (const rings of [blocks.map(b => b.ring), u.spaces.map(s => s.nodes.map(at)), u.institutions.map(s => s.nodes.map(at))]) for (const ring of rings) for (let i = 0; i < ring.length; i++) yield { a: ring[i]!, b: ring[(i + 1) % ring.length]!, kind: 'edge' };
+			for (const { a, b } of waterside.docks) yield { a, b, kind: 'dock' }; };
+		for (const landing of yield* riverLandings({ rivers, stretch: Wm / Hm, water: river, quays: lines, streets: publicWays(), edges: function* () { return (yield* quayRuns(u, river, extent.widthKm, extent.heightKm)).map(run => run.edge); }, barriers: barriers(), centres: u.centres.filter(c => c.identity !== 'access').map(c => at(c.node)), wanted: Math.max(1, Math.ceil(demand / 3), demand - docks), random: (x, y, salt) => engine().localRng(u.development.seed, x, y, salt) })) { stages.decks.push(...landing.decks); stages.boats.push(...landing.boats); if (landing.path) stages.paths.push(landing.path); }
+	}
+	const theme = themeOf(profile);
 	return {
-		seed: u.development.seed,
+		...(theme === 'european' ? {} : { theme, ...(profile?.civic === 'great' ? { seat: true as const } : {}) }), seed: u.development.seed,
 		...(functions && settlement ? { civic: settlement.statistics.requirements.civic } : {}),
 		profile: { density: level('districtDensity', profile?.districtDensity, 1), prosperity: level('prosperity', profile?.prosperity, 1), wealth: level('wealth', profile?.wealth, 1), age: level('age', profile?.age, 1), pressure: level('pressure', profile?.pressure, 1), climate: env.temperature, ...(profile?.regularity === 'regular' ? { regular: true as const } : {}) },
 		hoods, blocks, streets,
 		spaces: u.spaces.map(s => ({ kind: s.kind, ring: s.nodes.map(at) })), institutions: u.institutions.map(s => ({ kind: s.kind, ring: s.nodes.map(at) })),
 		centres: u.centres.filter(c => c.identity !== 'access').map(c => at(c.node)), gates: u.gates.map(g => at(g.node)),
-		walls: u.walls.filter(w => w.closed).map(w => w.nodes.map(at)), piers, quays: moorings, roadside, footprint, ways,
+		walls: u.walls.filter(w => w.closed).map(w => w.nodes.map(at)), piers, ...(waterside.landings.length ? { landings: waterside.landings } : {}), ...(stages.decks.length ? { stages } : {}), quays: moorings, roadside, footprint, ways,
 	};
 }
 /** The fabric of a City map, derived cooperatively; null where there is none to derive. */
@@ -217,17 +259,21 @@ function runFabricWorker(input: FabricInput, checkpoint: () => Promise<void>, si
 /** A fabric of trees alone, for woodland and groves drawn by the same renderer. */
 export function treeFabric(trees: Float32Array): CityFabric {
 	const none = new Float32Array(0), bytes = new Uint8Array(0);
-	return { version: 1, parts: none, roof: bytes, material: bytes, storeys: bytes, owner: new Uint32Array(0), buildings: { fn: bytes, form: bytes, first: new Uint32Array(0), count: bytes, hood: new Int32Array(0), parcel: new Int32Array(0) },
-		parcels: none, yard: bytes, grounds: { kind: bytes, offsets: new Uint32Array(1), coords: none }, trees, stalls: none, stallColour: bytes, carts: none, wells: none, docks: none, boats: none, cargo: none, works: none, workKind: bytes, clamps: none, props: none, propKind: bytes, quayEdges: none, landmarks: none, landmarkKind: bytes, landmarkOf: new Uint32Array(0),
+	return { version: 1, parts: none, quads: none, joined: bytes, roof: bytes, material: bytes, storeys: bytes, owner: new Uint32Array(0), buildings: { fn: bytes, form: bytes, first: new Uint32Array(0), count: bytes, hood: new Int32Array(0), parcel: new Int32Array(0) },
+		parcels: none, yard: bytes, grounds: { kind: bytes, offsets: new Uint32Array(1), coords: none }, trees, stalls: none, stallColour: bytes, carts: none, wells: none, docks: none, boats: none, cargo: none, works: none, workKind: bytes, clamps: none, props: none, propKind: bytes, quayEdges: none, landmarks: none, landmarkKind: bytes, landmarkOf: new Uint32Array(0), fences: none, fenceKind: bytes, casts: { offsets: new Uint32Array(1), coords: none },
 		summary: { buildings: 0, target: 0, byFunction: {}, wanted: {}, outbuildings: 0, landmarks: 0, works: 0, parcels: 0, trees: trees.length / 4, stalls: 0, carts: 0, boats: 0, extramural: 0 } };
+}
+/** The houses, barns, yards and gardens of a City's hamlets and farmsteads, for the same renderer as the town's. */
+export function homesteadFabric(input: HomesteadInput): { fabric: CityFabric; homes: Homestead[] } {
+	const { homes, ...built } = engine().homesteads(input); return { fabric: { ...treeFabric(built.trees), ...built }, homes };
 }
 /** Spatial chunks of a fabric, as the renderer reads them. */
 export function fabricChunks(F: CityFabric, size = FABRIC_CHUNK_M): FabricChunk[] { return engine().fabricChunks(F, size); }
 /** One building of a fabric with its parts, for consumers that read rather than draw it. */
-export interface CityBuildingRecord { function: string; form: 'building' | 'outbuilding' | 'landmark' | 'works'; parts: { centre: [number, number]; axis: [number, number]; halfLength: number; halfWidth: number; roof: 'gable' | 'hip' | 'pyramid'; material: string; storeys: number }[] }
+export interface CityBuildingRecord { function: string; form: 'building' | 'outbuilding' | 'landmark' | 'works'; parts: { centre: [number, number]; axis: [number, number]; halfLength: number; halfWidth: number; roof: string; material: string; storeys: number }[] }
 export function fabricBuilding(F: CityFabric, i: number): CityBuildingRecord {
 	const E = engine().FABRIC, b = F.buildings, parts: CityBuildingRecord['parts'] = [];
-	for (let p = b.first[i]!; p < b.first[i]! + b.count[i]!; p++) { const o = p * 6, A = F.parts; parts.push({ centre: [A[o]!, A[o + 1]!], axis: [A[o + 2]!, A[o + 3]!], halfLength: A[o + 4]!, halfWidth: A[o + 5]!, roof: (['gable', 'hip', 'pyramid'] as const)[F.roof[p]!]!, material: E.MATERIALS[F.material[p]!]!, storeys: F.storeys[p]! }); }
+	for (let p = b.first[i]!; p < b.first[i]! + b.count[i]!; p++) { const o = p * 6, A = F.parts; parts.push({ centre: [A[o]!, A[o + 1]!], axis: [A[o + 2]!, A[o + 3]!], halfLength: A[o + 4]!, halfWidth: A[o + 5]!, roof: E.ROOFS[F.roof[p]!]!, material: E.MATERIALS[F.material[p]!]!, storeys: F.storeys[p]! }); }
 	return { function: b.fn[i]! === 9 ? 'outbuilding' : E.FUNCTIONS[b.fn[i]!]!, form: (['building', 'outbuilding', 'landmark', 'works'] as const)[b.form[i]!]!, parts };
 }
 
@@ -244,7 +290,7 @@ export function inkRgb(colour: string): { rgb: [number, number, number]; alpha: 
 /** A distant reading drawn as coverage (`FabricStyle.coverage`): every item a row draws below a pixel's size adds its share of
  * each tile pixel it covers, by colour, and the row is composited once over the tile. Roofs that together cover a block read as
  * the mass they form instead of as antialiased speckle, and a wood as its canopy; nothing is blurred and no geometry is made.
- * Owned by one renderer: its buffers are sized to the largest tile it has drawn and released with it. */
+ * Its scratch canvas stays in main memory like the tiles (`CityTiles`). Owned by one renderer: its buffers are sized to the largest tile it has drawn and released with it. */
 export class FabricRaster {
 	private acc = new Float32Array(0); private image: ImageData | null = null; private scratch: HTMLCanvasElement | null = null; private sctx: CanvasRenderingContext2D | null = null;
 	private w = 0; private h = 0; private kx = 0; private ky = 0; private ox = 0; private oy = 0; private x0 = 0; private y0 = 0; private x1 = -1; private y1 = -1;
@@ -254,7 +300,7 @@ export class FabricRaster {
 		const w = canvas.width, h = canvas.height;
 		if (!this.scratch || w > this.scratch.width || h > this.scratch.height) {
 			const next = canvas.ownerDocument.createElement('canvas'); next.width = Math.max(w, this.scratch?.width ?? 0); next.height = Math.max(h, this.scratch?.height ?? 0);
-			const c = next.getContext('2d'); if (!c) return false; this.release(); this.scratch = next; this.sctx = c;
+			const c = next.getContext('2d', { willReadFrequently: true }); if (!c) return false; this.release(); this.scratch = next; this.sctx = c;
 			this.image = c.createImageData(next.width, next.height); this.acc = new Float32Array(next.width * next.height * 4);
 		}
 		this.w = w; this.h = h; this.kx = t.a * scale[0]; this.ky = t.d * scale[1]; this.ox = t.e; this.oy = t.f; this.x0 = this.y0 = Infinity; this.x1 = this.y1 = -1;
@@ -293,11 +339,12 @@ export function fabricRowBox(row: FabricRow): [number, number, number, number] {
 export function paintFabricRow(ctx: CanvasRenderingContext2D, row: FabricRow, inks: readonly FabricInk[], style?: FabricStyle, raster?: FabricRaster | null, textures?: CityTextures | null): boolean {
 	const t = ctx.getTransform(), k = Math.abs(t.a) * row.scale[0]; if (!(k >= row.range[0] && k < row.range[1])) return false;
 	const f = row.fade ? Math.max(0, Math.min(1, (k - row.fade[0]) / (row.fade[1] - row.fade[0]))) : 1, faded = f * f * (3 - 2 * f); if (faded <= 0) return false;
-	const paths: (Path2D | null)[] = inks.map(() => null); let current: Path2D | null = null;
+	const paths: (Path2D | null)[] = inks.map(() => null); let current: Path2D | null = null, lined = false;
 	const path = (ink: number) => paths[ink] ?? (paths[ink] = new Path2D());
 	const covering = !!style && style.coverage > 0 && !!raster && raster.begin(ctx, t, row.scale);
 	const sink: FabricSink = {
-		move: (ink, x, y) => { current = path(ink); current.moveTo(x, y); }, line: (x, y) => { current!.lineTo(x, y); }, close: () => { current!.closePath(); },
+		// Filling closes a shape by itself. Closing it here as well costs more the longer the path already is, and a row's paths hold thousands of shapes.
+		move: (ink, x, y) => { current = path(ink); lined = inks[ink]!.width > 0; current.moveTo(x, y); }, line: (x, y) => { current!.lineTo(x, y); }, close: () => { if (lined) current!.closePath(); },
 		dot: (ink, x, y, r) => { const p = path(ink); if (r * k < 1.2) p.rect(x - r, y - r, 2 * r, 2 * r); else { p.moveTo(x + r, y); p.arc(x, y, r, 0, Math.PI * 2); } },
 		seg: (ink, ax, ay, bx, by) => { const p = path(ink); p.moveTo(ax, ay); p.lineTo(bx, by); },
 	};
@@ -329,6 +376,6 @@ export function fabricRowSvg(row: FabricRow, k: number, style?: FabricStyle): { 
 }
 /** Bytes a fabric holds in its typed arrays, for scene budgets. */
 export function fabricBytes(F: CityFabric): number {
-	let total = (F.presentationYard?.byteLength ?? 0) + (F.presentationGround?.byteLength ?? 0) + (F.hiddenTrees?.byteLength ?? 0) + (F.civicKind?.byteLength ?? 0); for (const a of [F.parts, F.roof, F.material, F.storeys, F.owner, F.parcels, F.yard, F.grounds.kind, F.grounds.offsets, F.grounds.coords, F.trees, F.stalls, F.stallColour, F.carts, F.wells, F.docks, F.boats, F.cargo, F.works, F.workKind, F.clamps, F.props, F.propKind, F.quayEdges, F.landmarks, F.landmarkKind, F.landmarkOf, ...Object.values(F.buildings)]) total += a.byteLength;
+	let total = (F.presentationYard?.byteLength ?? 0) + (F.presentationGround?.byteLength ?? 0) + (F.hiddenTrees?.byteLength ?? 0) + (F.civicKind?.byteLength ?? 0); for (const a of [F.parts, F.quads, F.joined, F.fences, F.fenceKind, F.casts.offsets, F.casts.coords, F.roof, F.material, F.storeys, F.owner, F.parcels, F.yard, F.grounds.kind, F.grounds.offsets, F.grounds.coords, F.trees, F.stalls, F.stallColour, F.carts, F.wells, F.docks, F.boats, F.cargo, F.works, F.workKind, F.clamps, F.props, F.propKind, F.quayEdges, F.landmarks, F.landmarkKind, F.landmarkOf, ...Object.values(F.buildings)]) total += a.byteLength;
 	return total;
 }

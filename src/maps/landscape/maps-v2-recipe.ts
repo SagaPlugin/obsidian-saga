@@ -341,6 +341,12 @@ const DIVISION_REVISION = 'kept-neighbours-1', EARLIER_DIVISION = 'kept-holes';
 function madeBy(kind: string, key: string): string | undefined {
 	return kind === 'terrain' ? coverRevision(key) ?? undefined : kind === 'boundary' ? [COAST_REVISION, COUNTRY_TERRITORY].some(mark => key.includes(`"${mark}"`)) ? undefined : [TERRITORY_REVISION, ISLAND_SPAN].find(mark => key.includes(`"${mark}"`)) ?? EARLIER_TERRITORY : kind === 'subdivisions' && !key.includes(`"${DIVISION_REVISION}"`) ? EARLIER_DIVISION : undefined;
 }
+/** Whether a City's ground holds a sea or a lake: as its Region handed it down, or as its own recipe asks where it stands alone. */
+export function byStandingWater(config: GenerationV2): boolean {
+	const { recipe: r, inherited: held } = config; if (r.scale !== 'city') return false;
+	if (!held) return !!r.local && (r.constraints.landform !== 'landlocked' || r.constraints.lakes.max > 0);
+	return held.anchors.some(({ ref, geometry: g }) => ref.type === 'coast' || ref.type === 'lake-body' && g.shape === 'area' || g.shape === 'field' && (ref.type === 'land' ? g.samples.some(s => s.value <= 0) : ref.type === 'lake' && g.samples.some(s => s.value > 0)));
+}
 /** Only consumed recipe values enter each local key. Dependencies are separately revision guarded. */
 export function v2LayerKey(seed: string, config: GenerationV2, kind: MapLayerKind, /** The rules a stored layer was made by (`madeBy`); absent, today's. */ made?: string): string {
 	const r = config.recipe, p = r.preferences, c = r.constraints, cover = kind === 'terrain' && made || BIOME_TERRAIN_REVISION;
@@ -379,6 +385,8 @@ export function v2LayerKey(seed: string, config: GenerationV2, kind: MapLayerKin
 	if (kind === 'urban') values.urban = [...values.urban as unknown[], 'town-bridges-1'];
 	// Standalone roads to the frame (2026-11-15): a standalone City's main streets that leave the town run on to the frame.
 	if (kind === 'urban' && config.settlement && r.scale === 'city' && r.local && !config.inherited) values.urban = [...values.urban as unknown[], 'standalone-frame-roads-1'];
+	// Docks by size and trade (2026-12-27): a City by a sea or lake is laid out with as many docks as it needs. Every other City keeps its key.
+	if (kind === 'urban' && byStandingWater(config)) values.urban = [...values.urban as unknown[], 'harbour-docks-1'];
 	if (kind === 'terrain') values.terrain = [values.terrain, r.extent, 'relative-relief-1', cover];
 	if (kind === 'settlements' && !config.imported && (r.scale === 'region' || r.scale === 'country')) values.settlements = [ ...(values.settlements as unknown[]), 'localized-forests-1' ];
 	// A standalone settlement's relief is restated for its frame and may carry its own river and lake basin: its relief and the water that

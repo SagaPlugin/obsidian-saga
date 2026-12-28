@@ -1,4 +1,3 @@
-import { cityGroundSteps } from './maps-city-ground';
 import type { MapDocument } from '../../maps-model';
 import type { PhysicalPath } from '../../rendering/maps-render-model';
 import { NO_FIELD_SYSTEM, urbanBlocks, urbanPoint, urbanGeometry, type UrbanCountryside, type UrbanGeometryV3 } from '../maps-city';
@@ -6,12 +5,13 @@ import { STREET_WIDTH } from './maps-city-buildings';
 import type { Km } from './maps-city-blocks';
 import { urbanMeshNow } from './maps-city-mesh';
 import { groundOf, type Ground } from './maps-city-urban';
-import { cityEnvironment, fieldSystemOf, type CityEnvironment, type CitySettlement } from '../maps-city-profile';
+import { cityEnvironment, fieldSystemOf, themeOf, WHOLE_CITY_THEMES, type CityEnvironment, type CitySettlement } from '../maps-city-profile';
 import { FIELD_SYSTEMS, hinterlandDemand, type FieldSystem, type HinterlandDemand } from './maps-city-agriculture';
-import { areaOf, axis, bands, clip, closes, drawn, fieldSeed, fieldStem, fieldStrip, furlongLattice, furlongSpacing, holdingOverlap, middle, OPEN_TONES, standBack, ringContains, type Piece } from './maps-city-fields';
+import { areaOf, axis, bands, carve, clip, closes, drawn, fieldSeed, fieldStem, fieldStrip, furlongLattice, furlongSpacing, holdingOverlap, middle, OPEN_TONES, overlap, standBack, stretches, ringContains, type Piece } from './maps-city-fields';
 import { random } from '../../maps-primitives';
-import { fabricChunks, fabricRows, treeFabric } from '../rendering/maps-city-fabric';
-import { groundArtReachKm, groundArtRows, groundArtSteps } from '../rendering/maps-city-ground-art';
+import { fabricChunks, fabricRows, homesteadFabric, treeFabric } from '../rendering/maps-city-fabric';
+import { groundArtRows, groundArtSteps } from '../rendering/maps-city-ground-art';
+import { drawnRivers } from '../../rendering/maps-v2-presentation';
 import type { Checkpoint, PolygonArea } from '../../landscape/maps-v2-mesh';
 import { TERRAIN_SLOPE } from '../../landscape/maps-v2-taxonomy';
 
@@ -128,7 +128,16 @@ export function countrysideCorridors(u: Pick<UrbanGeometryV3,'points'|'streets'|
  * City in kilometres of level going and whether `water` reaches it. */
 export interface CountrysidePlan extends Countryside {
 	cols: number; rows: number; stem: string; g: Ground; mesh: { x: number[]; y: number[]; rings: number[][] }; beside: number[][]; slope: Float64Array; water: Uint8Array;
+	/** `ground` as fields are drawn on it, where stored zones are read: a river's bed is cut from it along one even bank. In `ground`, which every
+	 * furlong is measured by, each stretch of a bed runs on past its ends and leaves teeth in the bank at every bend. */ banked: Piece[][];
 	inTown(x: number, y: number): boolean; faceAt(x: number, y: number): number; /** The radius of a circle of the accepted built-up area, kilometres. */ radius: number;
+}
+/** One stretch of a river's bed and the outside of the bend to the next, as convex rings wound as every ring here is. */
+function evenBed(a: Km, b: Km, next: Km | undefined, half: number): Km[][] {
+	const l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l * half, uy = (b[1] - a[1]) / l * half, out: Km[][] = [[[a[0] + uy, a[1] - ux], [b[0] + uy, b[1] - ux], [b[0] - uy, b[1] + ux], [a[0] - uy, a[1] + ux]]];
+	const m = next ? Math.hypot(next[0] - b[0], next[1] - b[1]) : 0; if (!next || m < 1e-6) return out;
+	const vx = (next[0] - b[0]) / m * half, vy = (next[1] - b[1]) / m * half, turn = ux * vy - uy * vx; if (Math.abs(turn) < 1e-4 * half * half) return out;
+	out.push(turn > 0 ? [b, [b[0] + uy, b[1] - ux], [b[0] + vy, b[1] - vx]] : [b, [b[0] - vy, b[1] + vx], [b[0] - uy, b[1] + ux]]); return out;
 }
 function* layoutSteps(source: CountrysideSource): Generator<void,CountrysidePlan | null> {
     yield;
@@ -150,7 +159,7 @@ function* layoutSteps(source: CountrysideSource): Generator<void,CountrysidePlan
 	const town=source.builtUp.map(area=>({outer:ringContains(area.outer),holes:area.holes.map(ringContains)}));
 	const corridors=km(source.corridors??[]), inTown = (x: number, y: number) => town.some((area,i)=>{const b=occupiedBoxes[i]!,point:Km=[x/W,y/H];return x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&area.outer(point)&&!area.holes.some(contains=>contains(point));});
 	// What a furlong is cut by: the outline of the built-up ground and the shores as sides, and each stretch of river as the strip of its bed.
-	const gx = Math.max(1, Math.ceil(W / spacing)), gy = Math.max(1, Math.ceil(H / spacing)), sides: number[][] = Array.from({ length: gx * gy }, () => []), beds: number[][] = Array.from({ length: gx * gy }, () => []), ends: number[] = [], bed: number[] = [];
+	const gx = Math.max(1, Math.ceil(W / spacing)), gy = Math.max(1, Math.ceil(H / spacing)), sides: number[][] = Array.from({ length: gx * gy }, () => []), beds: number[][] = Array.from({ length: gx * gy }, () => []), ends: number[] = [], bed: number[] = [], joined: Km[][][] = [];
 	const filed = (list: number[][], id: number, x0: number, y0: number, x1: number, y1: number) => { for (let j = Math.max(0, Math.floor(Math.min(y0, y1) / spacing)); j <= Math.min(gy - 1, Math.floor(Math.max(y0, y1) / spacing)); j++) for (let i = Math.max(0, Math.floor(Math.min(x0, x1) / spacing)); i <= Math.min(gx - 1, Math.floor(Math.max(x0, x1) / spacing)); i++) list[j * gx + i]!.push(id); };
 	const side = (a: Km, b: Km) => { if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6) return; filed(sides, ends.length / 4, a[0], a[1], b[0], b[1]); ends.push(a[0], a[1], b[0], b[1]); };
 	const corridorCells:number[][]=Array.from({length:gx*gy},()=>[]);
@@ -163,7 +172,7 @@ function* layoutSteps(source: CountrysideSource): Generator<void,CountrysidePlan
 		// A bed is the river's drawn width with its bank; stretches shorter than that are joined, so a furlong meets few of them.
 		const half = river.half + .0009 * H, points: Km[] = []; for (const p of river.points) if (!points.length || Math.hypot(p[0] - points[points.length - 1]![0], p[1] - points[points.length - 1]![1]) >= half || p === river.points[river.points.length - 1]) points.push(p);
 		for (let t = 0; t + 1 < points.length; t++) { const a = points[t]!, b = points[t + 1]!, far = Math.hypot(b[0] - a[0], b[1] - a[1]); if (far < 1e-6) continue;
-			filed(beds, bed.length / 5, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half); bed.push(a[0], a[1], b[0], b[1], half);
+			filed(beds, bed.length / 5, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half); bed.push(a[0], a[1], b[0], b[1], half); if (stored) joined.push(evenBed(a, b, points[t + 2], half));
 			for (let q = 0, steps = Math.max(1, Math.ceil(far / (spacing / 3))); q <= steps; q++) { const k = faceAt(a[0] + (b[0] - a[0]) * q / steps, a[1] + (b[1] - a[1]) * q / steps); if (k >= 0) course[k] = 1; } }
 	}
 	const stamp = new Int32Array(Math.max(ends.length / 4, bed.length / 5, corridors.length,occupied.length) + 1).fill(-1); let turn = 0;
@@ -201,24 +210,9 @@ function* layoutSteps(source: CountrysideSource): Generator<void,CountrysidePlan
 		let rest: Piece | null = ring;
 		for (const [nx, ny, c] of planes) { if (!rest) break; const beyond = clip(rest, nx, ny, c); if (beyond === rest) { out.push(rest); return; } if (beyond) out.push(beyond); rest = clip(rest, -nx, -ny, -c); }
 	};
-	const use = new Uint8Array(cells), km2 = new Float64Array(cells), ground: Piece[][] = Array.from({ length: cells }, () => []), at: Km[] = Array.from({ length: cells }, (): Km => [0, 0]), shore = new Uint8Array(cells);
-	// Subtract convex occupied corridors only after removing town ground. Splitting
+	const use = new Uint8Array(cells), km2 = new Float64Array(cells), ground: Piece[][] = Array.from({ length: cells }, () => []), banked: Piece[][] = Array.from({ length: cells }, () => []), at: Km[] = Array.from({ length: cells }, (): Km => [0, 0]), shore = new Uint8Array(cells);
+	// Occupied corridors are carved out only after removing town ground. Splitting
 	// whole furlongs by every road side first creates needless internal fragments.
-	const clearCorridor=(ring:Piece,boundary:readonly Km[],out:Piece[]):void=>{
-		// A shared spatial bucket is only a candidate. Reject disjoint convex
-		// polygons before cutting: otherwise an outside corridor's extended side
-		// lines unnecessarily subdivide nearby farmland into many thin fragments.
-		const separated=(a:readonly Km[],b:readonly Km[]):boolean=>a.some((p,i)=>{const q=a[(i+1)%a.length]!,dx=q[0]-p[0],dy=q[1]-p[1];return Math.hypot(dx,dy)>1e-12&&b.every(r=>dx*(r[1]-p[1])-dy*(r[0]-p[0])<=0);});
-		if(separated(boundary,ring)||separated(ring,boundary)){out.push(ring);return;}
-		let rest:Piece|null=ring;
-		for(let i=0;i<boundary.length&&rest;i++){
-			const a=boundary[i]!,b=boundary[(i+1)%boundary.length]!,nx=-(b[1]-a[1]),ny=b[0]-a[0],c=-(nx*a[0]+ny*a[1]);
-			const outside=clip(rest,-nx,-ny,-c);
-			if(outside===rest){out.push(rest);return;}
-			if(outside)out.push(outside);
-			rest=clip(rest,nx,ny,c);
-		}
-	};
 	for (let k = 0; k < cells; k++) {
         if(k%8===0)yield;
 		let ring: Piece | null = mesh.rings[k]!.map((n): Km => [mesh.x[n]!, mesh.y[n]!]); if (ring.length < 3) continue;
@@ -230,11 +224,13 @@ function* layoutSteps(source: CountrysideSource): Generator<void,CountrysidePlan
 		if(near(occupiedCells,ring).some(i=>holdingOverlap(ring,occupied[i]!)>1e-12)){use[k]=TOWN;continue;}
 		if (g.wet(mx, my)) shore[k] = 1;
 		const cut = near(sides, ring), pieces: Piece[] = []; split(ring, cut, 0, pieces);
-		let dry: Piece[] = [], streets = false;
+		let dry: Piece[] = [], streets = false; const crossed = near(beds, ring);
 		for (const piece of pieces) { const [x, y] = middle(piece); if (g.wet(x, y)) { shore[k] = 1; continue; } if (inTown(x, y)) streets = true; else dry.push(piece); }
-		for (const r of near(beds, ring)) { const next: Piece[] = []; for (const piece of dry) drain(piece, r, next); dry = next; }
-		for(const r of near(corridorCells,ring)){const next:Piece[]=[];for(const piece of dry)clearCorridor(piece,corridors[r]!,next);dry=next;}
-		ground[k] = dry;
+		let even: Piece[] | null = stored && crossed.length ? dry : null;
+		for (const r of crossed) { const next: Piece[] = []; for (const piece of dry) drain(piece, r, next); dry = next; }
+		if (even) for (const r of crossed) for (const part of joined[r]!) { const next: Piece[] = []; for (const piece of even) carve(piece, part, next); even = next; }
+		for(const r of near(corridorCells,ring)){const next:Piece[]=[];for(const piece of dry)carve(piece,corridors[r]!,next);dry=next;if(even){const rest:Piece[]=[];for(const piece of even)carve(piece,corridors[r]!,rest);even=rest;}}
+		ground[k] = dry; banked[k] = even ?? dry;
 		let most = 0; for (const piece of dry) { const size = areaOf(piece); km2[k]! += size; if (size > most) { most = size; at[k] = middle(piece); } }
 		use[k] = km2[k]! > 0 ? ROUGH : streets ? TOWN : NONE;
 	}
@@ -359,7 +355,7 @@ function* layoutSteps(source: CountrysideSource): Generator<void,CountrysidePlan
 	const part = (have: number, need: number) => need > 0 ? Math.min(1, Math.round(have / need * 1e3) / 1e3) : 0, farmland = areas.gardens + areas.arable + areas.pasture;
 	const summary: CountrysideSummary = { suitableKm2: round(suitable), cultivatedKm2: round(farmland), limit, km2: areas, systems, smallestZone: Number.isFinite(smallest) ? smallest : 0, hinterland: demand,
 		held: { gardens: part(areas.gardens, demand.km2.gardens), arable: part(areas.arable, demand.km2.arable), pasture: part(areas.pasture, demand.km2.pasture), woodland: part(areas.woodland, demand.km2.woodland), all: part(farmland + areas.woodland, demand.totalKm2 - demand.km2.waste) } };
-	return { W, H, spacing, use, system, km2, far, ground, at, zones, summary, cols: nx, rows: ny, stem, g, mesh, beside, slope: slopeOf, access, water: reached, inTown, faceAt, radius };
+	return { W, H, spacing, use, system, km2, far, ground, at, zones, summary, cols: nx, rows: ny, stem, g, mesh, beside, slope: slopeOf, access, water: reached, banked, inTown, faceAt, radius };
 }
 /** The zones of a City as its `urban` layer is generated: allocated here, once, for the streets just laid out, and stored with
  * them (`countrysideStore`). Null where the ground gives no lattice to lay them on. */
@@ -417,6 +413,8 @@ const TREES = { scattered: 1200, orchard: 1800 } as const;
 const WOODLAND = { reach: 5, spacing: .0072, most: 60000, chunk: 640, fray: .035, fade: [.3, .75] } as const;
 /** Remnant groves on cleared ground that was forest, and in the gaps between a City's parts: clumps on a lattice of
  * `clump` km, at most `share` of the stand a wood would have, kept `margin` km off built-up ground and ways. */
+/** Pixels per metre from which hamlets and farms are drawn as buildings rather than marks. */
+const RURAL_NEAR = .3;
 const GROVES = { clump: .055, forest: .55, open: .08, margin: .006 } as const;
 /** Close-up marks of grazing and rough ground: fences and paddocks from `from` pixels per metre, stones, tufts and fence posts
  * (`post` km apart) from `stones`, so many to the square kilometre and never more than `rocks`, `tufts` and `posts` over the frame. */
@@ -442,25 +440,39 @@ function edgeDistance(builtUp: readonly PolygonArea[], W: number, H: number, spa
  * hamlets and farmsteads where the layer holds them. Nothing is placed here: a house mark is texture about a stored site, and
  * a tree is a mark of its furlong's use, drawn from the furlong's own name. A bounded number of compound paths whatever the
  * City's size; which of them a leaf shows follows `countrysideLevel`. */
-/** `art`: the view draws the ground cartography (`maps-city-ground-art.ts`), which then stands for the woods, groves and the
- * trees of rough ground within its reach; without it they are drawn as before. */
+/** `art`: the view draws the ground cartography (`maps-city-ground-art.ts`), which then stands for the woods, groves and rough ground of
+ * the whole frame and draws the trees of its fields as crowns; without it they are drawn as before. */
 export function countrysidePaths(doc: MapDocument, art = false): PhysicalPath[] {
     const steps=countrysidePathSteps(doc,art);let item;do{item=steps.next();}while(!item.done);return item.value;
 }
 export function* countrysidePathSteps(doc: MapDocument, art = false): Generator<void,PhysicalPath[]> {
 	const urban = urbanGeometry(doc), made = yield* readSteps(doc); if (!made || urban?.version !== 3) return [];
 	const { W, H, spacing, use, system, ground, at, g, mesh, beside } = made, cells = use.length, env = cityEnvironment(doc), point = (p: Km) => `${digits(p[0] / W)},${digits(p[1] / H)}`;
-	const paths = { cleared: '', 'zone-arable': '', 'zone-garden': '', pasture: '', meadow: '', fallow: '', field: '', 'field-2': '', close: '', irrigated: '', terrace: '', garden: '', orchard: '', 'orchard-tree': '', tree: '', 'tree-2': '', hamlet: '', farm: '', lane: '', ford: '' };
-	const whole = (ring: readonly Km[]) => `M${ring.map(point).join('L')}Z`, shape = (ring: readonly Km[], keep: number): string => { const [x, y] = middle(ring); return `M${ring.map(p => point([x + (p[0] - x) * keep, y + (p[1] - y) * keep])).join('L')}Z`; };
+	const paths = { cleared: '', 'zone-arable': '', 'zone-garden': '', pasture: '', meadow: '', fallow: '', field: '', 'field-2': '', close: '', irrigated: '', terrace: '', garden: '', orchard: '', 'field-edge': '', 'close-edge': '', 'orchard-tree': '', tree: '', 'tree-2': '', hamlet: '', farm: '', lane: '', ford: '' };
+	const whole = (ring: readonly Km[]) => `M${ring.map(point).join('L')}Z`, shrunk = (ring: readonly Km[], keep: number): Piece => { const [x, y] = middle(ring); return ring.map((p): Km => [x + (p[0] - x) * keep, y + (p[1] - y) * keep]); };
 	/** Whether a plot stands on ground that may be tilled: a furlong is judged whole, and a plot of it may still lie on a marsh or a scarp. */
 	const orchards = env.temperature === 'hot' ? .5 : env.temperature === 'cold' ? .12 : .3, strip = fieldStrip(spacing), least = .15 * strip * strip;
 	// A sliver a cut left at an edge is no plot either.
 	const sound = (ring: readonly Km[]): boolean => { if (Math.abs(areaOf(ring)) < least) return false; const [x, y] = middle(ring), site = g.siteAt(x, y); return !g.wetSite(site) && g.open(site) && g.slope(site) < TERRACE_LIMIT; };
 	const dot = (x: number, y: number) => `M${point([x, y])}h0`, within = (ring: readonly Km[], x: number, y: number): boolean => { for (let i = 0; i < ring.length; i++) { const p = ring[i]!, q = ring[(i + 1) % ring.length]!; if ((q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) < 0) return false; } return true; };
+	// A field keeps its own lines and ends where its dry ground does, at a bank, a shore or a road: it is laid out on its whole furlong
+	// and only then cut to the convex pieces of that ground. Its outline follows the field's sides, never the cuts between the pieces.
+	// It is left out where little of it is dry, or where the middle of its largest part may not be tilled.
+	const sow = (kind: 'pasture' | 'meadow' | 'fallow' | 'field' | 'field-2' | 'close' | 'irrigated' | 'terrace' | 'garden' | 'orchard', plot: Piece, land: readonly Piece[], grazed = false): Piece[] => {
+		const parts = land.flatMap(piece => { const part = overlap(plot, piece); return part ? [part] : []; });
+		let size = 0, most = 0, main: Piece | null = null; for (const part of parts) { const held = Math.abs(areaOf(part)); size += held; if (held > most) { most = held; main = part; } }
+		if (!main || size < least || !grazed && !sound(main)) return [];
+		for (const part of parts) paths[kind] += whole(part);
+		const edge = kind === 'close' || kind === 'pasture' || kind === 'meadow' || kind === 'garden' || kind === 'orchard' ? 'close-edge' : 'field-edge';
+		plot.forEach((p, i) => { for (const [a, b] of stretches(p, plot[(i + 1) % plot.length]!, land)) paths[edge] += `M${point(a)}L${point(b)}`; });
+		return parts; };
 	// An orchard's trees stand in rows along its plot: a lattice turned as the furlong lies, a tree at each crossing inside the plot.
-	let planted = 0; const row = .55 * strip, orchard = (plot: readonly Km[], ux: number, uy: number): void => {
-		const ring = areaOf(plot) < 0 ? [...plot].reverse() : plot; let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity; for (const p of ring) { const u = p[0] * ux + p[1] * uy, v = p[1] * ux - p[0] * uy; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
-		for (let u = Math.ceil(u0 / row + .5) * row; u < u1 && planted < TREES.orchard; u += row) for (let v = Math.ceil(v0 / row + .5) * row; v < v1 && planted < TREES.orchard; v += row) { const x = u * ux - v * uy, y = u * uy + v * ux; if (within(ring, x - .2 * row * ux, y - .2 * row * uy) && within(ring, x + .2 * row * ux, y + .2 * row * uy)) { paths['orchard-tree'] += dot(x, y); planted++; } } };
+	const orchardTrees: [number, number, number][] = [], fieldTrees: [number, number, number][] = [];
+	let planted = 0; const row = .55 * strip, orchard = (plot: readonly Km[], parts: readonly Piece[], ux: number, uy: number): void => {
+		let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity; for (const p of plot) { const u = p[0] * ux + p[1] * uy, v = p[1] * ux - p[0] * uy; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+		const inside = (x: number, y: number) => parts.some(part => within(part, x, y));
+		for (let u = Math.ceil(u0 / row + .5) * row; u < u1 && planted < TREES.orchard; u += row) for (let v = Math.ceil(v0 / row + .5) * row; v < v1 && planted < TREES.orchard; v += row) { const x = u * ux - v * uy, y = u * uy + v * ux; if (!inside(x - .2 * row * ux, y - .2 * row * uy) || !inside(x + .2 * row * ux, y + .2 * row * uy)) continue; planted++;
+			if (art) orchardTrees.push([x * 1000, y * 1000, Math.min(3.4, row * 1000 * .32)]); else paths['orchard-tree'] += dot(x, y); } };
 	// A furlong's fields stand back from its sides: the ground left between two furlongs is the headland and the way between them,
 	// so farmland reads as holdings with room for a lane around each and never as one sheet.
 	const way = .04 * spacing;
@@ -468,22 +480,20 @@ export function* countrysidePathSteps(doc: MapDocument, art = false): Generator<
         if(k%4===0)yield;
 		const kind = use[k]!; if (kind < GARDEN || kind > PASTURE) continue;
 		const ring = mesh.rings[k]!.map((n): Km => [mesh.x[n]!, mesh.y[n]!]), [ux, uy] = axis(ring), seed = fieldSeed(made.stem, k);
-		for (const all of ground[k]!) {
-			paths.cleared += whole(all); if (kind === ARABLE) paths['zone-arable'] += whole(all); else if (kind === GARDEN) paths['zone-garden'] += whole(all);
-			const piece = standBack(all, ring, way); if (!piece || Math.abs(areaOf(piece)) < least) continue;
-			if (kind === MEADOW || kind === PASTURE) { paths[kind === MEADOW ? 'meadow' : 'pasture'] += whole(piece); continue; }
-			if (kind === GARDEN) { let n = 0; for (const strips of bands(piece, ux, uy, 1.6 * strip, .1 * strip)) for (const plot of bands(strips, -uy, ux, 2 * strip, .1 * strip)) if (sound(plot)) { const trees = drawn(`${seed}:${n++}`) < orchards; paths[trees ? 'orchard' : 'garden'] += whole(plot); if (trees) orchard(plot, ux, uy); } continue; }
-			const laid = FIELD_SYSTEMS[system[k]!]!;
-			// Open fields: the long narrow strips of one furlong, all in one course of the rotation, a third of the furlongs fallow.
-			if (laid === 'open') { const tone = OPEN_TONES[seed % 3]!; for (const plot of bands(piece, ux, uy, strip, .1 * strip)) if (sound(plot)) paths[tone] += whole(plot); }
-			// Terraces: narrow bands along the contour, which is across the way the ground falls.
-			else if (laid === 'terraced') { const reach = .6 * spacing, high = (x: number, y: number) => g.height(g.siteAt(Math.min(W, Math.max(0, x)), Math.min(H, Math.max(0, y)))), fx = high(at[k]![0] + reach, at[k]![1]) - high(at[k]![0] - reach, at[k]![1]), fy = high(at[k]![0], at[k]![1] + reach) - high(at[k]![0], at[k]![1] - reach), fall = Math.hypot(fx, fy);
-				for (const plot of bands(piece, fall > 1e-9 ? -fy / fall : ux, fall > 1e-9 ? fx / fall : uy, .8 * strip, .14 * strip)) if (sound(plot)) paths.terrace += whole(plot); }
-			// Irrigated plots: small and rectilinear, in rows a channel can run between.
-			else if (laid === 'irrigated') { for (const strips of bands(piece, ux, uy, 2.2 * strip, .16 * strip)) for (const plot of bands(strips, -uy, ux, 3.2 * strip, .1 * strip)) if (sound(plot)) paths.irrigated += whole(plot); }
-			// Closes: a furlong halved, and halved again where it is large, each cut leaning as a hedge does. A close's outline is its hedge.
-			else for (const plot of closes(piece, `${seed}:closes`, .3 * spacing * spacing)) if (sound(plot)) paths.close += shape(plot, .94);
-		}
+		const land = made.banked[k]!; for (const all of land) { paths.cleared += whole(all); if (kind === ARABLE) paths['zone-arable'] += whole(all); else if (kind === GARDEN) paths['zone-garden'] += whole(all); }
+		const piece = land.length ? standBack(ring, ring, way) : null; if (!piece || Math.abs(areaOf(piece)) < least) continue;
+		if (kind === MEADOW || kind === PASTURE) { sow(kind === MEADOW ? 'meadow' : 'pasture', piece, land, true); continue; }
+		if (kind === GARDEN) { let n = 0; for (const strips of bands(piece, ux, uy, 1.6 * strip, .1 * strip)) for (const plot of bands(strips, -uy, ux, 2 * strip, .1 * strip)) { const trees = drawn(`${seed}:${n++}`) < orchards, parts = sow(trees ? 'orchard' : 'garden', plot, land); if (trees && parts.length) orchard(plot, parts, ux, uy); } continue; }
+		const laid = FIELD_SYSTEMS[system[k]!]!;
+		// Open fields: the long narrow strips of one furlong, all in one course of the rotation, a third of the furlongs fallow.
+		if (laid === 'open') { const tone = OPEN_TONES[seed % 3]!; for (const plot of bands(piece, ux, uy, strip, .1 * strip)) sow(tone, plot, land); }
+		// Terraces: narrow bands along the contour, which is across the way the ground falls.
+		else if (laid === 'terraced') { const reach = .6 * spacing, high = (x: number, y: number) => g.height(g.siteAt(Math.min(W, Math.max(0, x)), Math.min(H, Math.max(0, y)))), fx = high(at[k]![0] + reach, at[k]![1]) - high(at[k]![0] - reach, at[k]![1]), fy = high(at[k]![0], at[k]![1] + reach) - high(at[k]![0], at[k]![1] - reach), fall = Math.hypot(fx, fy);
+			for (const plot of bands(piece, fall > 1e-9 ? -fy / fall : ux, fall > 1e-9 ? fx / fall : uy, .8 * strip, .14 * strip)) sow('terrace', plot, land); }
+		// Irrigated plots: small and rectilinear, in rows a channel can run between.
+		else if (laid === 'irrigated') { for (const strips of bands(piece, ux, uy, 2.2 * strip, .16 * strip)) for (const plot of bands(strips, -uy, ux, 3.2 * strip, .1 * strip)) sow('irrigated', plot, land); }
+		// Closes: a furlong halved, and halved again where it is large, each cut leaning as a hedge does. A close's outline is its hedge.
+		else for (const plot of closes(piece, `${seed}:closes`, .3 * spacing * spacing)) sow('close', shrunk(plot, .94), land);
 	}
 	// Trees thin out from wood to field: many on the rough ground and the grazing beside a wood, fewer a furlong on, a few anywhere
 	// on ground nobody ploughs. A wood itself is the cover the ground already has, and is drawn as that.
@@ -492,10 +502,10 @@ export function* countrysidePathSteps(doc: MapDocument, art = false): Generator<
 	for (let i = 0; i < spread.length; i++) { const k = spread[i]!; if (hops[k]! < 3) for (const m of beside[k]!) if (hops[m]! < 0 && use[m]! >= GARDEN) { hops[m] = hops[k]! + 1; spread.push(m); } }
 	let stood = 0;
 	for (let k = 0; k < cells && stood < TREES.scattered; k++) {
-		const kind = use[k]!, pieces = ground[k]!; if (kind !== ROUGH && kind !== PASTURE && kind !== MEADOW || !pieces.length) continue;
+		const kind = use[k]!, pieces = ground[k]!; if ((kind !== ROUGH || art) && kind !== PASTURE && kind !== MEADOW || !pieces.length) continue;
 		const near = hops[k]!, draw = random(`${made.stem}:trees:${k}`), open = kind === ROUGH ? 1 : .45, wanted = (near === 1 ? 6 : near === 2 ? 3 : near === 3 ? 1.5 : .7) * open, count = Math.floor(wanted) + (draw() < wanted % 1 ? 1 : 0);
 		for (let n = 0; n < count && stood < TREES.scattered; n++) { const piece = pieces[Math.floor(draw() * pieces.length)]!, a = piece[Math.floor(draw() * piece.length)]!, b = piece[Math.floor(draw() * piece.length)]!, c = piece[Math.floor(draw() * piece.length)]!, s = draw(), t = draw() * (1 - s), x = a[0] * (1 - s - t) + b[0] * s + c[0] * t, y = a[1] * (1 - s - t) + b[1] * s + c[1] * t, site = g.siteAt(x, y), large = draw() < .45;
-			if (g.wetSite(site) || !g.open(site) || art && kind === ROUGH && away(x, y) < groundArtReachKm(made.radius)) continue; paths[large ? 'tree' : 'tree-2'] += dot(x, y); stood++; }
+			if (g.wetSite(site) || !g.open(site)) continue; if (art) fieldTrees.push([x * 1000, y * 1000, (large ? 4.4 : 2.8) + draw() * 1.6]); else paths[large ? 'tree' : 'tree-2'] += dot(x, y); stood++; }
 	}
 	// Woods close about the City are drawn tree by tree: the stored woodland's own furlongs, nearest first, a jittered stand
 	// on each piece of its ground. Farther woods keep the terrain's canopy ink; nothing is placed on fields, water or streets.
@@ -567,34 +577,34 @@ export function* countrysidePathSteps(doc: MapDocument, art = false): Generator<
 	const spot = (n: number): Km => [urban.points[n * 2]! * W, urban.points[n * 2 + 1]! * H], rural = urban.ways.rural;
 	for (let i = 0; i + 1 < rural.length; i += 2) paths.lane += `M${point(spot(rural[i]!))}L${point(spot(rural[i + 1]!))}`;
 	for (const ford of urban.fords) paths.ford += `M${point(spot(ford.nodes[0]))}L${point(spot(ford.nodes[1]))}`;
-	// A house is drawn large enough to be seen on the whole frame: these are marks of where people live, not footprints. They are
-	// texture about a stored site, drawn from its own identity: a handful of houses about a hamlet's place on its road, a house and
-	// its barn beside a farmstead's.
-	// Close up each mark is a roof: its half toward the light lit, and its ridge along it.
-	let lit = '', ridges = ''; const homes: [number, number, number][] = [];
-	const house = Math.max(.008, H * .0024), home = (x: number, y: number, scale: number, turn: number): string => { const a = Math.cos(turn) * house * scale, b = Math.sin(turn) * house * scale, s = Math.cos(turn) - Math.sin(turn) > 0 ? .7 : -.7; homes.push([x, y, house * scale * 1.25]);
-		lit += `M${point([x - a, y - b])}L${point([x + a, y + b])}L${point([x + a + b * s, y + b - a * s])}L${point([x - a + b * s, y - b - a * s])}Z`; ridges += `M${point([x - a, y - b])}L${point([x + a, y + b])}`;
-		return `M${point([x - a + b * .7, y - b - a * .7])}L${point([x + a + b * .7, y + b - a * .7])}L${point([x + a - b * .7, y + b + a * .7])}L${point([x - a - b * .7, y - b + a * .7])}Z`; };
-	for (const site of urban.hamlets) { const draw = random(`${made.stem}:${site.id}`), [x, y] = spot(site.node);
-		for (let n = 0, most = 5 + Math.floor(draw() * 5); n < most; n++) { const a = draw() * Math.PI * 2, out = house * (1.5 + 3.1 * Math.sqrt(draw())); paths.hamlet += home(x + Math.cos(a) * out, y + Math.sin(a) * out, 1, draw() * Math.PI); } }
-	for (const site of urban.farmsteads) { const draw = random(`${made.stem}:${site.id}`), [x, y] = spot(site.node), a = draw() * Math.PI * 2, turn = draw() * Math.PI;
-		paths.farm += home(x + Math.cos(a) * house * 2, y + Math.sin(a) * house * 2, 1.2, turn) + home(x + Math.cos(a + 1.2) * house * 3.3, y + Math.sin(a + 1.2) * house * 3.3, .7, turn + Math.PI / 2); }
-	const fringe = yield* cityGroundSteps(urban, W, H);
+	// Hamlets and farmsteads are built about their stored places by the engine that builds the town's houses: placed by their own
+	// identity, along the ways that meet there, on dry ground clear of every way, of the town and of one another. From afar each
+	// dwelling is a mark large enough to be seen on the whole frame; `RURAL_NEAR` pixels per metre on, the buildings themselves are drawn.
+	const wayRoom = (x: number, y: number): number => { let least = Infinity; for (const [ax, ay, bx, by] of lanes.get(cellOf(x, y)) ?? []) { const ex = bx! - ax!, ey = by! - ay!, t = Math.max(0, Math.min(1, ((x - ax!) * ex + (y - ay!) * ey) / (ex * ex + ey * ey || 1))); least = Math.min(least, Math.hypot(x - ax! - t * ex, y - ay! - t * ey)); } return least; };
+	const buildable = (x: number, y: number) => x > 0 && y > 0 && x < W && y < H && wayRoom(x, y) >= .0065 && offBeds(x, y) && !onBuilt(x, y) && !g.wetSite(g.siteAt(x, y));
+	const meeting = (node: number): [number, number][] => { const here = spot(node), out: [number, number][] = [], to = (n: number) => { const p = spot(n), l = Math.hypot(p[0] - here[0], p[1] - here[1]); if (l > 1e-6) out.push([(p[0] - here[0]) / l, (p[1] - here[1]) / l]); };
+		for (let i = 0; i + 1 < rural.length; i += 2) { if (rural[i] === node) to(rural[i + 1]!); else if (rural[i + 1] === node) to(rural[i]!); } for (const s of urban.streets) s.nodes.forEach((n, i) => { if (n === node) { if (i) to(s.nodes[i - 1]!); if (i + 1 < s.nodes.length) to(s.nodes[i + 1]!); } }); return out; };
+	const sited = (kind: 'hamlet' | 'farm') => (site: { node: number }) => { const [x, y] = spot(site.node); return { kind, x: x * 1000, y: y * 1000, dirs: meeting(site.node) }; };
+	const sites = [...urban.hamlets.map(sited('hamlet')), ...urban.farmsteads.map(sited('farm'))], theme = themeOf(doc.generator.v2!.settlement?.profile), themed = theme === 'european' ? {} : { theme }, rustic = sites.length ? homesteadFabric({ ...themed, seed: fieldSeed(made.stem, 0), sites, prosperity: ['poor', 'modest', 'comfortable', 'wealthy'].indexOf(doc.generator.v2!.settlement!.profile.prosperity), climate: env.temperature, clear: (x, y) => buildable(x / 1000, y / 1000) }) : null;
+	const house = Math.max(.008, H * .0024), homes: [number, number, number][] = [];
+	for (const [mx, my, ux, uy, hu, hv, site] of rustic?.homes ?? []) { const x = mx / 1000, y = my / 1000; homes.push([x, y, .012]);
+		const mark = (scale: number) => ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([p, q]): Km => [x + (ux * hu * p - uy * hv * q) * scale / 1000, y + (uy * hu * p + ux * hv * q) * scale / 1000]), wide = mark(Math.max(1, house * 1000 / hu));
+		paths[sites[site]!.kind] += whole(wide.every(([px, py]) => offBeds(px, py) && !g.wetSite(g.siteAt(px, py))) ? wide : mark(1)); }
 	// Close up, the grazing near the town is fenced, a farmstead keeps a paddock beside its house and a hamlet now and then one more,
 	// and rough grass and grazing show a few stones and tufts. Nearest the town first, at most `PASTORAL` of each over the frame.
-	let fences = '', posts = '', paddocks = '', rocks = '', shades = '', lights = '', tufts = ''; const stones = { rocks: 0, tufts: 0, posts: 0 };
+	const enclosures: Km[][] = []; let fences = '', posts = '', paddocks = '', rocks = '', shades = '', lights = '', tufts = ''; const stones = { rocks: 0, tufts: 0, posts: 0 };
 	// A run of fence with a post every `PASTORAL.post` km, and on a long run a gap for a gate.
 	const fence = (a: Km, b: Km, draw: () => number): void => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < .004) return; const gate = l > .03 ? [.25 + draw() * .5, .004 / l] : null;
 		const at = (t: number): Km => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 		for (const [t0, t1] of gate ? [[0, gate[0]! - gate[1]!], [gate[0]! + gate[1]!, 1]] : [[0, 1]]) { fences += `M${point(at(t0!))}L${point(at(t1!))}`; for (let t = t0!; t <= t1! + 1e-9 && stones.posts < PASTORAL.posts; t += PASTORAL.post / l) { posts += dot(...at(t)); stones.posts++; } } };
 	const paddock = (x: number, y: number, turn: number, a: number, b: number): boolean => { const c = Math.cos(turn), s = Math.sin(turn), ring = ([[-a, -b], [a, -b], [a, b], [-a, b]] as const).map(([u, v]): Km => [x + u * c - v * s, y + u * s + v * c]);
-		if (ring.some(([px, py]) => onBuilt(px, py) || g.wetSite(g.siteAt(px, py)) || !offWays(px, py)) || !offWays(x, y) || homes.some(([hx, hy, r]) => Math.hypot(hx - x, hy - y) < r + Math.hypot(a, b))) return false; paddocks += whole(ring); ring.forEach((p, i) => fence(p, ring[(i + 1) % 4]!, () => .5)); return true; };
+		if (ring.some(([px, py]) => onBuilt(px, py) || g.wetSite(g.siteAt(px, py)) || !offWays(px, py)) || !offWays(x, y) || homes.some(([hx, hy, r]) => Math.hypot(hx - x, hy - y) < r + Math.hypot(a, b))) return false; paddocks += whole(ring); enclosures.push(ring.map((p): Km => [p[0] * 1000, p[1] * 1000])); ring.forEach((p, i) => fence(p, ring[(i + 1) % 4]!, () => .5)); return true; };
 	for (const k of queue) {
-		if (use[k] !== PASTURE && use[k] !== ROUGH && use[k] !== MEADOW) continue;
+		if (use[k] !== PASTURE && (use[k] !== ROUGH || art) && use[k] !== MEADOW) continue;
 		const draw = random(`${made.stem}:pastoral:${k}`);
 		// Grazing near the town is fenced along some of its sides, not all: a fence is a run along the ground, never an outline.
-		if (use[k] === PASTURE && fromTown[k]! <= 3) for (const all of ground[k]!) { const piece = standBack(all, mesh.rings[k]!.map((n): Km => [mesh.x[n]!, mesh.y[n]!]), way); if (!piece || Math.abs(areaOf(piece)) < least) continue;
-			for (let i = 0; i < piece.length; i++) if (draw() < .45) fence(piece[i]!, piece[(i + 1) % piece.length]!, draw); }
+		if (use[k] === PASTURE && fromTown[k]! <= 3) { const ring = mesh.rings[k]!.map((n): Km => [mesh.x[n]!, mesh.y[n]!]), held = standBack(ring, ring, way);
+			if (held && Math.abs(areaOf(held)) >= least) held.forEach((p, i) => { if (draw() < .45) for (const [a, b] of stretches(p, held[(i + 1) % held.length]!, ground[k]!)) fence(a, b, draw); }); }
 		for (const piece of ground[k]!) { const size = Math.abs(areaOf(piece)), rough = use[k] === ROUGH ? 1 : .5, many = (n: number) => Math.floor(n) + (draw() < n % 1 ? 1 : 0);
 			const spot = (): Km | null => { const a = piece[Math.floor(draw() * piece.length)]!, b = piece[Math.floor(draw() * piece.length)]!, c = piece[Math.floor(draw() * piece.length)]!, s = draw(), t = draw() * (1 - s), x = a[0] * (1 - s - t) + b[0] * s + c[0] * t, y = a[1] * (1 - s - t) + b[1] * s + c[1] * t, site = g.siteAt(x, y); return g.wetSite(site) || !offWays(x, y) || !offBeds(x, y) ? null : [x, y]; };
 			for (let n = many(size * PASTORAL.rocksPerKm2 * rough); n > 0 && stones.rocks < PASTORAL.rocks; n--) { const at = spot(); if (!at) continue;
@@ -607,21 +617,24 @@ export function* countrysidePathSteps(doc: MapDocument, art = false): Generator<
 		for (let tries = 0; tries < 4; tries++) { const a = a0 + tries * Math.PI / 2; if (paddock(x + Math.cos(a) * d, y + Math.sin(a) * d, turn, u, v)) return; } };
 	for (const site of urban.farmsteads) yard(...spot(site.node), random(`${made.stem}:${site.id}:paddock`), 4.2, 1.6);
 	for (const site of urban.hamlets) { const draw = random(`${made.stem}:${site.id}:paddock`); if (draw() >= .45) yard(...spot(site.node), draw, 6.5, 1.8); }
-	const out: PhysicalPath[] = [], add = (kind: string, path: string, label: string, width?: number, from?: number) => { if (path) out.push({ layer: 'urban', kind, path, label, ...(width ? { width } : {}), ...(from ? { range: [from * H * 1000, Infinity] as [number, number] } : {}) }); };
+	const out: PhysicalPath[] = [], add = (kind: string, path: string, label: string, width?: number, from?: number, to = Infinity) => { if (path) out.push({ layer: 'urban', kind, path, label, ...(to < Infinity ? { fillRule: 'nonzero' as const } : {}), ...(width ? { width } : {}), ...(from || to < Infinity ? { range: [(from ?? 0) * H * 1000, to * H * 1000] as [number, number] } : {}) }); };
 	// A tree is drawn as wide as its crown, and never so fine that a wide frame loses it.
 	const crown = (metres: number) => Math.max(H * .0019 * metres / 9, metres / 1000) / H;
 	add('cleared', paths.cleared, 'Cleared land'); add('zone-arable', paths['zone-arable'], 'Arable land'); add('zone-garden', paths['zone-garden'], 'Gardens and orchards');
 	add('pasture', paths.pasture, 'Pasture'); add('meadow', paths.meadow, 'Meadow'); add('fallow', paths.fallow, 'Fallow'); add('field', paths.field, 'Open fields'); add('field-2', paths['field-2'], 'Open fields');
 	add('close', paths.close, 'Enclosed fields'); add('irrigated', paths.irrigated, 'Irrigated plots'); add('terrace', paths.terrace, 'Terraces'); add('garden', paths.garden, 'Gardens'); add('orchard', paths.orchard, 'Orchards');
+	add('field-edge', paths['field-edge'], 'Fields'); add('close-edge', paths['close-edge'], 'Enclosed fields');
 	add('orchard-tree', paths['orchard-tree'], 'Orchards', .34 * strip / H); add('tree-2', paths['tree-2'], 'Trees', crown(6)); add('tree', paths.tree, 'Trees', crown(9));
-	out.push({ layer: 'urban', kind: 'fringe', path: fringe.path, clipShape: fringe.clipShape, fillRule: 'nonzero', width: .004 / H, label: 'Worn ground' });
 	add('paddock', paddocks, 'Paddock', undefined, PASTORAL.from); add('fence', fences, 'Fence', .00035 / H, PASTORAL.from); add('fence-post', posts, 'Fence', .0007 / H, PASTORAL.stones);
 	add('tuft', tufts, 'Rough grass', .00016 / H, PASTORAL.stones); add('field-stone-shade', shades, 'Stones', .0019 / H, PASTORAL.stones); add('field-stone', rocks, 'Stones', .0016 / H, PASTORAL.stones); add('field-stone-light', lights, 'Stones', .0007 / H, PASTORAL.stones);
-	add('rural-road', paths.lane, 'Rural road', .0018); add('ford', paths.ford, 'Ford', .003); add('farm', paths.farm, 'Farmstead'); add('hamlet', paths.hamlet, 'Hamlet'); add('house-lit', lit, 'Hamlet', undefined, PASTORAL.from); add('house-ridge', ridges, 'Hamlet', .0004 / H, PASTORAL.from);
+	add('rural-road', paths.lane, 'Rural road', .0018); add('ford', paths.ford, 'Ford', .003); add('farm', paths.farm, 'Farmstead', undefined, undefined, RURAL_NEAR); add('hamlet', paths.hamlet, 'Hamlet', undefined, undefined, RURAL_NEAR);
+	if (WHOLE_CITY_THEMES.has(theme)) for (const p of out) if (p.kind === 'farm' || p.kind === 'hamlet') p.surface = theme;
+	if (rustic?.homes.length) { const F = rustic.fabric; out.push(...fabricRows(F, fabricChunks(F, WOODLAND.chunk), { widthKm: W, heightKm: H }, 'urban', [0, 1, 2, 3], [RURAL_NEAR, Infinity])); }
 	// From afar the woods are the terrain's canopy ink, as every wood beyond them is: their crowns fade in between `WOODLAND.fade`
 	// pixels per metre as they become trees one can see, so no stand reads as a patch of another texture at a whole-City view.
 	if (woods.length) { const F = treeFabric(Float32Array.from(woods)); out.push(...fabricRows(F, fabricChunks(F, WOODLAND.chunk), { widthKm: W, heightKm: H }, 'urban', [1, 3], [WOODLAND.fade[0], Infinity], [...WOODLAND.fade])); }
-	// The ground cartography, over the countryside's own ground and beneath the City's streets and buildings.
-	if (art) out.push(...groundArtRows(yield* groundArtSteps({ urban, g, W, H, stem: made.stem, faceAt: (x, y) => made.faceAt(x, y), use, away, radius: made.radius }), W, H));
+	// The ground cartography: its broad tones beneath the fields, its trees and other marks over them, and all of it beneath the City.
+	if (art) { let loose = 0; for (let k = 0; k < cells; k++) if (use[k] === ROUGH || use[k] === TOWN) loose += made.km2[k]! * 1e6; else if (use[k] === WOOD) loose += made.km2[k]! * .35e6;
+		const { tones, marks } = groundArtRows(yield* groundArtSteps({ urban, g, W, H, stem: made.stem, faceAt: (x, y) => made.faceAt(x, y), use, loose, rivers: drawnRivers(doc).map(r => ({ points: r.points.map((p): Km => [p[0] * W, p[1] * H]), half: r.half * H, stream: false })), homes: homes.map(([x, y]): Km => [x * 1000, y * 1000]), enclosures, trees: fieldTrees, orchard: orchardTrees }), W, H); return [...tones, ...out, ...marks]; }
 	return out;
 }

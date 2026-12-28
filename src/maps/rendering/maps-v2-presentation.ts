@@ -1,7 +1,8 @@
 import { RIVER_WIDTHS, riverWidthAt } from '../landscape/maps-v2-river-widths';
 export { RIVER_WIDTHS, riverWidth, riverWidthAt } from '../landscape/maps-v2-river-widths';
 import { worldAtlas } from '../landscape/maps-v2-recipe';
-import { cityStructureArt, cityStructureArtSteps } from '../city/rendering/maps-city-structure-art';
+import { CITY_BASE_KINDS, cityStructureArt, cityStructureArtSteps } from '../city/rendering/maps-city-structure-art';
+import { DEFENCE_KINDS } from '../city/rendering/maps-city-defence-art';
 import { cityFabricPathSteps, FABRIC_FAR_PX, prepareCityFabric, type CityFabricProgress, type FabricSummary } from '../city/rendering/maps-city-fabric';
 import { AREA_VISIBILITY_OVERLAYS, sameMapData, type MapDocument, type MapFeature, type MapGeometry, type MapPoint } from '../maps-model';
 import { seaOf, terrainFields, type V2Simulation } from '../landscape/maps-region-v2';
@@ -224,6 +225,8 @@ function* reliefPathSteps(doc: MapDocument, broad = false): Generator<void,Physi
 
 /** Pixels per metre from which a City's municipal boundary is drawn as its close reading (`area-near`). */
 const MUNICIPAL_NEAR_PX = .35;
+/** The most a City's drawn river may leave its stored course, metres: well inside the clearance of its streets and quays. */
+const RIVER_EASE = 5;
 /** Rivers as tapering curves: a meander knot between every pair of drainage points, Catmull–Rom
  * through all of them (so a tributary still ends exactly on its trunk) and a width that follows
  * the flow accumulated at each reach. */
@@ -231,17 +234,21 @@ function riverPaths(doc: MapDocument, features: readonly MapFeature[]): Physical
 	const d = stage(doc, 'boundary', 'domain'), w = stage(doc, 'water', 'drainage'), r = stage(doc, 'rivers', 'rivers'), aspect = aspectOf(doc);
 	const n = d?.mask.length ?? 0, current = !!d && !!w && !!r && r.siteCount === n && w.accumulation.length === n && r.paths.length === features.length;
 	const maxFlow = Math.max(.001, ...features.map(f => f.flow ?? 0)), groups = new Map<string, PhysicalPath>(), widthAt = current ? riverWidthAt(doc) : null;
+	// A City looks at its rivers from a few metres: each course is eased, by `RIVER_EASE` at most, with its ends and every
+	// point another river joins it at left where they are. A Village's ground is placed by its rivers, which keep their drawing.
+	const near = doc.scale === 'city' && !doc.generator.v2?.village, high = (doc.generator.v2?.recipe.extent.heightKm ?? 1) * 1000, joins = near ? new Set(features.flatMap(f => f.geometry.type === 'polyline' ? [f.geometry.points[0]!, f.geometry.points[f.geometry.points.length - 1]!].map(p => p.join()) : [])) : null;
+	const eased = (points: MapPoint[]): MapPoint[] => { let line = points; for (let pass = 0; pass < 3; pass++) line = line.map((p, i) => { if (!i || i === line.length - 1 || joins!.has(points[i]!.join())) return p; const a = line[i - 1]!, b = line[i + 1]!, home = points[i]!, q: MapPoint = [p[0] * .4 + (a[0] + b[0]) * .3, p[1] * .4 + (a[1] + b[1]) * .3], dx = (q[0] - home[0]) * aspect * high, dy = (q[1] - home[1]) * high, far = Math.hypot(dx, dy), most = RIVER_EASE; return far > most ? [home[0] + (q[0] - home[0]) * most / far, home[1] + (q[1] - home[1]) * most / far] : q; }); return line; };
 	features.forEach((f, index) => {
 		if (f.geometry.type !== 'polyline') return;
 		// Maps from the earlier prototype pipeline carry one `river` kind; they keep their relative size classes.
 		const size = (f.flow ?? 0) / maxFlow, kind = f.kind === 'river' && !r?.order ? size > .5 ? 'river-major' : size > .2 ? 'river' : 'stream' : f.kind;
-		const cells = current ? r.paths[index]! : [], points = [...f.geometry.points], last = points.length - 1;
+		const cells = current ? r.paths[index]! : [], points = near ? eased([...f.geometry.points]) : [...f.geometry.points], last = points.length - 1;
 		const inlet = current && doc.scale === 'city' && Math.hypot(points[0]![0] - d.mesh.sites[cells[0]!]![0], points[0]![1] - d.mesh.sites[cells[0]!]![1]) > 1e-8 ? 1 : 0;
 		if (current && d.mask[cells[cells.length - 1]!]! <= 0) points[last] = [unit(points[last]![0] * 1.9 - points[last - 1]![0] * .9), unit(points[last]![1] * 1.9 - points[last - 1]![1] * .9)];
 		const knots: MapPoint[] = [], widths: number[] = [];
 		for (let k = 0; k < points.length; k++) {
 			knots.push(points[k]!); if (k === last) break;
-			knots.push(displaced(points[k]!, points[k + 1]!, .5, .2, aspect, 7));
+			knots.push(displaced(points[k]!, points[k + 1]!, .5, near ? .07 : .2, aspect, 7));
 			const width = widthAt ? widthAt(cells[Math.max(0, Math.min(k - inlet, cells.length - 1))]!) : RIVER_WIDTHS[kind === 'river-major' ? 4 : kind === 'river' ? 2 : 0]; widths.push(width, width);
 		}
 		const p = (i: number) => knots[Math.max(0, Math.min(knots.length - 1, i))]!;
@@ -261,6 +268,12 @@ export function drawnRivers(doc: MapDocument): { points: MapPoint[]; half: numbe
 	return cached(doc, 'rivers', () => riverPaths(doc, layer.features)).flatMap(p => p.path.split(/(?=M)/u).flatMap(part => { const v = (part.match(/-?\d*\.?\d+(?:e-?\d+)?/gu) ?? []).map(Number); if (v.length < 8) return [];
 		const points: MapPoint[] = [[v[0]!, v[1]!]]; for (let i = 2; i + 5 < v.length; i += 6) { const [a, b] = points[points.length - 1]!; for (const t of [.25, .5, .75, 1]) { const u = 1 - t, at = (o: number, from: number) => u ** 3 * from + 3 * u * u * t * v[i + o]! + 3 * u * t * t * v[i + 2 + o]! + t ** 3 * v[i + 4 + o]!; points.push([at(0, a), at(1, b)]); } }
 		return [{ points, half: (p.width! + .0014) / 2 }]; }));
+}
+/** The shorelines of a map's land and lakes as they are drawn, as closed courses. Where the ground is not refined (a
+ * standalone City) the drawn shore wanders some metres from the stored one, and whatever stands in the water follows this one. */
+export function drawnShores(doc: MapDocument): MapPoint[][] {
+	const paths = cached(doc, 'shores', () => { const outline = outlineOf(doc); return doc.layers.filter(l => l.kind === 'boundary' || l.kind === 'water').flatMap(l => l.features).filter(f => ['land', 'lake', 'salt-lake'].includes(f.kind)).map(f => ({ layer: 'boundary', kind: f.kind, path: areaPath(f, outline) })); });
+	return paths.flatMap(p => pathPoints(p.path) ?? []).map(run => run.points);
 }
 /** Decorative styles are shared by the live SVG and preview harness. Theme variables can tune
  * the inks; inline styles override the ordinary interactive feature rules, never vice versa. */
@@ -287,6 +300,9 @@ const inkStyles: Record<string, { fill?: string; stroke?: string; opacity: numbe
 	'shore': { stroke: WATER_INK, opacity: .62, width: .0008 },
 	'river-bank': { stroke: PAPER, opacity: .48, width: .003 },
 	'river-shallow': { stroke: 'var(--saga-map-shallows, #8dbcc4)', opacity: 1, width: .003 },
+	// A City's channel seen from close by: a worn bank, the shallows at its edge and the deeper water along its middle.
+	'brook-bank': { stroke: 'var(--saga-map-bank, #7f8a55)', opacity: .8, width: .003 },
+	'brook-edge': { stroke: 'var(--saga-map-bank-edge, #4c6a5c)', opacity: .75, width: .003 },
 	'river-deep': { stroke: 'var(--color-blue)', opacity: 1, width: .002 },
 	// Per-cell tone levels stack, so each opacity is one step of a cell's shift within its kind.
 	'tone-lush': { fill: 'var(--saga-map-vegetation-ink, #245242)', opacity: .05 },
@@ -1026,6 +1042,7 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 		const boundary = doc.layers.find(l => l.kind === 'boundary'), terrain = doc.layers.find(l => l.kind === 'terrain');
 		const covered = !!boundary && !!terrain && visible.includes(terrain.id) && terrain.dependsOn.some(ref => ref.layerId === boundary.id && ref.revision === boundary.revision);
 		const named = (layer: string, kind: string, rest: Partial<PhysicalPath> & { path: string }): PhysicalPath => ({ layer, kind, label: regionV2Label(kind), ...rest });
+		let shoreline = -1, waterline = -1;
 		for (const layer of doc.layers) {
 			if (!visible.includes(layer.id)) continue;
 			const areas = layer.features.filter(f => f.geometry.type === 'multipolygon');
@@ -1055,11 +1072,13 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 				out[3]!.push(...areas.map(f => named('terrain', f.kind, { path: areaPath(f, exact), shaped: areaPath(f, outline), clip: true })));
 				// A Continent has its own generalised symbols and no closer population of local marks.
 				if (continental) out[5]!.push(...cached(doc, 'continent-ink', () => continentInk(doc)));
-				// On a City whose view draws its ground cartography, marsh is drawn there as pools and reed beds: the terrain's reed glyphs are left out.
-				// A Village's covers its whole frame, so all of the terrain's glyphs are, where it is drawn. Hidden, its map is what it was before
-				// Villages had one: the other glyphs, without the reeds.
-				else { const village = !!doc.generator.v2?.village, drawn = doc.scale === 'city' && !overlays.includes('ground-cartography-hidden') && (!village || doc.layers.some(l => l.kind === 'village' && visible.includes(l.id)) && cached(doc, 'village:art', () => villagePaths(doc, true)).some(p => p.ground));
-					const glyphs = (paths: PhysicalPath[]) => !drawn && !village ? paths : paths.filter(p => drawn && village ? !TERRAIN_GLYPHS.has(p.kind) : p.kind !== 'reed');
+				// A City's or a Village's ground cartography covers its whole frame, so the terrain's own glyphs are left out where it is drawn. Hidden, a
+				// map is what it was before it had one: the glyphs, for a Village without the reeds.
+				else { const village = !!doc.generator.v2?.village, kind = village ? 'village' : 'urban';
+					const drawn = doc.scale === 'city' && !overlays.includes('ground-cartography-hidden') && doc.layers.some(l => l.kind === kind && visible.includes(l.id)) && (village ? cached(doc, 'village:art', () => villagePaths(doc, true)) : cached(doc, 'countryside:art', () => countrysidePaths(doc, true))).some(p => p.ground);
+					// A City's forest ground is grass beneath its trees, so a wood is its trees and never the outline of its terrain.
+					if (drawn && !village) out[3]!.push(...areas.filter(f => REGION_V2_TERRAIN[f.kind]?.family === 'forest').map(f => ({ layer: 'urban', kind: 'ground-clearing', path: areaPath(f, outline), clip: true })));
+					const glyphs = (paths: PhysicalPath[]) => drawn ? paths.filter(p => !TERRAIN_GLYPHS.has(p.kind)) : village ? paths.filter(p => p.kind !== 'reed') : paths;
 					out[5]!.push(...glyphs(cached(doc, 'terrain-ink', () => terrainInk(doc, false))));
 					if (zoom >= 2) out[5]!.push(...glyphs(cached(doc, 'terrain-ink-close', () => terrainInk(doc, true)))); }
 			}
@@ -1067,7 +1086,12 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 				out[4]!.push(...cached(doc, 'relief', () => reliefPaths(doc, continental)));
 			} else if (layer.kind === 'climate') out[5]!.push(...areas.map(f => named('climate', f.kind, { path: areaPath(f, outline), clip: true })));
 			else if (layer.kind === 'rivers') { const rivers = cached(doc, 'rivers', () => riverPaths(doc, layer.features));
-				out[6]!.push(...rivers.map(p => ({ layer: 'cartography', kind: 'river-bank', path: p.path, width: p.width! + .0014, clip: true })), ...rivers);
+				const town = doc.scale === 'city' && !doc.generator.v2?.village && !!doc.generator.v2, px = 1 / (1000 * (doc.generator.v2?.recipe.extent.heightKm ?? 1));
+				if (town) for (const p of rivers) out[6]!.push({ layer: 'cartography', kind: 'brook-bank', path: p.path, width: p.width! + 3 * px, clip: true });
+				if (town) for (const p of rivers) out[6]!.push({ layer: 'cartography', kind: 'brook-edge', path: p.path, width: p.width! + .9 * px, clip: true });
+				out[6]!.push(...town ? [] : rivers.map(p => ({ layer: 'cartography', kind: 'river-bank', path: p.path, width: p.width! + .0014, clip: true })), ...rivers);
+				// Every reach's shallows before any deep water, so a wider reach is not capped by its edge where a narrower one runs into it.
+				if (town) { const small = rivers.filter(p => p.width! < 28 * px); for (const [kind, share] of [['river-shallow', 1], ['river-deep', .7]] as const) for (const p of small) out[6]!.push({ layer: 'cartography', kind, path: p.path, width: p.width! * share, clip: true }); }
 				// On a City a river of some width has its shallows along both banks and deeper water down its middle: two more strokes of the
 				// one stored course, above it and never a hit target.
 				const high = doc.scale === 'city' ? doc.generator.v2?.recipe.extent.heightKm : undefined, shallows = high ? .008 / high : 0;
@@ -1080,11 +1104,16 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 			else if (layer.kind === 'urban') { const urban = cached(doc, 'urban', () => urbanPaths(doc)), tint = overlays.includes('districts') ? cached(doc, 'urban-districts', () => districtPaths(doc)) : [];
 				// Walls and towers lie above the building fabric: a block's own ground (a plain wall runs through the strip between
 				// its lanes) would otherwise paint over the wall at building detail. Plots keep clear of every wall course.
-				const defence = (p: PhysicalPath) => p.kind === 'structure-wall' || p.kind === 'structure-wall-walk' || p.kind === 'structure-tower' || p.kind === 'structure-gate-passage' || p.kind === 'structure-wall-arch' || p.kind === 'structure-gate' || p.kind === 'structure-tower-top', walls = cached(doc, 'urban-defences', () => urban.filter(defence)), ground = cached(doc, 'urban-ground', () => urban.filter(p => !defence(p)));
+				const base = cached(doc, 'urban-base', () => urban.filter(p => CITY_BASE_KINDS.has(p.kind))), walls = cached(doc, 'urban-defences', () => urban.filter(p => DEFENCE_KINDS.has(p.kind))), ground = cached(doc, 'urban-ground', () => urban.filter(p => !CITY_BASE_KINDS.has(p.kind) && !DEFENCE_KINDS.has(p.kind)));
 				// At a distant reading the principal ways are drawn again above the fabric, on the same path data and unlabelled, so
 				// the City's main routes read through the mass of its roofs; closer, the fabric stands clear of them anyway.
-				const high = doc.generator.v2?.recipe.extent.heightKm ?? 1, principal = cached(doc, 'urban-principal', () => ground.filter(p => p.kind === 'structure-main' || p.kind === 'structure-road' || p.kind === 'structure-bridge').map(p => ({ layer: p.layer, kind: p.kind, path: p.path, ...(p.width ? { width: p.width } : {}), ...(p.surface ? { surface: p.surface } : {}), range: [0, FABRIC_FAR_PX * high * 1000] as [number, number] })));
-				out[9]!.push(...(overlays.includes('ground-cartography-hidden') ? cached(doc, 'countryside', () => countrysidePaths(doc)) : cached(doc, 'countryside:art', () => countrysidePaths(doc, true))), ...tint, ...ground, ...cached(doc, 'fabric', () => drainScene(cityFabricPathSteps(doc))), ...walls, ...principal); }
+				const high = doc.generator.v2?.recipe.extent.heightKm ?? 1, principal = cached(doc, 'urban-principal', () => ground.filter(p => /^structure-(casing-)?(main|road)$/u.test(p.kind) || p.kind === 'structure-bridge').map(p => ({ layer: p.layer, kind: p.kind, path: p.path, ...(p.width ? { width: p.width } : {}), ...(p.surface ? { surface: p.surface } : {}), range: [0, FABRIC_FAR_PX * high * 1000] as [number, number] })));
+				// The land lies beneath the water that runs through it: fields, grass and the town's worn verges first, then the rivers and lakes (a wall or lane at a lake's
+				// edge stands on ground of its own),
+				// then what stands on the banks (crowns, reeds) and everything built.
+				const land = overlays.includes('ground-cartography-hidden') ? cached(doc, 'countryside', () => countrysidePaths(doc)) : cached(doc, 'countryside:art', () => countrysidePaths(doc, true)), grown = (p: PhysicalPath) => p.ground?.part === 'fine' || p.ground?.part === 'mass' || !!p.fabric || /^(?:ford|farm|hamlet)$/u.test(p.kind);
+				out[9]!.push(...land.filter(p => !grown(p)), ...base.filter(p => p.kind === 'structure-verge-worn')); shoreline = out[9]!.length; out[9]!.push(...tint, ...base.filter(p => p.kind !== 'structure-verge-worn')); waterline = out[9]!.length;
+				out[9]!.push(...land.filter(grown), ...ground, ...cached(doc, 'fabric', () => drainScene(cityFabricPathSteps(doc))), ...walls, ...principal); }
 			// A Village: its fields and commons above the ground's cover and ink and beneath its rivers and lakes; its holdings, ways
 			// and buildings above the water, where a way crosses a stream by its ford or the Region's bridge.
 			else if (layer.kind === 'village') { const art = !overlays.includes('ground-cartography-hidden'), key = art ? ':art' : '', all = cached(doc, `village${key}`, () => villagePaths(doc, art));
@@ -1116,6 +1145,7 @@ export function regionV2Paths(doc: MapDocument, visible: readonly string[], zoom
 			if (zoom >= 2) { const ridges = elevation.features.filter(f => f.kind === 'ridge' && f.geometry.type === 'polyline').map(f => f.geometry.type === 'polyline' ? `M${f.geometry.points.map(at).join('L')}` : '').join('');
 				if (ridges) out[9]!.push(named('elevation', 'ridge', { path: ridges })); }
 		}
+		if (waterline >= 0) { const [rivers, lakes, ink] = out.splice(6, 3, [], [], []); out[9]!.splice(waterline, 0, ...rivers!); out[9]!.splice(shoreline, 0, ...lakes!, ...ink!); }
 		if (worldAtlas(doc) && boundary && visible.includes(boundary.id)) out[11]!.push({ layer: 'cartography', kind: 'equator', path: 'M0,0.5L1,0.5' });
 		return out.flat();
 	});

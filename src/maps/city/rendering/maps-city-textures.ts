@@ -56,7 +56,7 @@ export class CityTextures {
 		let pattern = held.get(name);
 		if (pattern === undefined) {
 			let tile = this.tiles.get(name);
-			if (!tile) { const owner = (ctx.canvas as HTMLCanvasElement | undefined)?.ownerDocument; if (!owner) return null; tile = owner.createElement('canvas'); tile.width = tile.height = name.startsWith('village-') ? villageTextures.size : SIZE; const c = tile.getContext('2d'); if (!c) return null; paint(c, name); this.tiles.set(name, tile); }
+			if (!tile) { const owner = (ctx.canvas as HTMLCanvasElement | undefined)?.ownerDocument; if (!owner) return null; tile = owner.createElement('canvas'); tile.width = tile.height = name.startsWith('village-') ? villageTextures.size : SIZE; const c = tile.getContext('2d', { willReadFrequently: true }); if (!c) return null; paint(c, name); this.tiles.set(name, tile); }
 			pattern = ctx.createPattern(tile, 'repeat'); held.set(name, pattern);
 		}
 		if (pattern) { const s = SPAN[name] / (name.startsWith('village-') ? villageTextures.size : SIZE); pattern.setTransform(new DOMMatrix([s / unitX, 0, 0, s / unitY, 0, 0])); }

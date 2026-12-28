@@ -12,6 +12,7 @@ import type { TimelineJourney } from '../timeline/maps-timeline-journeys';
 import { formatKm, mapMarkerStyle } from '../rendering/maps-presentation';
 import { ATLAS_BASEMAP_LABELS, atlasLiveRenderers, ATLAS_WORLD_CAMERA, MapsAtlasStage, type AtlasBasemapChoice, type AtlasPin, type AtlasShape, type AtlasStageStatus } from './maps-atlas-stage';
 import { mapsSelect } from '../rendering/maps-select';
+import { MapsToolbar, toolbarAnchor } from '../rendering/maps-toolbar';
 import { renderRouteTravel, type RouteTravel } from '../routes/maps-route-travel';
 import { routeTravelBasis, type TravelDistance } from '../timeline/maps-journey-transportation';
 import { bindSearchDropdown } from '../../shared/search-dropdown';
@@ -84,6 +85,8 @@ const UNSAVED_PLAN = atlasJourneyMap(emptyAtlas({ kind: 'project', id: '' }));
 const PLAN_REACH_PX = 12;
 const positionText = ([lng, lat]: readonly [number, number]) => `${Math.abs(lat).toFixed(3)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lng).toFixed(3)}° ${lng < 0 ? 'W' : 'E'}`;
 
+const BASEMAP_CHOICES: Record<AtlasBasemapChoice, { label: string; icon: string }> = { automatic: { label: 'Automatic', icon: 'sun-moon' }, positron: { label: ATLAS_BASEMAP_LABELS.positron, icon: 'sun' }, bright: { label: ATLAS_BASEMAP_LABELS.bright, icon: 'sun' },
+	liberty: { label: ATLAS_BASEMAP_LABELS.liberty, icon: 'sun' }, dark: { label: ATLAS_BASEMAP_LABELS.dark, icon: 'moon' }, fiord: { label: ATLAS_BASEMAP_LABELS.fiord, icon: 'moon' }, '3d': { label: ATLAS_BASEMAP_LABELS['3d'], icon: 'box' } };
 export class AtlasWorkspace {
 	private stage: MapsAtlasStage;
 	private data: AtlasData = { locations: [], primaries: new Map() };
@@ -113,12 +116,12 @@ export class AtlasWorkspace {
 	private askingRoads = false;
 	private looking = false;
 	private lookBar: HTMLElement;
-	private basemapSelect: HTMLSelectElement;
-	private syncBasemapSelect: () => void = () => {};
+	private syncBasemap: () => void = () => {};
 	private tiltHint: HTMLElement;
 	private surface: HTMLElement;
 	private details: HTMLElement;
 	private list: HTMLElement;
+	private readonly bar: MapsToolbar;
 	private originGroup: HTMLElement;
 	private zoomLabel: HTMLElement;
 	private badge: HTMLElement;
@@ -139,46 +142,52 @@ export class AtlasWorkspace {
 	constructor(root: HTMLElement, private host: AtlasHost, state: AtlasLeafState) {
 		this.viewRoot = root;
 		this.selected = state.selected ?? ''; this.origin = state.origin ?? ''; this.fromMap = state.fromMap ?? ''; this.viewId = state.view ?? '';
-		const toolbar = root.createDiv({ cls: 'saga-maps-toolbar', attr: { role: 'group', 'aria-label': 'Atlas controls' } });
-		const identity = toolbar.createDiv('saga-maps-map-identity');
+		const bar = this.bar = new MapsToolbar(root, 'Atlas controls', (parent, text, icon, action, key) => host.iconButton(parent, text, icon, action, key)), identity = bar.identity;
+		if (this.fromMap) host.iconButton(bar.place, 'Back to map', 'corner-up-left', () => host.backToMap(this.fromMap), 'atlas-back');
 		setIcon(identity.createSpan({ cls: 'saga-maps-icon', attr: { 'aria-hidden': 'true' } }), 'globe');
 		identity.createSpan({ text: 'Atlas' });
 		this.badge = identity.createSpan({ cls: 'saga-maps-badge', text: 'OSM' });
-		if (this.fromMap) host.iconButton(toolbar, 'Back to map', 'corner-up-left', () => host.backToMap(this.fromMap), 'atlas-back');
-		this.originGroup = toolbar.createDiv({ cls: 'saga-maps-control-group saga-atlas-origin' });
-		const search = toolbar.createDiv('saga-maps-search saga-atlas-find'); setIcon(search.createSpan('saga-maps-icon'), 'search');
+		host.button(bar.make, 'Add location', () => { void this.addLocation(); }, 'map-pin-plus', 'atlas-add').addClass('saga-maps-primary-action', 'saga-maps-main-action');
+		const messages = host.popover(bar.make, 'Messages', 'triangle-alert', 'messages');
+		messages.disclosure.addClass('saga-maps-message-control'); messages.body.addClass('saga-maps-messages');
+		this.status = messages.body.createDiv({ attr: { role: 'status', 'data-atlas-status': '' } });
+		this.networkNote = messages.body.createDiv({ cls: 'saga-maps-muted' });
+		this.tiltHint = messages.body.createDiv({ cls: 'saga-maps-muted saga-atlas-hint', text: 'The 3D style shows buildings from zoom 14. Drag with the right mouse button to turn and tilt.' });
+		this.viewsBody = host.popover(bar.view, 'Views', 'bookmark', 'views').body;
+		const layers = host.popover(bar.view, 'Layers', 'layers', 'layers').body;
+		for (const [layer, label, icon] of LAYER_LABELS) this.layerToggle(layers, label, icon, layer);
+		this.basemap = state.basemap ?? 'automatic';
+		// The same menu as a City's Style: one pressed choice, and the menu stays open to compare them on the map.
+		const style = host.popover(bar.view, 'Map style', 'palette', 'atlas-style'), choices: [AtlasBasemapChoice, HTMLElement][] = [];
+		for (const choice of ['automatic', ...ATLAS_BASEMAPS] as const) {
+			const toggle = host.button(style.body, BASEMAP_CHOICES[choice].label, () => { if (choice !== this.basemap) this.chooseBasemap(choice); }, BASEMAP_CHOICES[choice].icon, `atlas-style:${choice}`);
+			toggle.addClass('saga-maps-layer-toggle'); choices.push([choice, toggle]);
+			if (choice === 'automatic') { toggle.removeAttribute('aria-label'); toggle.setAttribute('title', 'Liberty while Obsidian is light, Dark while it is dark.'); }
+		}
+		this.syncBasemap = () => {
+			for (const [choice, toggle] of choices) { toggle.setAttribute('aria-pressed', String(choice === this.basemap)); toggle.toggleClass('is-active', choice === this.basemap); }
+			const label = `Map style: ${BASEMAP_CHOICES[this.basemap].label}`; style.summary.setAttribute('aria-label', label); style.summary.setAttribute('title', label);
+		}; this.syncBasemap();
+		this.timelineButton = host.iconButton(bar.view, 'Timeline', 'calendar-range', () => this.toggleTimeline(), 'atlas-timeline'); this.timelineButton.addClass('saga-maps-toggle');
+		const newArea: HTMLButtonElement = host.button(bar.edit, 'New area', () => { const box = toolbarAnchor(newArea), menu = new Menu(); this.areaMenuItems(menu); menu.showAtPosition({ x: box.left, y: box.bottom }); }, 'pentagon', 'atlas-new-area');
+		newArea.addClass('saga-maps-icon-button'); newArea.setAttribute('aria-haspopup', 'menu');
+		const search = bar.search.createDiv('saga-maps-search saga-atlas-find'); setIcon(search.createSpan('saga-maps-icon'), 'search');
 		const input = search.createEl('input', { type: 'search', attr: { placeholder: 'Find location…', 'aria-label': 'Find location on the atlas', 'data-maps-focus': 'atlas-find' } });
 		this.find = bindSearchDropdown(search, input, 'atlas-find', () => this.rows().map(row => ({ title: row.facts.title, path: row.location.lorePath })), candidate => {
 			input.value = ''; const location = this.data.locations.find(item => item.lorePath === candidate.path);
 			if (location) { this.select(location.id); this.focusOn(location); }
 		}, undefined, true);
-		const messages = host.popover(toolbar, 'Messages', 'triangle-alert', 'messages');
-		messages.disclosure.addClass('saga-maps-message-control'); messages.body.addClass('saga-maps-messages');
-		this.status = messages.body.createDiv({ attr: { role: 'status', 'data-atlas-status': '' } });
-		this.networkNote = messages.body.createDiv({ cls: 'saga-maps-muted' });
-		this.tiltHint = messages.body.createDiv({ cls: 'saga-maps-muted saga-atlas-hint', text: 'The 3D style shows buildings from zoom 14. Drag with the right mouse button to turn and tilt.' });
-		this.viewsBody = host.popover(toolbar, 'Views', 'bookmark', 'views').body;
-		const layers = host.popover(toolbar, 'Layers', 'layers', 'layers').body;
-		for (const [layer, label, icon] of LAYER_LABELS) this.layerToggle(layers, label, icon, layer);
-		this.basemap = state.basemap ?? 'automatic';
-		this.basemapSelect = mapsSelect(toolbar, [['automatic', 'Automatic'], ...ATLAS_BASEMAPS.map(style => [style, ATLAS_BASEMAP_LABELS[style]] as const)], this.basemap, { 'aria-label': 'Map style', 'data-maps-focus': 'atlas-style' },
-			(select, sync) => { this.syncBasemapSelect = sync; host.listen(select, 'change', () => { sync(); this.chooseBasemap(select.value as AtlasBasemapChoice); }); }, 'palette');
-		host.button(toolbar, 'Add location', () => { void this.addLocation(); }, 'map-pin-plus', 'atlas-add').addClass('saga-maps-primary-action');
-		const newArea: HTMLButtonElement = host.button(toolbar, 'New area', () => { const box = newArea.getBoundingClientRect(), menu = new Menu(); this.areaMenuItems(menu); menu.showAtPosition({ x: box.left, y: box.bottom }); }, 'pentagon', 'atlas-new-area');
-		newArea.addClass('saga-maps-icon-button'); newArea.setAttribute('aria-haspopup', 'menu');
-		this.timelineButton = host.button(toolbar, 'Timeline', () => this.toggleTimeline(), 'calendar-range', 'atlas-timeline'); this.timelineButton.addClass('saga-maps-toggle');
-		const navigation = toolbar.createDiv({ cls: 'saga-maps-control-group saga-maps-navigation', attr: { role: 'group', 'aria-label': 'Map navigation' } });
-		if (host.removeContent) { const trash = host.iconButton(toolbar, 'Remove map content', 'trash-2', () => {
+		this.originGroup = bar.search.createDiv({ cls: 'saga-maps-control-group saga-atlas-origin' });
+		if (host.removeContent) { const trash = host.iconButton(bar.end, 'Remove map content', 'trash-2', () => {
 			const doc = this.data.document; if (!doc) return; const menu = new Menu();
 			for (const kind of ['routes', 'locations', 'areas'] as const) if (doc[kind]?.length) menu.addItem(item => item.setTitle(`Remove ${kind}`).setIcon('trash-2').onClick(() => host.removeContent?.(kind, doc)));
-			const box = trash.getBoundingClientRect(); menu.showAtPosition({x: box.left, y: box.bottom});
+			const box = toolbarAnchor(trash); menu.showAtPosition({x: box.left, y: box.bottom});
 		}, 'atlas-trash'); trash.setAttribute('aria-haspopup', 'menu'); }
-		if (host.routeTravel) { this.planButton = host.iconButton(navigation, 'Plan travel', 'route', () => { if (this.plan) this.endPlan(); else this.startPlan(); }, 'atlas-travel-plan'); this.planButton.addClass('saga-maps-toggle'); }
-		const zoom = navigation.createDiv('saga-maps-zoom');
-		host.iconButton(zoom, 'Zoom out', 'minus', () => this.stage.zoomBy(-1));
-		this.zoomLabel = zoom.createSpan('saga-maps-zoom-label');
-		host.iconButton(zoom, 'Zoom in', 'plus', () => this.stage.zoomBy(1));
-		host.button(zoom, 'Fit', () => this.stage.jump(ATLAS_WORLD_CAMERA), 'maximize');
+		if (host.routeTravel) { this.planButton = host.iconButton(bar.measure, 'Plan travel', 'route', () => { if (this.plan) this.endPlan(); else this.startPlan(); }, 'atlas-travel-plan'); this.planButton.addClass('saga-maps-toggle'); }
+		host.iconButton(bar.zoom, 'Zoom out', 'minus', () => this.stage.zoomBy(-1));
+		this.zoomLabel = bar.zoom.createSpan('saga-maps-zoom-label');
+		host.iconButton(bar.zoom, 'Zoom in', 'plus', () => this.stage.zoomBy(1));
+		host.iconButton(bar.zoom, 'Fit', 'maximize', () => this.stage.jump(ATLAS_WORLD_CAMERA));
 		const workspace = root.createDiv('saga-maps-workspace'), stage = workspace.createDiv('saga-maps-stage');
 		this.details = workspace.createEl('aside', { cls: 'saga-maps-details saga-maps-panel', attr: { 'aria-label': 'Location details' } });
 		this.surface = stage.createDiv('saga-atlas-surface');
@@ -450,7 +459,7 @@ export class AtlasWorkspace {
 	}
 	private showBasemap(choice: AtlasBasemapChoice): void {
 		this.basemap = choice; this.host.heldBasemap?.(choice === 'automatic' ? undefined : choice); this.stage.setBasemap(choice);
-		if (this.basemapSelect.value !== choice) { this.basemapSelect.value = choice; this.syncBasemapSelect(); }
+		this.syncBasemap();
 	}
 	/** Shown at once. Stored on the owner's Atlas, so every leaf follows; before the first placement this leaf holds it, and that placement stores it. */
 	private chooseBasemap(choice: AtlasBasemapChoice): void {
@@ -551,8 +560,9 @@ export class AtlasWorkspace {
 	private renderOrigin(): void {
 		const group = this.originGroup; this.host.clear(group); group.empty();
 		const location = this.data.locations.find(item => item.id === this.origin);
-		group.toggleClass('is-hidden', !location?.focus); if (!location) return;
-		if (location.focus) this.host.iconButton(group, `Return to ${this.host.facts(location.lorePath).title}`, 'corner-up-left', () => this.focusOn(location), 'atlas-return');
+		group.toggleClass('is-hidden', !location?.focus);
+		if (location?.focus) this.host.iconButton(group, `Return to ${this.host.facts(location.lorePath).title}`, 'corner-up-left', () => this.focusOn(location), 'atlas-return');
+		this.bar.fit();
 	}
 	private renderDetails(): void {
 		const panel = this.details;
@@ -795,5 +805,5 @@ export class AtlasWorkspace {
 	}
 	setActive(active: boolean): void { if (!active) { this.endLook(); this.endPlan(); } this.active = active; this.stage.setActive(active); this.timeline?.overlay.setActive(active); }
 	themeChanged(): void { this.stage.themeChanged(); }
-	dispose(): void { this.plan = null; this.planReader = null; this.viewRoot.removeClass('is-travel-planning'); if (this.looking) this.host.forgetLook?.(); this.find.dispose(); this.authoring.dispose(); this.timeline?.overlay.dispose(); this.stage.dispose(); this.host.bindGallery(null, null); }
+	dispose(): void { this.plan = null; this.planReader = null; this.viewRoot.removeClass('is-travel-planning'); if (this.looking) this.host.forgetLook?.(); this.find.dispose(); this.bar.dispose(); this.authoring.dispose(); this.timeline?.overlay.dispose(); this.stage.dispose(); this.host.bindGallery(null, null); }
 }

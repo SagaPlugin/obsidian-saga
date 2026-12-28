@@ -124,8 +124,9 @@ export async function inspectUrban(urban: UrbanGeometryV3, widthKm: number, heig
 	let mean = 0; for (const [a, b] of segments.values()) mean += Math.hypot(X[b]! - X[a]!, Y[b]! - Y[a]!); const square = Math.max(1e-6, 2 * mean / Math.max(1, segments.size));
 	for (let i = 0; i + 1 < urban.ways.rural.length; i += 2) add(urban.ways.rural[i]!, urban.ways.rural[i + 1]!);
     const network=[...segments.values()];
-	// A pier crosses nothing either.
-	for (const harbour of urban.harbours) for (let i = 0; i + 1 < harbour.piers.length; i += 2) add(harbour.piers[i]!, harbour.piers[i + 1]!);
+	// A pier crosses nothing either. Only a wall may stand between a dock and its quay street without a gate at that dock.
+	const docks = new Set<number>();
+	for (const harbour of urban.harbours) for (let i = 0; i + 1 < harbour.piers.length; i += 2) { add(harbour.piers[i]!, harbour.piers[i + 1]!); docks.add(key(harbour.piers[i]!, harbour.piers[i + 1]!)); }
 	const all = [...segments.values()];
 	const slot = (gx: number, gy: number) => (gx + 32768) * 65536 + gy + 32768, squares = new Map<number, number[]>();
 	for (let i = 0; i < all.length; i++) { const [a, b] = all[i]!, steps = Math.max(1, Math.ceil(Math.hypot(X[b]! - X[a]!, Y[b]! - Y[a]!) / (square / 2))), seen = new Set<number>();
@@ -258,7 +259,10 @@ export async function inspectUrban(urban: UrbanGeometryV3, widthKm: number, heig
                 const s=((X[c]!-X[a]!)*(Y[b]!-Y[a]!)-(Y[c]!-Y[a]!)*(X[b]!-X[a]!))/den;
                 if(t<0||t>1||s<0||s>1)continue;
                 const x=X[a]!+t*(X[b]!-X[a]!),y=Y[a]!+t*(Y[b]!-Y[a]!);
-                if(!urban.gates.some(g=>g.wall===wall.id&&Math.hypot(X[g.node]!-x,Y[g.node]!-y)<tolerance))return `${wall.id} crosses a street without a gate.`;
+                if(urban.gates.some(g=>g.wall===wall.id&&Math.hypot(X[g.node]!-x,Y[g.node]!-y)<tolerance))continue;
+                // A dock below the wall is reached by a neighbour's gate through that same wall.
+                if(docks.has(key(c,d))&&urban.gates.some(g=>g.wall===wall.id&&g.kind==='water'))continue;
+                return `${wall.id} crosses a street without a gate.`;
             }
         }
     }

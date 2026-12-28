@@ -96,6 +96,14 @@ export function cityPathPieces(d: string): Piece[] {
         return { d: part, box: [x0, y0, x1, y1] };
     });
 }
+/** Whether one outline runs along the frame's own edge all the way round: an inland map's land. */
+export function fillsFrame(pieces: readonly { d: string; box: readonly number[] }[]): boolean {
+    if (pieces.length !== 1 || pieces[0]!.box.some((v, i) => Math.abs(v - (i < 2 ? 0 : 1)) > 1e-5)) return false;
+    const v = (pieces[0]!.d.match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/gu) ?? []).map(Number), along = (a: number, b: number) => Math.abs(a - b) < 1e-5 && (Math.abs(a) < 1e-5 || Math.abs(a - 1) < 1e-5);
+    // Every side keeps to one edge of the frame: two points on different edges would cut its corner off.
+    for (let i = 0; i + 1 < v.length; i += 2) { const j = (i + 2) % v.length; if (!along(v[i]!, v[j]!) && !along(v[i + 1]!, v[j + 1]!)) return false; }
+    return true;
+}
 const overlaps = (box: readonly number[], x: number, y: number, size: number, pad: number) => box[0]! <= x + size + pad && box[2]! >= x - pad && box[1]! <= y + size + pad && box[3]! >= y - pad;
 /** Both prototypes use identical spatially culled vector data, palette, camera and progressive work schedule.
  * Raster tiles replace the entire physical background, including terrain/water/countryside. Markers remain native SVG/DOM.
@@ -107,6 +115,7 @@ export class CityTiles {
         d: string;
     }[] = [];
     private landPieces: Piece[] | null = null;
+    private landWhole: boolean | null = null;
     private lastView: MapViewport | null = null;
     private cache = new Map<string, Tile>();
     private mounted = new Set<string>();
@@ -197,7 +206,11 @@ export class CityTiles {
     private prepare(source: PhysicalPath, d: string): void {
         if (source.ground) {
             this.resolveGroundInks(source.layer);
-            this.paint.push({ source, levels: [0, 1, 2], pieces: [{ d: '', box: groundRowBox(source.ground) }], clip: [], ink: { fill: 'none', stroke: 'none', opacity: 1, fillOpacity: 1, strokeOpacity: 1, width: 0, dash: 'none', cap: 'butt', join: 'miter', nonScaling: false, minPx: 0, texture: null, textureAlpha: 0 } });
+            if (source.clip && !this.landPieces)
+                this.landPieces = this.split(this.land);
+            // Land that fills the frame confines nothing.
+            const whole = this.landWhole ??= fillsFrame(this.landPieces ?? []);
+            this.paint.push({ source, levels: [0, 1, 2], pieces: [{ d: '', box: groundRowBox(source.ground) }], clip: source.clip && !whole ? this.landPieces! : [], ink: { fill: 'none', stroke: 'none', opacity: 1, fillOpacity: 1, strokeOpacity: 1, width: 0, dash: 'none', cap: 'butt', join: 'miter', nonScaling: false, minPx: 0, texture: null, textureAlpha: 0 } });
             return;
         }
         if (source.fabric) {
@@ -284,8 +297,15 @@ export class CityTiles {
                 const ground = row.source.ground, inks = this.groundInks.get(row.source.layer)!, margin = job.tile.size * CITY_TILE_LIMITS.gutter / CITY_TILE_LIMITS.pixels, box = [job.tile.x - margin, job.tile.y - margin, job.tile.x + job.tile.size + margin, job.tile.y + job.tile.size + margin] as const;
                 let drawn = false;
                 if (overlaps(row.pieces[0]!.box, job.tile.x, job.tile.y, job.tile.size, job.tile.size * CITY_TILE_LIMITS.gutter / CITY_TILE_LIMITS.pixels)) {
-                    if (job.context)
+                    // Ground confined to the land draws through the shore, and not at all on a tile of open water.
+                    const shore = row.clip.length ? row.clip.filter(p => overlaps(p.box, job.tile.x, job.tile.y, job.tile.size, margin)).map(p => p.d).join('') : '';
+                    if (row.clip.length && !shore)
+                        drawn = false;
+                    else if (job.context) {
+                        if (shore) { job.context.save(); job.context.clip(new Path2D(shore), 'evenodd'); }
                         drawn = paintGroundRow(job.context, ground, inks, box);
+                        if (shore) job.context.restore();
+                    }
                     else {
                         const svg = groundRowSvg(ground, CITY_TILE_LIMITS.pixels / job.tile.size * ground.scale[0], box), bytes = svg.paths.reduce((sum, p) => sum + 2 * p.d.length, 0), elements = svg.paths.length + 1;
                         if (svg.paths.length) {
@@ -488,7 +508,11 @@ export class CityTiles {
                     canvas.height = py + 2 * gutter;
                     canvas.setAttribute('class', 'saga-city-raster-tile');
                     holder.appendChild(canvas);
-                    context = canvas.getContext('2d');
+                    // Kept in main memory, so that Chromium paints the tile with the map. A canvas on the graphics card gets a
+                    // compositor layer of its own, and what lies over it then switches between layers in pixels and in map units.
+                    // Canvases drawn into a tile (textures, the distant reading's scratch) stay there too, or the tile is promoted after all.
+                    // Mixed up on a zoom, one such layer was cut into 173 million tiles, and the window froze for good.
+                    context = canvas.getContext('2d', { willReadFrequently: true });
                     if (!context)
                         throw new Error('City Canvas renderer is unavailable. Select tiled SVG.');
                     context.setTransform(px / size, 0, 0, py / size, gutter - x * px / size, gutter - y * py / size);

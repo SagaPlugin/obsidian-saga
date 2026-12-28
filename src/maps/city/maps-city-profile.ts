@@ -27,6 +27,7 @@ export const CITY_CHOICES = {
 	suburbs: ['none', 'few', 'extensive'], farmland: ['none', 'sparse', 'extensive'], ruralRoads: ['none', 'few', 'many'], hamlets: ['none', 'few', 'many'],
 	fieldSystem: ['automatic', 'open', 'enclosed', 'irrigated', 'terraced'],
 	coreShape: ['automatic', 'circular', 'oval', 'square', 'rectangular', 'hexagonal', 'star'],
+	theme: ['european', 'desert', 'chinese', 'fantasy', 'classical', 'norse'],
 } as const;
 export type CityChoiceParameter = keyof typeof CITY_CHOICES;
 export const CITY_INDUSTRIES = ['grain', 'livestock', 'fishing', 'shipping', 'timber', 'mining', 'quarrying', 'metalwork', 'textiles', 'leather', 'pottery', 'brewing', 'wine', 'salt', 'crafts', 'learning', 'pilgrimage', 'arms'] as const;
@@ -38,11 +39,25 @@ export type CityIndustry = typeof CITY_INDUSTRIES[number];
  * the City's arable is laid out (`maps-city-countryside.ts`). It is the one parameter a profile may lack: a settlement accepted
  * before it existed has none, reads as `automatic` and stays valid and current, and gets one only when its author sets or rerolls it.
  * `coreShape` (generation parameter review) is the outline the author chooses for the City's core. It is optional in the same way and
- * never suggested: a profile without one reads as `automatic` (`coreShapeOf`), and no suggestion or reroll adds it. */
-export type CityProfile = { population: number; density: number; areaKm2: number; industries: CityIndustry[] } & { [K in Exclude<CityChoiceParameter, 'fieldSystem' | 'coreShape'>]: typeof CITY_CHOICES[K][number] } & { fieldSystem?: CityFieldSystem; coreShape?: CityCoreShape };
+ * never suggested: a profile without one reads as `automatic` (`coreShapeOf`), and no suggestion or reroll adds it.
+ * `theme` is the look of the City's buildings. It is the author's own choice too, and changes only what is drawn: no layer key and no
+ * statistic reads it. European is stored as no value at all and a theme is never locked, so a City without one stays readable by every
+ * version of Saga that read it before (`themeOf`). */
+export type CityProfile = { population: number; density: number; areaKm2: number; industries: CityIndustry[] } & { [K in Exclude<CityChoiceParameter, 'fieldSystem' | 'coreShape' | 'theme'>]: typeof CITY_CHOICES[K][number] } & { fieldSystem?: CityFieldSystem; coreShape?: CityCoreShape; theme?: CityTheme };
 export type CityCoreShape = typeof CITY_CHOICES.coreShape[number];
-/** The parameters a profile may lack: each reads as `automatic` where it is absent. */
-export const OPTIONAL_CITY_PARAMETERS: readonly CityParameter[] = ['fieldSystem', 'coreShape'];
+export type CityTheme = typeof CITY_CHOICES.theme[number];
+/** Themes with large buildings, walls, squares, docks, hamlets and farms of their own. Any other builds its houses, shops and yards, and is European beyond them. */
+export const WHOLE_CITY_THEMES: ReadonlySet<CityTheme> = new Set(['desert', 'chinese', 'fantasy', 'classical', 'norse']);
+/** The look a profile asks for: `european` where it names none. */
+export function themeOf(profile: Pick<CityProfile, 'theme'> | undefined): CityTheme { return profile?.theme ?? 'european'; }
+/** The same profile in another theme. European is stored as no value at all, so the profile is again exactly what it was before a theme was chosen. */
+export function withTheme(profile: CityProfile, theme: CityTheme): CityProfile {
+	const next = structuredClone(profile); if (theme === 'european') delete next.theme; else next.theme = theme; validateProfile(next); return next;
+}
+/** The parameters a profile may lack: each reads as `automatic`, a theme as `european`, where it is absent. */
+export const OPTIONAL_CITY_PARAMETERS: readonly CityParameter[] = ['fieldSystem', 'coreShape', 'theme'];
+/** Chosen by the author alone: no suggestion and no reroll ever sets or changes these. */
+export const AUTHORED_CITY_PARAMETERS: readonly CityParameter[] = ['coreShape', 'theme'];
 /** The core outline a profile asks for: `automatic` where it names none. */
 export function coreShapeOf(profile: Pick<CityProfile, 'coreShape'>): CityCoreShape { return profile.coreShape ?? 'automatic'; }
 export type CityFieldSystem = typeof CITY_CHOICES.fieldSystem[number];
@@ -51,10 +66,10 @@ export function fieldSystemOf(profile: Pick<CityProfile, 'fieldSystem'>): CityFi
 export type CityParameter = keyof CityProfile;
 /** Every parameter, in the order a suggestion is made: each one is weighed against those before it. */
 export const CITY_PARAMETERS: readonly CityParameter[] = ['population', 'character', 'prosperity', 'trade', 'industries', 'age', 'growth', 'pressure', 'wealth', 'civic', 'religious', 'military', 'fortifications', 'walls',
-	'density', 'areaKm2', 'pattern', 'coreShape', 'centres', 'regularity', 'districtDensity', 'suburbs', 'farmland', 'ruralRoads', 'hamlets', 'food', 'fieldSystem'];
+	'density', 'areaKm2', 'pattern', 'coreShape', 'centres', 'regularity', 'districtDensity', 'suburbs', 'farmland', 'ruralRoads', 'hamlets', 'food', 'fieldSystem', 'theme'];
 /** The parameters as the author reads them. */
 export const CITY_PROFILE_GROUPS: readonly { name: string; parameters: readonly CityParameter[] }[] = [
-	{ name: 'Size', parameters: ['population', 'density', 'areaKm2'] }, { name: 'Character', parameters: ['character'] },
+	{ name: 'Size', parameters: ['population', 'density', 'areaKm2'] }, { name: 'Character', parameters: ['character', 'theme'] },
 	{ name: 'Economy', parameters: ['prosperity', 'industries', 'trade', 'food'] }, { name: 'Development', parameters: ['age', 'growth', 'pressure'] },
 	{ name: 'Society', parameters: ['wealth', 'civic', 'religious'] }, { name: 'Defense', parameters: ['military', 'fortifications', 'walls'] },
 	{ name: 'Structure', parameters: ['pattern', 'coreShape', 'centres', 'regularity', 'districtDensity'] }, { name: 'Surroundings', parameters: ['suburbs', 'farmland', 'fieldSystem', 'ruralRoads', 'hamlets'] }];
@@ -136,7 +151,7 @@ const WEIGHTS: { [K in CityChoiceParameter]: (c: Context) => number[] } = {
 	// Enclosing walls are an explicit choice, never suggested.
 	walls: ({ people: n, v }) => [...around(4, .3 + level(v, 'military') * .5 + level(v, 'fortifications') * .3 + scale(n) * .7 + (level(v, 'age') - 1) * .3), 0],
 	// A core outline is the author's own choice, never suggested (`suggest` does not draw it).
-	coreShape: () => [1, 0, 0, 0, 0, 0, 0],
+	coreShape: () => [1, 0, 0, 0, 0, 0, 0], theme: () => [1, 0, 0, 0, 0, 0],
 	// Development along water needs water: without it that pattern has no weight at all.
 	pattern: ({ env: e, v }) => [2 + (v.character === 'trading' ? 1.5 : 0) + e.roads * .3, navigable(e) ? 1.5 + (e.coast ? 1.5 : 0) + (e.river === 'major' ? 1 : 0) + (v.industries.some(i => i === 'fishing' || i === 'shipping') ? 1 : 0) : 0,
 		.3 + level(v, 'military') * .7 + level(v, 'fortifications') * .5 + (rugged(e) ? .5 : 0), .3 + Math.max(level(v, 'civic'), level(v, 'religious')) * .8, v.growth === 'planned' ? 3 : v.growth === 'mixed' ? .6 : .1],
@@ -199,7 +214,7 @@ function suggest(seed: string, roll: number, env: CityEnvironment, provisional: 
 	if (only === 'population' && !locked.has('population') && !explicit(lorePopulation)) draw('population', seed, roll, { env, people: v.population, v });
 	const c: Context = { env, people: effectivePopulation(v, lorePopulation), v };
 	for (const parameter of CITY_PARAMETERS) {
-		if (parameter === 'population' || parameter === 'coreShape' || locked.has(parameter)) continue;
+		if (parameter === 'population' || AUTHORED_CITY_PARAMETERS.includes(parameter) || locked.has(parameter)) continue;
 		if (parameter === 'areaKm2' || !kept || !only || only === parameter) draw(parameter, seed, roll, c, allowed);
 	}
 	return v;
@@ -210,11 +225,13 @@ export function suggestProfile(seed: string, env: CityEnvironment, provisional: 
 export function rerollProfile(draft: CityProfileDraft, env: CityEnvironment, lorePopulation?: number, only?: CityParameter, allowed?: CityChoiceFilter): CityProfileDraft {
 	const roll = draft.roll + 1; return { seed: draft.seed, roll, profile: suggest(draft.seed, roll, env, draft.profile.population, lorePopulation, draft, only, allowed), locked: [...draft.locked] };
 }
-const ordered = (locked: Iterable<CityParameter>): CityParameter[] => { const held = new Set(locked); return CITY_PARAMETERS.filter(parameter => held.has(parameter)); };
+const ordered = (locked: Iterable<CityParameter>): CityParameter[] => { const held = new Set(locked); return CITY_PARAMETERS.filter(parameter => parameter !== 'theme' && held.has(parameter)); };
 /** The author's own value: validated, set and locked, so no reroll takes it back. Nothing else is drawn again; only the
  * built-up area follows a new population or density, and only while it is not itself the author's. */
 export function editProfile(draft: CityProfileDraft, parameter: CityParameter, value: unknown, env: CityEnvironment, lorePopulation?: number): CityProfileDraft {
 	const profile = { ...structuredClone(draft.profile), [parameter]: structuredClone(value) }; validateProfile(profile);
+	// European is no value: the profile is again exactly what it was before a theme was chosen.
+	if (profile.theme === 'european') delete profile.theme;
 	const next = { seed: draft.seed, roll: draft.roll, profile, locked: ordered([...draft.locked, parameter]) };
 	return { ...next, profile: suggest(next.seed, next.roll, env, profile.population, lorePopulation, next, 'areaKm2') };
 }
@@ -389,8 +406,8 @@ function fields(value: unknown, checks: Record<string, (v: unknown) => boolean>,
 	if (!object(value) || Object.keys(value).length !== keys.length || keys.some(key => !(key in value) || !checks[key]!(value[key]))) fail(`has an unsupported ${name}.`);
 }
 const counts = (keys: readonly string[], name: string) => (v: unknown): boolean => { fields(v, Object.fromEntries(keys.map(key => [key, whole])), name); return true; };
-/** Strict: every parameter present and one of its choices or within its limits. Nothing is clamped or defaulted. `fieldSystem`
- * and `coreShape` alone may be absent, as they are on every profile accepted before they existed; present, each is one of its choices like any other. */
+/** Strict: every parameter present and one of its choices or within its limits. Nothing is clamped or defaulted. `fieldSystem`,
+ * `coreShape` and `theme` alone may be absent, as they are on every profile accepted before they existed; present, each is one of its choices like any other. */
 export function validateProfile(value: unknown): asserts value is CityProfile {
 	const required = CITY_PARAMETERS.filter(parameter => !OPTIONAL_CITY_PARAMETERS.includes(parameter));
 	if (!object(value) || Object.keys(value).length !== required.length + OPTIONAL_CITY_PARAMETERS.filter(parameter => parameter in value).length || required.some(parameter => !(parameter in value))) fail('has an unsupported set of parameters.');
@@ -407,7 +424,7 @@ export function validateSettlement(value: unknown): asserts value is CitySettlem
 		|| typeof value.seed !== 'string' || !value.seed || !whole(value.roll) || typeof value.key !== 'string' || !value.key) fail('has an unsupported shape.');
 	validateProfile(value.profile);
 	const locked = value.locked;
-	if (!Array.isArray(locked) || JSON.stringify(locked) !== JSON.stringify(CITY_PARAMETERS.filter(parameter => locked.includes(parameter)))) fail('has invalid locks.');
+	if (!Array.isArray(locked) || JSON.stringify(locked) !== JSON.stringify(CITY_PARAMETERS.filter(parameter => parameter !== 'theme' && locked.includes(parameter)))) fail('has invalid locks.');
 	const prosperity = CITY_CHOICES.prosperity as readonly unknown[], listed = (v: unknown, check: (item: unknown) => void): boolean => { if (!Array.isArray(v) || v.length > 64) return false; v.forEach(check); return true; };
 	fields(value.statistics, {
 		population: whole, households: whole, householdSize: amount, dwellings: whole, housingCapacity: whole, builtUpKm2: amount, density: whole, workforce: whole,

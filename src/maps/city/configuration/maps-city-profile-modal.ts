@@ -1,11 +1,11 @@
 import { Modal, Notice, Setting, type App } from 'obsidian';
 import { card, information, openConfiguration, type ConfigurationDialog, type ConfigurationSection } from '../../configuration/maps-configuration-modal';
-import { CITY_CHOICES, CITY_INDUSTRIES, CITY_LIMITS, CITY_PROFILE_GROUPS, CITY_SIZES, cityStatistics, citySize, coreShapeOf, editProfile, effectivePopulation, lockParameter, rerollProfile, sizePopulation,
-	type CityChoiceParameter, type CityEnvironment, type CityIndustry, type CityParameter, type CityProfile, type CityProfileDraft, type CitySettlement, type CitySize, type SettlementReview } from '../maps-city-profile';
+import { AUTHORED_CITY_PARAMETERS, CITY_CHOICES, CITY_INDUSTRIES, CITY_LIMITS, CITY_PROFILE_GROUPS, CITY_SIZES, cityStatistics, citySize, coreShapeOf, editProfile, effectivePopulation, lockParameter, rerollProfile, sizePopulation, themeOf,
+	type CityChoiceParameter, type CityEnvironment, type CityIndustry, type CityParameter, type CityProfile, type CityProfileDraft, type CitySettlement, type CitySize, type CityTheme, type SettlementReview } from '../maps-city-profile';
 import type { districtBinding } from '../maps-city';
 import { hinterlandDemand } from '../generation/maps-city-agriculture';
 import type { CountrysideSummary } from '../generation/maps-city-countryside';
-import type { FabricSummary } from '../rendering/maps-city-fabric';
+import { drawnBuildings, type FabricSummary } from '../rendering/maps-city-fabric';
 import { cityEnvironmentCapabilities, type CityCapabilities } from '../engine/maps-city-lab-profile';
 
 /** What the City profile dialog is opened with: the draft to edit, what is accepted now, and the ground and population it is for. */
@@ -18,7 +18,17 @@ export interface CityProfileRequest { title: string; draft: CityProfileDraft; ac
 	/** What the last generation changed to complete the City on its ground (`UrbanGeometryV3.development.adaptations`). Shown, never edited. */ adaptations?: readonly string[]; }
 const LABELS: Record<CityParameter, string> = { population: 'Population', density: 'Density (people per km²)', areaKm2: 'Built-up area (km²)', character: 'Character', prosperity: 'Prosperity', industries: 'Major industries', trade: 'Trade importance',
 	food: 'Food supply', age: 'Settlement age', growth: 'Later growth', pressure: 'Expansion pressure', wealth: 'Wealth distribution', civic: 'Civic importance', religious: 'Religious importance', military: 'Military importance',
-	fortifications: 'Fortifications', walls: 'Walls', pattern: 'Founding pattern', coreShape: 'City core shape', centres: 'Centres', regularity: 'Street regularity', districtDensity: 'District density', suburbs: 'Suburbs', farmland: 'Farms and fields', ruralRoads: 'Rural roads', hamlets: 'Satellite hamlets', fieldSystem: 'Field system' };
+	fortifications: 'Fortifications', walls: 'Walls', pattern: 'Founding pattern', coreShape: 'City core shape', centres: 'Centres', regularity: 'Street regularity', districtDensity: 'District density', suburbs: 'Suburbs', farmland: 'Farms and fields', ruralRoads: 'Rural roads', hamlets: 'Satellite hamlets', fieldSystem: 'Field system', theme: 'Theme' };
+/** What each theme looks like, for the toolbar's Theme menu and the creation dialog alike. */
+export const CITY_THEME_DESCRIPTIONS: Record<CityTheme, string> = {
+	european: 'Pitched roofs of tile, slate and thatch over closed rows of houses.',
+	desert: 'Flat-roofed houses of mud brick and plaster round inner courts, with packed earth and palms.',
+	chinese: 'Walled compounds of tiled halls round courts, rows of shophouses, gardens with ponds, and beaten earth or stone slabs in the streets; coloured roofs mark its temples and palaces in a grey town, yellow over the seat of a ruler (Civic importance Great).',
+	fantasy: 'Slate roofs in blue, sea green and grey with swept-out corners, round houses here and there, low turf roofs for the poor and beyond the walls, silver and golden trees, pale stone streets, and blue lamps with a channel of light along the main ones; its great buildings are of white stone, among them citadels in tiers, star-shaped temples and monasteries round a garden, and a poor City has no lights.',
+	classical: 'A town of Greek and Roman antiquity, with low sun-bleached tile roofs round open courts, gardens with columns, tall tenements in crowded quarters, small temples and bathhouses, cypresses and olive trees, and streets of large stone slabs, with columns along the main ones of a wealthy City; its great buildings are strictly regular and mostly of white stone, among them temples on steps, a long government hall behind a forecourt, theatres, and a gilded dome for a ruler (Civic importance Great).',
+	norse: 'A town of wood, with long, narrow roofs of dark, silver-grey and brown shingle whose ends face the street, yards with storehouses, cookhouses and byres, turf roofs for the poor and beyond the walls, birches and rowans, and main streets of logs; its great buildings are of wood too, among them temples with black roofs stacked in steps, sacred groves with standing stones, long government halls with curved sides on a green mound, with gilded gables for a ruler (Civic importance Great), and round forts of earth and logs.',
+};
+const CITY_THEME_NOTE = 'A theme changes only how the City is drawn: streets, blocks, walls, population and land stay as they are, and nothing has to be regenerated. Saga never chooses or rerolls it. The map toolbar\'s Style is something else: it decides how the map is drawn, and works with every theme.';
 /** What each parameter does, shown on demand from the row's information button so the dialog itself stays compact. */
 const DESCRIPTIONS: Record<CityParameter, string> = {
 	population: 'How many people live in the City. The size preset draws a population within its band; the number can be set directly. It sets the statistics and, with density, the built-up area.',
@@ -48,6 +58,7 @@ const DESCRIPTIONS: Record<CityParameter, string> = {
 	ruralRoads: 'How many roads cross the countryside: none, roads to each hamlet and the larger fields, or also lanes to farmsteads. Countryside only.',
 	hamlets: 'How settlement is spread in the countryside: farmsteads only, a few larger hamlets, or many smaller ones. Countryside only.',
 	fieldSystem: 'How fields are laid out: automatic by ground and climate, or open strips, enclosed closes, irrigated plots or hillside terraces everywhere the ground allows. Countryside only; changing it makes nothing stale.',
+	theme: `What the City is built like. ${CITY_CHOICES.theme.map(theme => `${theme.charAt(0).toUpperCase()}${theme.slice(1)}: ${CITY_THEME_DESCRIPTIONS[theme]}`).join(' ')} ${CITY_THEME_NOTE}`,
 };
 /** Choices whose bare name does not say what sets them apart: the option names what each one does. */
 const CHOICE_LABELS: { [K in CityChoiceParameter]?: Partial<Record<string, string>> } = {
@@ -99,8 +110,8 @@ export function cityProfileChanged(request: Pick<CityProfileRequest, 'accepted'>
 /** The parameters that differ from the accepted profile, as `Label: before → after`. */
 export function cityProfileChanges(accepted: Pick<CitySettlement, 'profile' | 'locked'> | null, draft: CityProfileDraft): string[] {
 	if (!accepted) return ['City profile: a new profile for this map'];
-	const show = (value: unknown) => Array.isArray(value) ? value.map(item => words(String(item))).join(', ') || 'None' : typeof value === 'number' ? number(value) : value === undefined || value === null ? 'Automatic' : typeof value === 'string' ? words(value) : JSON.stringify(value);
-	const lines = CITY_PROFILE_GROUPS.flatMap(group => group.parameters).filter(parameter => JSON.stringify(accepted.profile[parameter]) !== JSON.stringify(draft.profile[parameter])).map(parameter => `${LABELS[parameter]}: ${show(accepted.profile[parameter])} → ${show(draft.profile[parameter])}`);
+	const show = (value: unknown, absent = 'Automatic') => Array.isArray(value) ? value.map(item => words(String(item))).join(', ') || 'None' : typeof value === 'number' ? number(value) : value === undefined || value === null ? absent : typeof value === 'string' ? words(value) : JSON.stringify(value);
+	const lines = CITY_PROFILE_GROUPS.flatMap(group => group.parameters).filter(parameter => JSON.stringify(accepted.profile[parameter]) !== JSON.stringify(draft.profile[parameter])).map(parameter => `${LABELS[parameter]}: ${[accepted, draft].map(({ profile }) => show(profile[parameter], parameter === 'theme' ? 'European' : undefined)).join(' → ')}`);
 	if (!lines.length && JSON.stringify(accepted.locked) !== JSON.stringify(draft.locked)) lines.push('City profile: locks changed');
 	return lines;
 }
@@ -116,12 +127,12 @@ export function cityProfileStatus(request: CityProfileRequest, draft: CityProfil
 	if (request.generationRefusal) lines.push({ review: true, text: request.generationRefusal });
 	return lines;
 }
-/** The profile's sections: each group a card of Setting rows (name with an information button, control, lock and reroll). */
+/** The profile's sections. The theme of a City that has an accepted profile is chosen in the map toolbar, so only a first profile asks for it here. Each group is a card of Setting rows (name with an information button, control, lock and reroll). */
 export function cityProfileSections(request: CityProfileRequest, editor: CityProfileEditor): ConfigurationSection[] {
 	const env = request.environment, lore = request.lorePopulation, explicit = request.review.explicit;
 	const capabilities = () => request.capabilities?.(editor.draft()) ?? cityEnvironmentCapabilities(env, editor.draft().profile);
 	const allowed = (parameter: CityParameter, value: string) => !capabilities().optionIssue(parameter, value);
-	const rerollable = (parameter: CityParameter) => !editor.draft().locked.includes(parameter) && parameter !== 'areaKm2' && parameter !== 'population' && parameter !== 'coreShape';
+	const rerollable = (parameter: CityParameter) => !editor.draft().locked.includes(parameter) && parameter !== 'areaKm2' && parameter !== 'population' && !AUTHORED_CITY_PARAMETERS.includes(parameter);
 	const parameterRow = (el: HTMLElement, parameter: CityParameter, issues: CityCapabilities, note?: string) => {
 		const draft = editor.draft(), profile = draft.profile, locked = draft.locked.includes(parameter), fixed = parameter === 'population' && explicit, row = new Setting(el).setName(LABELS[parameter]);
 		information(row, LABELS[parameter], parameter === 'population' ? `${DESCRIPTIONS.population} ${explicit ? `Set in the City’s Location note, which takes precedence. The map’s own provisional figure is ${number(profile.population)}.` : 'Provisional: explicit Population in the City’s Location note takes precedence when it is set.'}` : DESCRIPTIONS[parameter]);
@@ -148,12 +159,12 @@ export function cityProfileSections(request: CityProfileRequest, editor: CityPro
 		}
 			dropdown.setValue(profile[parameter] ?? CITY_CHOICES[parameter][0]).onChange(value => { if (allowed(parameter, value)) editor.change(parameter, () => editProfile(editor.draft(), parameter, value, env, lore)); });
 			dropdown.selectEl.setAttribute('aria-label', LABELS[parameter]); dropdown.selectEl.setAttribute('data-city-focus', parameter); });
-		row.addExtraButton(button => { button.setIcon(locked ? 'lock' : 'lock-open').setTooltip(locked ? `Unlock ${LABELS[parameter].toLowerCase()}` : `Lock ${LABELS[parameter].toLowerCase()}`).setDisabled(fixed)
+		row.addExtraButton(button => { button.setIcon(locked ? 'lock' : 'lock-open').setTooltip(parameter === 'theme' ? 'Theme stays as you choose it' : locked ? `Unlock ${LABELS[parameter].toLowerCase()}` : `Lock ${LABELS[parameter].toLowerCase()}`).setDisabled(fixed || parameter === 'theme')
 			.onClick(() => editor.change(`lock:${parameter}`, () => lockParameter(editor.draft(), parameter, !locked, env, lore)));
 			button.extraSettingsEl.setAttribute('aria-pressed', String(locked)); button.extraSettingsEl.setAttribute('data-city-focus', `lock:${parameter}`); });
 		// The built-up area is derived, not drawn: unlocking it is what brings the suggestion back.
-		// A core shape is the author's own choice: nothing suggests it, so its reroll stays disabled.
-		if (parameter !== 'areaKm2') row.addExtraButton(button => { button.setIcon('dices').setTooltip(parameter === 'coreShape' ? 'City core shape is never rerolled' : `Reroll ${LABELS[parameter].toLowerCase()}`).setDisabled(locked || fixed || parameter === 'coreShape')
+		// A core shape and a theme are the author's own choice: nothing suggests them, so their reroll stays disabled.
+		if (parameter !== 'areaKm2') row.addExtraButton(button => { button.setIcon('dices').setTooltip(AUTHORED_CITY_PARAMETERS.includes(parameter) ? `${LABELS[parameter]} is never rerolled` : `Reroll ${LABELS[parameter].toLowerCase()}`).setDisabled(locked || fixed || AUTHORED_CITY_PARAMETERS.includes(parameter))
 			.onClick(() => editor.change(`reroll:${parameter}`, () => rerollProfile(editor.draft(), env, lore, parameter, allowed))); button.extraSettingsEl.setAttribute('data-city-focus', `reroll:${parameter}`); });
 		if (note) el.createDiv({ cls: 'saga-maps-muted saga-maps-city-parameter-note', text: note });
 	};
@@ -161,7 +172,7 @@ export function cityProfileSections(request: CityProfileRequest, editor: CityPro
 		render: el => {
 			const issues = capabilities(), notes = cityProfileNotes(editor.draft().profile, env);
 
-			for (const name of section.groups) { const group = CITY_PROFILE_GROUPS.find(item => item.name === name)!, body = card(el, { title: name, icon: GROUP_ICONS[name] ?? 'circle' }); for (const parameter of group.parameters) parameterRow(body, parameter, issues, notes[parameter]); }
+			for (const name of section.groups) { const group = CITY_PROFILE_GROUPS.find(item => item.name === name)!, body = card(el, { title: name, icon: GROUP_ICONS[name] ?? 'circle' }); for (const parameter of group.parameters) if (parameter !== 'theme' || !request.accepted) parameterRow(body, parameter, issues, notes[parameter]); }
 		},
 		// A section's randomization rerolls each of its unlocked values, as their own reroll buttons do; population and the derived built-up area keep their own controls.
 		randomize: () => { for (const parameter of section.groups.flatMap(name => CITY_PROFILE_GROUPS.find(group => group.name === name)!.parameters)) if (rerollable(parameter)) editor.set(rerollProfile(editor.draft(), env, lore, parameter, allowed)); } }));
@@ -230,6 +241,7 @@ export function writeStatistics(el: HTMLElement, request: CityStatisticsRequest)
 	section('Buildings by function', counted(s.buildings));
 	if (accepted && request.fabric) section('Buildings drawn on this map', [['Buildings', number(request.fabric.buildings)], ['Residential buildings', number(request.fabric.byFunction.residential ?? 0)]]);
 	el.createEl('p', { cls: 'saga-maps-muted', text: 'Dwellings are housing units. A building can contain several dwellings; the profile estimates the required buildings separately.' });
+	if (drawnBuildings(draft.profile, s.buildings.residential) !== s.buildings.residential) el.createEl('p', { cls: 'saga-maps-muted', text: `In the ${cityChoiceLabel('theme', themeOf(draft.profile))} theme a courtyard house is the home of several households, so the map draws about ${number(drawnBuildings(draft.profile, s.buildings.residential))} homes for the ${number(s.buildings.residential)} residential buildings above. Population and estimates are the same in every theme.` });
 	const ground = request.ground;
 	if (ground && ground.state !== 'none') section('Accepted districts on the map', ground.state === 'review' ? [['Streets and districts', 'Drawn for other districts than the accepted profile has. Generate that layer to apply the profile.']]
 		: [...ground.districts.map(district => [`${words(district.role)} district`, `${district.neighbourhoods ? `${number(district.neighbourhoods)} neighbourhoods, ` : ''}${number(district.blocks)} blocks on ${number(district.areaKm2)} km²`] as const), ['Developed ground', `${number(ground.builtUpKm2 * 100)} ha / ${number((request.accepted?.statistics.builtUpKm2 ?? 0) * 100)} ha target`] as const]);

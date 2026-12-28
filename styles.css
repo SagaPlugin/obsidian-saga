@@ -4524,15 +4524,24 @@ button.saga-bs-row-more { flex: none; }
 	box-sizing: border-box; height: 100%; min-width: 0; padding: var(--size-4-2) var(--size-4-4) var(--size-4-4); overflow-y: auto;
 	color: var(--text-normal); font-size: var(--font-ui-small);
 }
-/* Narrow leaves scroll the same row. Popovers use the top layer, outside the scrolling box. */
+/* One row of icon groups for every map type and the Atlas (`MapsToolbar`): 4px within a group, 12px between groups. As the leaf
+   narrows the name gives way, then the zoom percentage, then the least used controls move into the More menu. Only a leaf too
+   narrow for the rest scrolls the row. Popovers use the top layer, outside the scrolling box. */
 .saga-maps-view .saga-maps-toolbar {
-	display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--size-4-2);
+	display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--size-4-3);
 	min-width: 0; overflow-x: auto; scrollbar-width: thin; padding: 2px 2px var(--size-4-2);
 	border-bottom: 1px solid var(--background-modifier-border);
 }
 .saga-maps-view .saga-maps-toolbar > * { flex: none; }
-.saga-maps-view .saga-maps-toolbar > .saga-maps-control-group { flex-wrap: nowrap; gap: var(--size-4-1); }
-.saga-maps-view .saga-maps-toolbar > .saga-maps-map-identity { flex: 0 1 auto; min-width: 8rem; max-width: 20rem; margin-right: var(--size-4-1); }
+.saga-maps-view .saga-maps-toolbar .saga-maps-control-group { flex: none; flex-wrap: nowrap; gap: var(--size-4-1); }
+.saga-maps-view .saga-maps-toolbar .saga-maps-control-group:not(:has(> :not(.is-folded))), .saga-maps-view .saga-maps-toolbar .is-folded { display: none; }
+.saga-maps-view .saga-maps-toolbar > .saga-maps-map-identity { flex: 0 1 auto; min-width: 140px; max-width: 420px; }
+.saga-maps-view .saga-maps-toolbar .saga-maps-map-identity > .saga-maps-icon { flex: none; }
+.saga-maps-view .saga-maps-toolbar .saga-maps-map-identity > .saga-maps-badge { display: block; flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saga-maps-view .saga-maps-toolbar :is(.saga-maps-button, summary) > span:not(.saga-maps-icon):not(.saga-maps-popup-body *) { display: none; }
+.saga-maps-view .saga-maps-toolbar .saga-maps-toolbar-end { margin-inline-start: var(--size-4-2); }
+.saga-maps-view .saga-maps-toolbar .saga-maps-zoom-label { min-width: 48px; }
+.saga-maps-view .saga-maps-toolbar.is-compact .saga-maps-zoom-label { display: none; }
 .saga-maps-view .saga-maps-map-identity { display: flex; align-items: center; gap: var(--size-4-2); min-width: 0; max-width: 24rem; font-size: var(--font-ui-medium); font-weight: var(--font-semibold); }
 .saga-maps-view .saga-maps-map-identity > span:not(.saga-maps-icon):not(.saga-maps-badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saga-maps-view .saga-maps-map-identity .saga-maps-icon svg { width: 1.15rem; height: 1.15rem; }
@@ -4563,19 +4572,14 @@ button.saga-bs-row-more { flex: none; }
 /* Timeline's filter box (shared rules with .saga-et-filter), dimmed while the map is busy. */
 .saga-maps-view .saga-maps-select:has(select:disabled) { opacity: .5; }
 .saga-maps-view .saga-maps-select:has(select:disabled), .saga-maps-view .saga-maps-select select:disabled { cursor: default; }
-/* Regenerate and its layer menu share one accent split button. */
+/* The first control, what the map is made from, and its menu are one split button. Only the action has the accent; the arrow is a plain button flush against it. */
 .saga-maps-view .saga-maps-split { display: inline-flex; align-items: stretch; }
-.saga-maps-view .saga-maps-split > .saga-maps-button { border-start-end-radius: 0; border-end-end-radius: 0; }
-.saga-maps-view .saga-maps-regenerate-menu > summary { height: 100%; border-start-start-radius: 0; border-end-start-radius: 0; border-left-color: var(--text-on-accent); padding-inline: var(--size-2-3); }
-.saga-maps-view .saga-maps-regenerate-menu > summary > span:not(.saga-maps-icon),
-.saga-maps-view .saga-maps-regenerate-menu > summary::after,
-.saga-maps-view .saga-maps-message-control > summary > span:not(.saga-maps-icon),
+.saga-maps-view .saga-maps-split > .saga-maps-button:not(:only-child) { border-start-end-radius: 0; border-end-end-radius: 0; }
+.saga-maps-view .saga-maps-split-menu > summary::after,
 .saga-maps-view .saga-maps-message-control > summary::after { display: none; }
-.saga-maps-view .saga-maps-generation > .saga-maps-primary-action,
-.saga-maps-view .saga-maps-regenerate-menu > summary { background: var(--interactive-accent); color: var(--text-on-accent); }
-.saga-maps-view .saga-maps-generation > .saga-maps-primary-action:hover:not(:disabled),
-.saga-maps-view .saga-maps-regenerate-menu > summary:hover { background: var(--interactive-accent-hover); }
-.saga-maps-view .saga-maps-generation .saga-maps-icon { color: inherit; }
+.saga-maps-view .saga-maps-generation > .saga-maps-primary-action { background: var(--interactive-accent); color: var(--text-on-accent); }
+.saga-maps-view .saga-maps-generation > .saga-maps-primary-action:hover:not(:disabled) { background: var(--interactive-accent-hover); }
+.saga-maps-view .saga-maps-generation > .saga-maps-primary-action .saga-maps-icon { color: inherit; }
 .saga-maps-view .saga-maps-toolbar .saga-maps-icon-button { background: var(--interactive-normal); border-color: var(--background-modifier-border); }
 .saga-maps-view .saga-maps-message-control > summary { padding-inline: var(--size-2-3); }
 .saga-maps-view .saga-maps-message-control.is-warning .saga-maps-icon { color: var(--text-warning); }
@@ -4634,10 +4638,6 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-maps-layer-toggle::after { content: ""; width: 1em; margin-left: auto; }
 .saga-maps-view .saga-maps-layer-toggle.is-active::after { content: "\2713"; color: var(--text-accent); }
 .saga-maps-view .saga-maps-navigation { justify-content: flex-end; margin-left: auto; }
-@container (max-width: 100rem) {
-	.saga-maps-view .saga-maps-navigation > .saga-maps-button:not(.saga-maps-icon-button):has(> .saga-maps-icon) { padding: var(--size-2-2); }
-	.saga-maps-view .saga-maps-navigation > .saga-maps-button:not(.saga-maps-icon-button):has(> .saga-maps-icon) > span:not(.saga-maps-icon) { display: none; }
-}
 .saga-maps-view .saga-maps-layer-toggle { min-height: 28px; }
 .saga-maps-view .saga-maps-layer-toggle:not(.is-active) { color: var(--text-muted); background: transparent; }
 .saga-maps-view .saga-maps-layer-toggle.is-active { background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary)); }
@@ -4995,6 +4995,7 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-maps-surface-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--size-4-4); text-align: center; color: var(--text-muted); pointer-events: none; }
 .saga-maps-view .saga-maps-surface-empty h3 { margin: var(--size-4-3) 0 0; color: var(--text-normal); font-size: var(--font-ui-large); }
 .saga-maps-view .saga-maps-surface-empty p { max-width: 24rem; }
+.saga-maps-view .saga-maps-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--size-4-2); pointer-events: auto; }
 /* Existing procedural atlas stays vector/theme based; selection gets a clear accent ring. */
 .saga-maps-view .saga-map-feature { fill: var(--background-modifier-border); stroke: var(--text-muted); stroke-width: .001; }
 .saga-maps-view .saga-map-rivers { fill: none; stroke: var(--color-blue); }
@@ -5187,10 +5188,10 @@ button.saga-bs-row-more { flex: none; }
    their crowns, an orchard's in rows; the worn ground between town and field is a band of trodden earth along the built-up outline,
    half of it beneath the City's own ground. Land use as plain tones stands in for the plots where a plot would be finer than the
    screen can draw. */
-.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-close { stroke: #88a060; stroke-width: .6px; vector-effect: non-scaling-stroke; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-close-edge { fill: none; stroke: #88a060; stroke-width: .6px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-field-edge { display: none; }
 .saga-maps-view .saga-region-v2-surface .saga-map-urban:is(.saga-map-tree, .saga-map-tree-2) { stroke: #78a063; pointer-events: none; }
 .saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-orchard-tree { stroke: #5f8a4c; pointer-events: none; }
-.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-fringe { fill: #cdbd95; pointer-events: none; }
 /* Close up: fenced grazing and paddocks, and stones and tufts in rough grass and pasture (shown from their own resolutions). */
 .saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-paddock { fill: #b6b878; pointer-events: none; }
 .saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-fence { stroke: #7c6142; --saga-city-min-px: .7; pointer-events: none; }
@@ -5204,7 +5205,7 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-zone-garden { fill: #a6bb70; }
 /* How closely a leaf looks at a City's countryside (countrysideLevel): 0 shows land use as tones with the City's structural blocks and main
    streets, 1 every plot, hedge, lane and farm, 2 an orchard's trees as well. A level only shows and hides what is already mounted. */
-.saga-maps-view .saga-region-v2-surface[data-city-countryside="0"] .saga-map-urban:is(.saga-map-field, .saga-map-field-2, .saga-map-fallow, .saga-map-close, .saga-map-irrigated, .saga-map-terrace, .saga-map-garden, .saga-map-orchard, .saga-map-tree, .saga-map-tree-2, .saga-map-farm, .saga-map-hamlet, .saga-map-ford, .saga-map-lane, .saga-map-street) { display: none; }
+.saga-maps-view .saga-region-v2-surface[data-city-countryside="0"] .saga-map-urban:is(.saga-map-field-edge, .saga-map-close-edge, .saga-map-field, .saga-map-field-2, .saga-map-fallow, .saga-map-close, .saga-map-irrigated, .saga-map-terrace, .saga-map-garden, .saga-map-orchard, .saga-map-tree, .saga-map-tree-2, .saga-map-farm, .saga-map-hamlet, .saga-map-ford, .saga-map-lane, .saga-map-street) { display: none; }
 .saga-maps-view .saga-region-v2-surface:not([data-city-countryside="0"]) .saga-map-urban:is(.saga-map-zone-arable, .saga-map-zone-garden) { display: none; }
 .saga-maps-view .saga-region-v2-surface:not([data-city-countryside="2"]) .saga-map-urban.saga-map-orchard-tree { display: none; }
 .saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-irrigated, .saga-maps-view .saga-map-projection-fields > path.saga-map-projection-irrigated { fill: #a8c878; }
@@ -5217,12 +5218,7 @@ button.saga-bs-row-more { flex: none; }
 /* A ford: the stretch of a rural road that crosses a river, drawn broader and paler than the road it carries. */
 .saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ford { stroke: #d8c79c; stroke-linecap: butt; }
 .saga-maps-view .saga-region-v2-surface .saga-map-urban:is(.saga-map-farm, .saga-map-hamlet) { fill: var(--saga-map-urban-wall); fill-opacity: .8; }
-/* A countryside house mark close up: the half of its roof toward the light, and its ridge (shown with the farms and hamlets). */
-.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-house-lit { fill: #ffffff; fill-opacity: .16; pointer-events: none; }
-.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-house-ridge { stroke: rgba(40, 28, 18, .55); --saga-city-min-px: .6; pointer-events: none; }
-.saga-maps-view .saga-region-v2-surface[data-city-countryside="0"] .saga-map-urban:is(.saga-map-house-lit, .saga-map-house-ridge) { display: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban:is(.saga-map-farm, .saga-map-hamlet) { fill: #9a5f45; fill-opacity: 1; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
-.saga-maps-view .saga-city-surface:is([data-city-cartography="atlas"], [data-city-cartography="survey"]) .saga-map-urban:is(.saga-map-house-lit, .saga-map-house-ridge) { display: none; }
 .saga-maps-view .saga-map-projections .saga-map-projection > path, .saga-maps-view .saga-map-projection-fields > path { fill: none; stroke: none; stroke-linejoin: round; stroke-linecap: round; }
 /* A City's farmland on its Region (projection version 2): its furlongs in the inks its own map draws them with, on cleared ground, a
    mark for each hamlet and farmstead. They are confined to the Region's land, and its own rivers and lakes are drawn again above them
@@ -5248,10 +5244,40 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-map-projection-fabric path.saga-map-projection-block-1-0 { fill: #b77d64; }
 .saga-maps-view .saga-map-projection-fabric path.saga-map-projection-block-2-0 { fill: #bd9675; }
 .saga-maps-view .saga-map-projection-fabric path.saga-map-projection-block-3-0 { fill: #f1e3c2; stroke: #e6d7b5; }
+/* A City of the Desert theme keeps its earth tones on its Region (the view reads the theme from the City's own map). */
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="desert"] .saga-map-projection-fabric path.saga-map-projection-block-0-0 { fill: #bd9159; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="desert"] .saga-map-projection-fabric path.saga-map-projection-block-1-0 { fill: #b58750; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="desert"] .saga-map-projection-fabric path.saga-map-projection-block-2-0 { fill: #c9a26b; }
+/* A Chinese one is grey, its great buildings green. */
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="chinese"] .saga-map-projection-fabric path.saga-map-projection-block-0-0 { fill: #8b9090; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="chinese"] .saga-map-projection-fabric path.saga-map-projection-block-1-0 { fill: #7f8586; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="chinese"] .saga-map-projection-fabric path.saga-map-projection-block-2-0 { fill: #9d9c93; }
+/* A Fantasy one is slate blue behind white walls. */
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="fantasy"] .saga-map-projection-fabric path.saga-map-projection-block-0-0 { fill: #5f8398; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="fantasy"] .saga-map-projection-fabric path.saga-map-projection-block-1-0 { fill: #547789; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="fantasy"] .saga-map-projection-fabric path.saga-map-projection-block-2-0 { fill: #7a9596; }
+/* A Classical one is bright tile red on pale stone. */
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="classical"] .saga-map-projection-fabric path.saga-map-projection-block-0-0 { fill: #c4694a; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="classical"] .saga-map-projection-fabric path.saga-map-projection-block-1-0 { fill: #b85d40; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="classical"] .saga-map-projection-fabric path.saga-map-projection-block-2-0 { fill: #d08562; }
+/* A Norse one is tarred brown and silver-grey, on ground pale enough to stand out in woods. */
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="norse"] .saga-map-projection-fabric path.saga-map-projection-block-0-0 { fill: #6b5240; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="norse"] .saga-map-projection-fabric path.saga-map-projection-block-1-0 { fill: #a5a299; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="norse"] .saga-map-projection-fabric path.saga-map-projection-block-2-0 { fill: #86684c; }
 .saga-maps-view .saga-map-projections .saga-map-projection[data-fabric="near"] path.saga-map-projection-street { stroke: #fff3d9; stroke-width: 4px; }
 .saga-maps-view .saga-map-projections .saga-map-projection[data-fabric="near"] path.saga-map-projection-secondary { stroke: #f2e8cd; stroke-opacity: .7; stroke-width: 1px; }
 .saga-maps-view .saga-map-projections .saga-map-projection[data-fabric="near"] path.saga-map-projection-wall { stroke: #5c564e; stroke-width: 4px; }
 .saga-maps-view .saga-map-projections .saga-map-projection[data-fabric="near"] path.saga-map-projection-landmark { stroke: #6b6f76; stroke-width: 4px; stroke-linecap: square; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="desert"][data-fabric="near"] path.saga-map-projection-wall { stroke: #7d5730; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="desert"][data-fabric="near"] path.saga-map-projection-landmark { stroke: #4f8a8f; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="chinese"][data-fabric="near"] path.saga-map-projection-wall { stroke: #474b4c; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="chinese"][data-fabric="near"] path.saga-map-projection-landmark { stroke: #4b8264; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="fantasy"][data-fabric="near"] path.saga-map-projection-wall { stroke: #5d6a72; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="fantasy"][data-fabric="near"] path.saga-map-projection-landmark { stroke: #f0ead6; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="classical"][data-fabric="near"] path.saga-map-projection-wall { stroke: #7a6a50; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="classical"][data-fabric="near"] path.saga-map-projection-landmark { stroke: #fbf4e2; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="norse"][data-fabric="near"] path.saga-map-projection-wall { stroke: #4e3925; }
+.saga-maps-view .saga-map-projections .saga-map-projection[data-city-theme="norse"][data-fabric="near"] path.saga-map-projection-landmark { stroke: #f0e2c0; }
 .saga-maps-view .saga-map-projections .saga-map-projection path.saga-map-projection-street { stroke: var(--saga-map-urban-way); stroke-width: 1.4px; }
 .saga-maps-view .saga-map-projections .saga-map-projection path.saga-map-projection-wall { stroke: var(--saga-map-urban-wall); stroke-width: 1.8px; }
 .saga-maps-view .saga-map-projections .saga-map-projection path.saga-map-projection-landmark { stroke: #b99a4a; stroke-width: 4px; }
@@ -5423,20 +5449,23 @@ button.saga-bs-row-more { flex: none; }
 	box-sizing: border-box; height: var(--saga-maps-control-size); min-height: var(--saga-maps-control-size);
 	padding-block: 0; font-size: var(--font-ui-small); line-height: var(--line-height-tight);
 }
-.saga-maps-view .saga-maps-toolbar .saga-maps-icon-button:not(.saga-maps-popup-body *) { width: var(--saga-maps-control-size); }
+.saga-maps-view .saga-maps-toolbar .saga-maps-button:not(.saga-maps-popup-body *),
+.saga-maps-view .saga-maps-toolbar .saga-maps-message-control > summary { justify-content: center; width: var(--saga-maps-control-size); padding-inline: 0; }
+/* The first control alone keeps its label, at every width. */
+.saga-maps-view .saga-maps-toolbar .saga-maps-button.saga-maps-main-action { width: auto; padding-inline: var(--size-4-2); }
+.saga-maps-view .saga-maps-toolbar .saga-maps-button.saga-maps-main-action > span:not(.saga-maps-icon) { display: inline; }
+.saga-maps-view .saga-maps-toolbar .saga-maps-popover > summary { gap: var(--size-2-1); padding-inline: var(--size-2-2); }
+.saga-maps-view .saga-maps-toolbar .saga-maps-split-menu > summary { justify-content: center; width: 24px; padding-inline: 0; border-inline-start: 0; border-start-start-radius: 0; border-end-start-radius: 0; }
+/* In px: at the size of the interface text an icon outgrew its button. */
+.saga-maps-view .saga-maps-toolbar .saga-maps-icon:not(.saga-maps-popup-body *) svg { width: 18px; height: 18px; }
+.saga-maps-view .saga-maps-toolbar .saga-maps-split-menu > summary > .saga-maps-icon svg { width: 14px; height: 14px; }
 .saga-maps-view .saga-maps-toolbar .saga-maps-zoom .saga-maps-button { height: 100%; min-height: 0; border-radius: 0; }
 .saga-maps-view .saga-maps-toolbar .saga-maps-zoom { padding: 0; }
-@container (max-width: 100rem) {
-	.saga-maps-view .saga-maps-toolbar .saga-maps-collapsible > span:not(.saga-maps-icon) { display: none; }
-	.saga-maps-view .saga-maps-toolbar .saga-maps-collapsible { min-width: 30px; padding-inline: var(--size-2-3); }
-	.saga-maps-view .saga-maps-toolbar { column-gap: var(--size-4-1); }
-}
 @container (max-width: 44rem) {
 	.saga-maps-view .saga-maps-generation-settings .saga-maps-save-form { grid-template-columns: minmax(0, 1fr) 8em; }
 	.saga-maps-view .saga-maps-generation-settings .saga-maps-save-form > .saga-maps-seed:nth-of-type(odd) > :is(input, select) { margin-right: 0; width: 100%; }
 }
 @container (max-width: 40rem) {
-	.saga-maps-view .saga-maps-navigation { margin-left: 0; justify-content: flex-start; }
 	.saga-maps-view .saga-maps-list-filters { flex: 1 1 100%; margin-left: 0; }
 	.saga-maps-view .saga-maps-list-filters .saga-maps-search { max-width: none; }
 	.saga-maps-view .saga-maps-timeline-scrub > .saga-maps-button > span:not(.saga-maps-icon) { display: none; }
@@ -5739,6 +5768,10 @@ button.saga-bs-row-more { flex: none; }
 /* Way surfaces by prosperity (maps-city-structure-art.ts): flagstone, cobbles, gravel and beaten earth. */
 .saga-maps-view .saga-region-v2-surface .saga-map-surface-flag { stroke: #eee6d3; }
 .saga-maps-view .saga-region-v2-surface .saga-map-surface-cobble { stroke: #d4ccbc; }
+.saga-maps-view .saga-region-v2-surface .saga-map-surface-slab { stroke: #d3cbb9; }
+.saga-maps-view .saga-region-v2-surface .saga-map-surface-pale { stroke: #e2ddd0; }
+.saga-maps-view .saga-region-v2-surface .saga-map-surface-paved { stroke: #e4dac4; }
+.saga-maps-view .saga-region-v2-surface .saga-map-surface-logs { stroke: #dfd1b3; }
 .saga-maps-view .saga-region-v2-surface .saga-map-surface-gravel { stroke: #ddcfb1; }
 .saga-maps-view .saga-region-v2-surface .saga-map-surface-dirt { stroke: #c9b189; }
 .saga-maps-view .saga-region-v2-surface .saga-map-fabric-edge { fill: none; stroke: rgba(48, 34, 24, .55); }
@@ -5748,12 +5781,6 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-city-raster-tile { width: 100%; height: 100%; display: block; }
 .saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-rural, .saga-map-structure-bridge, .saga-map-structure-wall) { fill: none; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; stroke-linecap: round; }
 
-.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay { fill: none; stroke: #8e8577; stroke-width: var(--saga-map-stroke); }
-.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay-edge { display: none; fill: none; stroke: #6c6457; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-quay-edge { display: inline; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-quay { stroke: #bab19f; --saga-city-texture: stone; --saga-city-texture-alpha: .75; }
-.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-quay-edge { display: inline; stroke: #7d6c55; }
-.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-quay { stroke: #ebe2cd; }
 .saga-maps-view .saga-region-v2-surface .saga-map-municipal { fill: none; stroke: #897d66; stroke-width: 1px; stroke-dasharray: 4px 3px; vector-effect: non-scaling-stroke; }
 /* A Village map (maps-village-presentation.ts): cleared ground, commons and open fields, tofts and crofts, ways and roofs,
    in the inks the Village Lab draws the same derived fabric with. Map paper colours, as a City's; nothing is a hit target. */
@@ -6021,8 +6048,6 @@ button.saga-bs-row-more { flex: none; }
 /* A square's stone kerb close up (Illustrated only): the square's outline, clipped to it. */
 .saga-maps-view .saga-region-v2-surface .saga-map-structure-kerb { display: none; fill: none; stroke: #b5a88f; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-kerb { display: inline; --saga-city-texture: stone; --saga-city-texture-alpha: .7; }
-.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-walk { fill: none; stroke: #8b8273; stroke-width: var(--saga-map-stroke); stroke-linecap: round; stroke-linejoin: round; }
-.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-tower, .saga-map-structure-gate) { stroke: #2f2a24; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; }
 
 /* Illustrated cartography (the default): a warm premodern map after the owner's mockup. Saturated tile roofs, varied
    coverings, deep woods and a patchwork of fields; paving for the wealthy, earth and thatch for the poor. */
@@ -6051,7 +6076,8 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-field { fill: #cfc062; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-field-2 { fill: #aec15c; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-fallow { fill: #c0a46c; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-close { fill: #a7bf5f; stroke: #6f8c3c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-close { fill: #a7bf5f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-close-edge { stroke: #6f8c3c; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-meadow { fill: #94bb5c; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-pasture { fill: #a9c26c; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-garden { fill: #9fb956; }
@@ -6060,20 +6086,9 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-zone-garden { fill: #96b356; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban:is(.saga-map-tree, .saga-map-tree-2) { stroke: #4f7d33; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-orchard-tree { stroke: #4b7530; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-fringe { fill: #d5c497; --saga-city-texture: speckle; --saga-city-texture-alpha: .6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-paddock { fill: #b4b46f; --saga-city-texture: grass; --saga-city-texture-alpha: .5; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-rural-road { stroke: #d8c08c; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-ground { fill: #e6d9bb; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-block { fill: #d3c4a3; stroke: #9a8668; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-space { fill: #efe3c4; stroke: #a8936b; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-wall { stroke: #4a443d; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #6c645a; stroke: #3a352f; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-wall-walk { stroke: #9c9384; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-casing-bridge { display: inline; stroke: #7f7566; --saga-city-width-scale: 1.3; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-flag { stroke: #f1e8d3; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-cobble { stroke: #e0d4bb; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-gravel { stroke: #e4d3ac; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-dirt { stroke: #cfb083; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-roof-terracotta-0 { fill: #d8714c; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-roof-terracotta-1 { fill: #be5838; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-roof-terracotta-2 { fill: #93402a; }
@@ -6101,18 +6116,20 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-mountain { --saga-map-fill: #ddd4bf; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-alpine-meadow, .saga-map-steppe, .saga-map-scrubland) { --saga-map-fill: #e4e0c4; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-cleared, .saga-map-zone-arable) { fill: #ece5c9; }
-.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-field, .saga-map-field-2, .saga-map-fallow, .saga-map-terrace, .saga-map-irrigated) { fill: #ebe2bf; stroke: #c9b98c; stroke-width: .5px; vector-effect: non-scaling-stroke; }
-.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-close, .saga-map-meadow, .saga-map-pasture, .saga-map-garden, .saga-map-zone-garden) { fill: #e0e6c6; stroke: #a9b78e; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-field, .saga-map-field-2, .saga-map-fallow, .saga-map-terrace, .saga-map-irrigated) { fill: #ebe2bf; }
+.saga-maps-view .saga-city-surface:is([data-city-cartography="atlas"], [data-city-cartography="survey"]) .saga-map-urban.saga-map-field-edge { display: inline; fill: none; stroke: #c9b98c; stroke-width: .5px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-close, .saga-map-meadow, .saga-map-pasture, .saga-map-garden, .saga-map-zone-garden) { fill: #e0e6c6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-close-edge { stroke: #a9b78e; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-orchard { fill: #d3dfb8; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-tree, .saga-map-tree-2, .saga-map-orchard-tree) { stroke: #8fa87a; }
-.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-fringe, .saga-map-paddock, .saga-map-fence-post, .saga-map-tuft, .saga-map-field-stone-shade, .saga-map-field-stone, .saga-map-field-stone-light) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban:is(.saga-map-paddock, .saga-map-fence-post, .saga-map-tuft, .saga-map-field-stone-shade, .saga-map-field-stone, .saga-map-field-stone-light) { display: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-fence { stroke: #b8a684; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-rural-road { stroke: #a08a66; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-ground { fill: #f6efdd; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-block { fill: #e9dcc0; stroke: #b19d7c; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-space { fill: #fbf6e8; stroke: #9c8a6a; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-precinct { fill: #ebe0c8; stroke: #8c7a59; }
-.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-surface-flag, .saga-map-surface-cobble, .saga-map-surface-gravel, .saga-map-surface-dirt, .saga-map-structure-street, .saga-map-structure-lane) { stroke: #fffaf0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-surface-flag, .saga-map-surface-slab, .saga-map-surface-pale, .saga-map-surface-paved, .saga-map-surface-logs, .saga-map-surface-cobble, .saga-map-surface-gravel, .saga-map-surface-dirt, .saga-map-structure-street, .saga-map-structure-lane) { stroke: #fffaf0; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-bridge) { stroke: #fff4d6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] [class*=saga-map-structure-casing-] { display: inline; stroke: #7d6c55; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-casing-lane { stroke: #a99878; }
@@ -6139,9 +6156,10 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-woodland, .saga-map-broadleaf-forest, .saga-map-conifer-forest) { --saga-map-fill: #dfe5d6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-cartography:is(.saga-map-canopy, .saga-map-grass, .saga-map-scrub, .saga-map-reed) { fill: none !important; stroke: #8f9c82 !important; stroke-width: .0003 !important; opacity: .5 !important; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-cleared, .saga-map-zone-arable, .saga-map-zone-garden) { fill: #f5f3ec; }
-.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-field, .saga-map-field-2, .saga-map-fallow, .saga-map-close, .saga-map-meadow, .saga-map-pasture, .saga-map-garden, .saga-map-orchard, .saga-map-terrace, .saga-map-irrigated) { fill: #fbfaf5; stroke: #b4ad9c; stroke-width: .5px; vector-effect: non-scaling-stroke; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-field, .saga-map-field-2, .saga-map-fallow, .saga-map-close, .saga-map-meadow, .saga-map-pasture, .saga-map-garden, .saga-map-orchard, .saga-map-terrace, .saga-map-irrigated) { fill: #fbfaf5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-field-edge, .saga-map-close-edge) { stroke: #b4ad9c; stroke-width: .5px; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-tree, .saga-map-tree-2, .saga-map-orchard-tree) { stroke: #b9c4ab; }
-.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-fringe, .saga-map-paddock, .saga-map-fence-post, .saga-map-tuft, .saga-map-field-stone-shade, .saga-map-field-stone, .saga-map-field-stone-light) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-paddock, .saga-map-fence-post, .saga-map-tuft, .saga-map-field-stone-shade, .saga-map-field-stone, .saga-map-field-stone-light) { display: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban.saga-map-fence { stroke: #b4ad9c; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban.saga-map-rural-road { stroke: #b8b0a0; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-farm, .saga-map-hamlet) { fill: #4f4a44; }
@@ -6149,13 +6167,12 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-block { fill: #f1eee6; stroke: #6f685d; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-space { fill: #ffffff; stroke: #6f685d; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-precinct { fill: #ece8de; stroke: #4f4a44; }
-.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-surface-flag, .saga-map-surface-cobble, .saga-map-surface-gravel, .saga-map-surface-dirt, .saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-bridge) { stroke: #ffffff; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-surface-flag, .saga-map-surface-slab, .saga-map-surface-pale, .saga-map-surface-paved, .saga-map-surface-logs, .saga-map-surface-cobble, .saga-map-surface-gravel, .saga-map-surface-dirt, .saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-bridge) { stroke: #ffffff; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] [class*=saga-map-structure-casing-] { display: inline; stroke: #6f685d; --saga-city-width-scale: 1.16; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-structure-casing-main, .saga-map-structure-casing-road, .saga-map-structure-casing-bridge) { --saga-city-min-px: 2.4; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-wall { stroke: #26231f; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #f4f2ec; stroke: #26231f; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-wall-walk { stroke: #f4f2ec; }
-.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-quay { stroke: #4f4a44; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-plan { fill: #5e574e; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-plan-minor { fill: #9a9184; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-plan-landmark { fill: #2c2824; }
@@ -6182,10 +6199,135 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-region-v2-surface .saga-map-fabric-stall-ridge { fill: none; stroke: rgba(60, 40, 25, .4); }
 .saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-dark { fill: rgba(22, 46, 12, .42); stroke: none; }
 .saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-light { fill: rgba(176, 214, 110, .5); stroke: none; }
-.saga-maps-view .saga-region-v2-surface .saga-map-structure-gate-passage { fill: #efe4cb; stroke: none; }
-/* Where a wall crosses a stream or river: the arches the water runs through, in the river's own colour. */
-.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-arch { fill: var(--color-blue); stroke: none; }
-.saga-maps-view .saga-region-v2-surface .saga-map-structure-tower-top { fill: #8b8273; stroke: none; stroke-width: var(--saga-map-stroke); }
+/* Houses close up: what encloses their yards, kitchen beds, and what tells one roof from the next. The washes, dormers and patches
+   are translucent, so one ink serves every roof covering. */
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-bed-soil { fill: #8d7350; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-shade { fill: none; stroke: rgba(48, 38, 26, .46); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-wall { fill: none; stroke: #b5a990; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-pale { fill: none; stroke: #7d6040; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-post { fill: #5e4630; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hedge-leaf { fill: #5f8a3a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-weather-warm { fill: rgba(214, 128, 52, .16); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-weather-cool { fill: rgba(62, 74, 70, .17); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-patch-light { fill: rgba(255, 226, 184, .24); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-patch-dark { fill: rgba(44, 24, 14, .24); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-shade { fill: rgba(38, 24, 18, .36); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gallery { fill: #8b6a47; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gallery-post { fill: none; stroke: rgba(52, 34, 20, .75); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-parapet { fill: none; stroke: #cdbfa3; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-parapet-step { fill: none; stroke: rgba(72, 58, 42, .7); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dormer-shade { fill: rgba(34, 20, 14, .3); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dormer-0 { fill: rgba(255, 226, 190, .3); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dormer-1 { fill: rgba(255, 232, 200, .14); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dormer-2 { fill: rgba(40, 20, 12, .3); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dormer-face { fill: none; stroke: rgba(46, 30, 20, .8); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dormer-face-fill { fill: #6a5846; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-chimney-shade { fill: rgba(34, 22, 14, .34); stroke: none; }
+/* A City's drawn structure close up (maps-city-structure-art.ts, maps-city-defence-art.ts, maps-city-water-art.ts): the verges of
+   its ways, bridges, quays and defences. Shared shapes first; each cartographic style then gives them its inks. */
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-verge, .saga-map-structure-verge-worn, .saga-map-structure-alley, .saga-map-structure-tail, .saga-map-structure-margin) { fill: none; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; stroke-linecap: round; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-verge { stroke: #e9dfc7; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-verge-worn { display: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-alley { stroke: #e0d3b6; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-quay, .saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-quay-coping, .saga-map-structure-bridge, .saga-map-structure-bridge-parapet, .saga-map-structure-bridge-rail, .saga-map-structure-bridge-plank, .saga-map-structure-quay-steps, .saga-map-structure-wall-grate, .saga-map-structure-cap-line) { fill: none; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; stroke-linecap: butt; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay { stroke: #cfc5b0; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay-edge { stroke: #6c6457; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay-face { stroke: #6c6457; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay-apron { fill: #cfc5b0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay-coping { stroke: #e6decb; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay-steps { stroke: #6c6457; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-quay-post { fill: #4a3a2a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-quay-shadow, .saga-map-structure-bridge-shadow, .saga-map-structure-defence-shadow) { fill: rgba(40, 32, 24, .32); stroke: none; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier) { fill: #a59b89; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-bridge-body { stroke: #5d5548; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-bridge-arch { fill: #2f3b3d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-bridge-parapet { stroke: #d6ccb8; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-bridge-timber { fill: #a37c52; stroke: #5b412a; stroke-width: var(--saga-map-stroke); }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-bridge-post { fill: #4e3b2a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-bridge-plank { stroke: rgba(70, 46, 26, .55); }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-bridge-rail { stroke: #6d4d31; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall { stroke-linecap: butt; stroke-linejoin: miter; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-wall-walk, .saga-map-structure-wall-parapet, .saga-map-structure-wall-merlon) { fill: none; stroke-width: var(--saga-map-stroke); stroke-linecap: butt; stroke-linejoin: miter; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-walk { stroke: #b9ae9a; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-parapet { stroke: #857b6b; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-merlon { stroke: #ded4c0; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-tower, .saga-map-structure-gate, .saga-map-structure-gate-house, .saga-map-structure-wall-arch) { stroke: #2f2a24; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-arch { fill: #a59b89; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-mouth { fill: #27343a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-grate { stroke: #8d9499; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-gate-passage { fill: #d9cdb2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-gate-mouth { fill: #2d2620; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-gate-house { fill: #8b8273; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-tower-top { fill: #a89d8a; stroke: #6c6355; stroke-width: var(--saga-map-stroke); }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-tower-merlon { fill: #ded4c0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-cap-slate-0, .saga-map-structure-cap-tile-0) { fill: #959ba1; stroke: none; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-cap-slate-1, .saga-map-structure-cap-tile-1) { fill: #7a8087; stroke: none; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-cap-slate-2, .saga-map-structure-cap-tile-2) { fill: #5d6268; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-line { stroke: rgba(38, 30, 24, .6); }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-main, .saga-map-structure-road) { --saga-city-min-px: 2; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-casing-main, .saga-map-structure-casing-road) { --saga-city-min-px: 3.4; }
+/* Illustrated: streets read by what they are paved with and how they are edged. A main street is pale dressed stone between dark
+   kerbs, a street greyer setts between thinner ones, a lane trodden gravel or earth, an alley little more than the ground of its
+   yards; that ground is darker than any of them, so the network stands out from afar. */
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-ground { fill: #bda67c; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-block { fill: #bfa981; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-precinct { --saga-city-texture: speckle; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-gate-passage { fill: #dccfb4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-tower-top { fill: #b3a894; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-verge { stroke: #b79f73; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-verge-worn { display: inline; stroke: #a5a262; stroke-opacity: .75; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-casing-main, .saga-map-structure-casing-road) { display: inline; stroke: #77694f; --saga-city-width-scale: 1.13; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-casing-street { display: inline; stroke: #8a7a5d; --saga-city-width-scale: 1.13; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-casing-lane { display: inline; stroke: #a08b64; --saga-city-width-scale: 1.12; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-bridge, .saga-map-structure-margin).saga-map-surface-flag { stroke: #eee5d0; --saga-city-texture: flag; --saga-city-texture-alpha: .7; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-bridge, .saga-map-structure-margin).saga-map-surface-cobble { stroke: #e2d7bf; --saga-city-texture: cobble; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-bridge, .saga-map-structure-margin).saga-map-surface-gravel { stroke: #e2cfa4; --saga-city-texture: grain; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-alley, .saga-map-structure-bridge).saga-map-surface-cobble { stroke: #cdc3ae; --saga-city-texture: cobble; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-alley, .saga-map-structure-bridge).saga-map-surface-gravel { stroke: #d5c192; --saga-city-texture: grain; --saga-city-texture-alpha: .6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-alley, .saga-map-structure-bridge, .saga-map-structure-main, .saga-map-structure-road).saga-map-surface-dirt { stroke: #cbac78; --saga-city-texture: grain; --saga-city-texture-alpha: .65; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-lane { stroke-opacity: .92; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-alley { stroke-opacity: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] { --saga-map-shallows: #76adb9; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-bridge:is(.saga-map-surface-flag, .saga-map-surface-cobble) { stroke: #cbc1ac; --saga-city-texture: cobble; --saga-city-texture-alpha: .6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-ground-court, .saga-map-fabric-yard-court) { fill: #c6baa0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-tail { stroke: #bfa274; --saga-city-texture: grain; --saga-city-texture-alpha: .6; }
+/* Wet ground beside a stream is damp grass, not a pale sheet. */
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-marsh, .saga-map-bog) { --saga-map-fill: #8fa671; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-quay, .saga-map-structure-quay-apron) { --saga-city-texture: flag; --saga-city-texture-alpha: .8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-quay { stroke: #c9c0ac; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-quay-apron { fill: #c9c0ac; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face) { stroke: #6f6655; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-wall { stroke: #4f483e; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-wall-walk, .saga-map-structure-bridge-body, .saga-map-structure-wall-arch) { --saga-city-texture: stone; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-wall-walk { stroke: #bdb19b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #978c7a; stroke: #3a352f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-cap-tile-0 { fill: #cf6b4a; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-cap-tile-1 { fill: #b25338; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-cap-tile-2 { fill: #873b29; }
+/* Atlas and Survey draw the same works flat: outlines and masses, without shadow, battlements or masonry. */
+:is(.saga-maps-view .saga-city-surface[data-city-cartography="atlas"], .saga-maps-view .saga-city-surface[data-city-cartography="survey"]) :is(.saga-map-structure-defence-shadow, .saga-map-structure-bridge-shadow, .saga-map-structure-quay-shadow, .saga-map-structure-wall-parapet, .saga-map-structure-wall-merlon, .saga-map-structure-tower-merlon, .saga-map-structure-quay-post, .saga-map-structure-quay-coping, .saga-map-structure-wall-grate, .saga-map-structure-bridge-plank, .saga-map-structure-bridge-post, .saga-map-structure-gate-mouth) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-structure-verge, .saga-map-structure-alley) { stroke: #f6efdd; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-alley { stroke: #fffaf0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-structure-quay, .saga-map-structure-bridge) { stroke: #ebe2cd; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-quay-apron { fill: #ebe2cd; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-bridge-parapet, .saga-map-structure-bridge-rail) { stroke: #7d6c55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier, .saga-map-structure-bridge-timber) { fill: #d9cbae; stroke: #5f5240; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-structure-bridge-arch, .saga-map-structure-wall-mouth) { fill: #6c9fb5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-gate-house { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-wall-arch { fill: #2d2924; stroke: #2d2924; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] { --saga-map-bank: #c3cda6; --saga-map-bank-edge: #6f8f97; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] { --saga-map-bank: #e3e9dc; --saga-map-bank-edge: #8aa3a9; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is([class*=saga-map-structure-cap-], .saga-map-structure-tower-top) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-verge { stroke: #fcfbf7; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-alley { stroke: #ffffff; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-quay { stroke: #ffffff; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-quay-apron { fill: #ffffff; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-quay-steps, .saga-map-structure-bridge-parapet, .saga-map-structure-bridge-rail) { stroke: #6f685d; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier, .saga-map-structure-bridge-timber) { fill: #f4f2ec; stroke: #26231f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-structure-bridge-arch, .saga-map-structure-wall-mouth) { fill: #8fb1bd; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-structure-gate-house, .saga-map-structure-wall-arch, .saga-map-structure-tower-top) { fill: #f4f2ec; stroke: #26231f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is([class*=saga-map-structure-cap-slate], [class*=saga-map-structure-cap-tile]) { display: none; }
+
 /* Close-up props, landmark detail and waterfronts (drawn where a style asks for them): goods, steps, gates, stones and tufts; a
    cloister's garth and walk, a churchyard wall, a crossing tower, a keep's platform; quay coping, faces and posts, cranes and boats. */
 .saga-maps-view .saga-region-v2-surface .saga-map-fabric-garth { fill: #8fb058; stroke: none; }
@@ -6243,17 +6385,770 @@ button.saga-bs-row-more { flex: none; }
 
 /* Illustrated close-up textures (maps-city-textures.ts): subtle grain on ground, ways, gardens, grass, fields, woods and roofs,
    fading in from about one pixel per metre. A texture shades its ink's own colour; it is never drawn from afar. */
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-ground, .saga-map-structure-block, .saga-map-structure-precinct) { --saga-city-texture: speckle; --saga-city-texture-alpha: .55; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-space { --saga-city-texture: flag; --saga-city-texture-alpha: .4; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-flag { --saga-city-texture: flag; --saga-city-texture-alpha: .6; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-cobble { --saga-city-texture: cobble; --saga-city-texture-alpha: .6; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-surface-gravel, .saga-map-surface-dirt, .saga-map-structure-gate-passage) { --saga-city-texture: speckle; --saga-city-texture-alpha: .6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-ground-court, .saga-map-fabric-yard-court) { --saga-city-texture: flag; --saga-city-texture-alpha: .45; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-ground-earth, .saga-map-fabric-yard-earth, .saga-map-fabric-ground-yard, .saga-map-fabric-yard-beds, .saga-map-fabric-ground-scrub, .saga-map-fabric-ground-spoil, .saga-map-fabric-ground-quarry) { --saga-city-texture: speckle; --saga-city-texture-alpha: .6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-ground-garden, .saga-map-fabric-yard-garden, .saga-map-fabric-ground-green) { --saga-city-texture: grass; --saga-city-texture-alpha: .75; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-tree-0, .saga-map-fabric-tree-1, .saga-map-fabric-tree-2) { --saga-city-texture: leaf; --saga-city-texture-alpha: .6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] [class*=saga-map-fabric-roof-] { --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-deck, .saga-map-fabric-boat-deck) { --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+/* The Desert theme of a City (fabric-desert.js): roofs of mud brick, clay, plaster and lime wash in three tones, the last also from afar; courts and pools;
+   what stands and lies on a flat roof; domes, kilns, dye vats, cloth and palms. */
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mudbrick-0 { fill: #ddb98c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mudbrick-1 { fill: #b98c5b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mudbrick-2 { fill: #93683f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-clay-0 { fill: #e6c79a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-clay-1 { fill: #c99f69; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-clay-2 { fill: #a07647; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-plaster-0 { fill: #f0dbb4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-plaster-1 { fill: #d9bb87; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-plaster-2 { fill: #b08c5a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-limewash-0 { fill: #f8eed4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-limewash-1 { fill: #e6d3ab; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-limewash-2 { fill: #bfa277; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-upper-mudbrick { fill: #cda474; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-upper-clay { fill: #dbb684; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-upper-plaster { fill: #e8cfa2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-upper-limewash { fill: #f3e7ca; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ground-packed { fill: #bfa070; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-ground-packed { --saga-city-texture: speckle; --saga-city-texture-alpha: .35; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-ground-packed { fill: #f1e7d0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-ground-packed { fill: #fbfaf6; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-mud { fill: none; stroke: #d3ab77; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-court-floor { fill: #dccba4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pool-rim { fill: #efe3c6; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pool { fill: #5f9fa8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pool-light { fill: rgba(214, 238, 236, .4); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mat-0 { fill: #a4503c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mat-1 { fill: #c98a3a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mat-2 { fill: #5c6f7d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-jar { fill: #9a5a3a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-upper-shade { fill: rgba(64, 38, 20, .4); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-door { fill: #5b3a24; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-shade { fill: rgba(64, 38, 20, .4); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-base { fill: #a88356; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-0 { fill: #cdb183; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-1 { fill: #e6d2a8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-2 { fill: #f8eed3; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-tile-0 { fill: #3f7f86; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-tile-1 { fill: #5fa3a6; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-tile-2 { fill: #a8d3cf; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-kiln { fill: #a3683f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-kiln-mouth { fill: #33231a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vat-rim { fill: #b08e62; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vat-0 { fill: #8d2f33; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vat-1 { fill: #3b5688; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vat-2 { fill: #cf9a34; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vat-3 { fill: #5d7043; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vine { fill: #5f7f3a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cloth-shade { fill: rgba(64, 38, 20, .32); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cloth-0 { fill: #b8533a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cloth-1 { fill: #ecdfbf; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cloth-2 { fill: #4d6f95; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cloth-3 { fill: #d2a14a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cloth-4 { fill: #7d8f5a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-3 { fill: #5b7038; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-palm-light { fill: #849a50; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-palm-heart { fill: #6f5a34; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-flat-joint { fill: none; stroke: rgba(88, 56, 30, .45); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-flat-shade { fill: rgba(82, 50, 26, .3); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-upper-floor { fill: rgba(150, 100, 52, .16); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-upper-edge { fill: none; stroke: rgba(72, 44, 24, .6); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-court-line { fill: none; stroke: rgba(112, 82, 50, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pergola { fill: none; stroke: #7a5636; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cloth-fold { fill: none; stroke: rgba(70, 40, 24, .28); }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-upper-mudbrick, .saga-map-fabric-upper-clay, .saga-map-fabric-upper-plaster, .saga-map-fabric-upper-limewash) { --saga-city-texture: grain; --saga-city-texture-alpha: .45; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-court-floor { --saga-city-texture: flag; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-mudbrick-1 { fill: #c9a377; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-clay-1 { fill: #d3b286; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-plaster-1 { fill: #ddc398; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-limewash-1 { fill: #e6d6b2; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-tree-3 { fill: #8daa76; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-pool, .saga-map-fabric-pool-rim) { fill: #a9cbd6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-tree-3 { fill: #c3cdb5; }
+/* The Chinese theme of a City (fabric-chinese.js): grey clay tiles, new, weathered and dark, and the same under green glazed ridges; hollow slopes, rows of tiles, ridges,
+   eaves and fire walls; whitewashed walls under tiles, brick courts, terraces and garden ponds; signs, lanterns and drying cloth; pines and bamboo; and streets of long grey stones. */
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-margin).saga-map-surface-slab { stroke: #d3cbb9; --saga-city-texture: flag; --saga-city-texture-alpha: .8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-alley, .saga-map-structure-bridge).saga-map-surface-slab { stroke: #c6bda9; --saga-city-texture: flag; --saga-city-texture-alpha: .7; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greytile-0 { fill: #969b9b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greytile-1 { fill: #757b7c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greytile-2 { fill: #545a5c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-oldtile-0 { fill: #a19d8f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-oldtile-1 { fill: #827e71; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-oldtile-2 { fill: #5f5c52; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-darktile-0 { fill: #7f868b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-darktile-1 { fill: #61686d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-darktile-2 { fill: #444a4f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-trimmed-0 { fill: #90989a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-trimmed-1 { fill: #6f7776; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-trimmed-2 { fill: #4e5655; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-lift { fill: rgba(236, 238, 230, .13); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-hollow { fill: rgba(22, 24, 26, .3); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tier-shade { fill: rgba(20, 22, 24, .42); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tile-row { fill: none; stroke: rgba(26, 29, 31, .34); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-eave { fill: none; stroke: rgba(208, 210, 200, .62); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-eave-glaze { fill: none; stroke: #4e8f6d; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fire-wall { fill: none; stroke: #eae4d6; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fire-coping { fill: none; stroke: #63686a; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-shade { fill: none; stroke: rgba(22, 24, 26, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-verge { fill: none; stroke: #b9bbb3; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-cap { fill: none; stroke: #cfd0c7; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-straw { fill: none; stroke: #dcc88f; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-glaze { fill: none; stroke: #5aa37c; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-end { fill: #dcdcd2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-end-glaze { fill: #7cc09a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-coped { fill: none; stroke: #ebe5d7; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-coping { fill: none; stroke: #72777a; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-court-brick { fill: #b9b5a9; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-garden-lawn { fill: #93a65e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-garden-pond { fill: #5b94a0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pond-light { fill: rgba(176, 214, 210, .28); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pond-rim { fill: none; stroke: #8f8b7c; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-terrace { fill: #d8d3c5; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-terrace-edge { fill: none; stroke: rgba(84, 80, 70, .55); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pillar-red { fill: #b0382a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pillar-dark { fill: #4a2e22; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rack-pole { fill: none; stroke: #6b4c30; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sign-shade { fill: rgba(38, 28, 20, .36); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sign-0 { fill: #b23327; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sign-1 { fill: #2f2a28; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sign-2 { fill: #c79a3c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sign-face { fill: rgba(246, 222, 150, .85); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-lantern { fill: #c93a2a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-lantern-light { fill: #f0a35c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-burner { fill: #4b4a45; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-burner-top { fill: #8a8778; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pine-dark { fill: #2c4a34; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pine { fill: #426a45; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pine-light { fill: #6b9160; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-4 { fill: #7d9c48; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-bamboo-light { fill: #a9c166; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-court-brick { --saga-city-texture: flag; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-garden-lawn { --saga-city-texture: grass; --saga-city-texture-alpha: .75; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-terrace { --saga-city-texture: stone; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-greytile-1 { fill: #9da2a2; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-oldtile-1 { fill: #aaa698; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-darktile-1 { fill: #8b9195; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-trimmed-1 { fill: #93a39b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-court-brick, .saga-map-fabric-terrace) { fill: #efe9db; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-garden-lawn { fill: #d4dfb6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-garden-pond { fill: #a9cbd6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-tree-4 { fill: #8daa76; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-court-brick { fill: #ffffff; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-garden-lawn { fill: #eef1e6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-garden-pond { fill: #dbe7ea; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-tree-4 { fill: #c3cdb5; }
+/* The Fantasy theme of a City (fabric-fantasy.js): slate in blues, sea green, grey and moss, a few roofs in honey and rust, and turf; ribs, ridges, knobs and slender towers;
+   green, silver and golden trees; pale stone between the houses and in the streets; and blue light in lamps, basins and a channel along the main streets. */
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-margin).saga-map-surface-pale { stroke: #e6e2d6; --saga-city-texture: flag; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-alley, .saga-map-structure-bridge).saga-map-surface-pale { stroke: #dcd6c6; --saga-city-texture: flag; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-skyslate-0 { fill: #87a1a7; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-skyslate-1 { fill: #5b8194; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-skyslate-2 { fill: #466173; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-seaslate-0 { fill: #7c9f9d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-seaslate-1 { fill: #4c7f86; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-seaslate-2 { fill: #3c606a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-duskslate-0 { fill: #8595a4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-duskslate-1 { fill: #58718f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-duskslate-2 { fill: #445670; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mistslate-0 { fill: #a0b0a7; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mistslate-1 { fill: #7d9693; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mistslate-2 { fill: #5d6f72; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mossslate-0 { fill: #9bad81; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mossslate-1 { fill: #76925f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-mossslate-2 { fill: #586c4f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-honeyslate-0 { fill: #d4b374; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-honeyslate-1 { fill: #c49a4e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-honeyslate-2 { fill: #8d7244; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-rustslate-0 { fill: #c09070; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-rustslate-1 { fill: #a96a48; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-rustslate-2 { fill: #7a5240; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-turf-0 { fill: #a2b373; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-turf-1 { fill: #7f9a4c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-turf-2 { fill: #5e7243; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ground-pale { fill: #bfc0a4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-yard-pale { fill: #c0c2a4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-apron { fill: #dedaca; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-slate-row { fill: none; stroke: rgba(20, 28, 38, .34); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-slate-edge { fill: none; stroke: rgba(30, 32, 42, .62); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-slate-hip { fill: none; stroke: rgba(22, 28, 38, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rib-shade { fill: none; stroke: rgba(22, 28, 38, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rib { fill: none; stroke: rgba(232, 236, 226, .72); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-slate { fill: none; stroke: rgba(214, 226, 226, .55); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-pale { fill: none; stroke: #ece0b4; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-turf { fill: none; stroke: rgba(196, 210, 128, .7); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-knob-ring { fill: #2f323b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-knob { fill: #c3d0d0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-knob-pale { fill: #ece7d6; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-turf-dark { fill: rgba(60, 88, 34, .6); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-turf-light { fill: rgba(178, 200, 104, .75); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-turf-bloom { fill: #f2ecc4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gablet { fill: rgba(238, 244, 240, .34); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gablet-line { fill: none; stroke: rgba(26, 30, 40, .7); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-stack { fill: #b9b3a4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-shade { fill: rgba(24, 28, 34, .36); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-slate-0 { fill: #7796ac; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-slate-1 { fill: #4d7299; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-slate-2 { fill: #33475f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-edge { fill: none; stroke: rgba(28, 30, 42, .85); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-tip { fill: #f0e4b2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sunshade-0 { fill: #5f8fb0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sunshade-1 { fill: #f0ead9; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sunshade-2 { fill: #d9bf6c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sunshade-3 { fill: #7fa58c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-disc-rim { fill: #3a3d47; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-disc-0 { fill: #8fd3e2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-disc-1 { fill: #e6c869; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-disc-2 { fill: #f0ead9; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pennant-0 { fill: #3f6d9c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pennant-1 { fill: #d9bf6c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-silver-dark { fill: #567c5e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-5 { fill: #86ab84; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-silver-light { fill: #cfe0b8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gold-dark { fill: #a87d2b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-6 { fill: #d3a642; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gold-light { fill: #f4dc86; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-channel-bed { fill: none; stroke: #a19f90; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-channel { fill: none; stroke: #4fb2ca; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-channel-light { fill: none; stroke: #cdf5fa; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-channel-slab { fill: #d3cebf; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-basin-rim { fill: #e9e5d7; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-basin { fill: #57bcd2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-basin-light { fill: #c4f0f7; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-glow-far { fill: rgba(126, 220, 242, .2); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-glow-near { fill: rgba(126, 220, 242, .36); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-lamp-rim { fill: #2f4550; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-lamp { fill: #8fe4f5; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-lamp-core { fill: #f6fff8; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-ground-pale, .saga-map-fabric-yard-pale, .saga-map-fabric-apron, .saga-map-fabric-channel-slab) { --saga-city-texture: flag; --saga-city-texture-alpha: .35; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-roof-turf-0, .saga-map-fabric-roof-turf-1, .saga-map-fabric-roof-turf-2) { --saga-city-texture: grass; --saga-city-texture-alpha: .7; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-tree-5, .saga-map-fabric-tree-6) { --saga-city-texture: leaf; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-skyslate-1 { fill: #95a9ac; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-seaslate-1 { fill: #8ca8a3; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-duskslate-1 { fill: #939fa8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-mistslate-1 { fill: #aab6ab; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-mossslate-1 { fill: #a6b38b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-honeyslate-1 { fill: #d4b57b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-rustslate-1 { fill: #c69b7c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-turf-1 { fill: #a7b57a; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-spire-slate-1 { fill: #6b84a0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-ground-pale, .saga-map-fabric-yard-pale, .saga-map-fabric-apron) { fill: #efe9db; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-tree-5, .saga-map-fabric-tree-6) { fill: #8daa76; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-channel) { stroke: #8fc0cf; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-basin { fill: #a9cbd6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-ground-pale, .saga-map-fabric-yard-pale, .saga-map-fabric-apron) { fill: #ffffff; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-tree-5, .saga-map-fabric-tree-6) { fill: #c3cdb5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-channel { stroke: #9ab6bf; }
+/* Fantasy's large works: white stone (rough and grey in a poor City) in platforms, ramparts and towers, a circle of runes on the market, pale piers and silvered stages, slender boats
+   under sails like leaves; and, named by a drawn path's own surface, its walls, gates and the cones on them, quays, bridges, squares and farms. */
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-whitestone-0 { fill: #efebdd; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-whitestone-1 { fill: #d5cfbe; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-whitestone-2 { fill: #a8a294; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-fieldstone-0 { fill: #c3bcaa; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-fieldstone-1 { fill: #a59e8c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-fieldstone-2 { fill: #7b7567; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rune-floor { fill: rgba(120, 206, 226, .16); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rune-thin { fill: none; stroke: #4aa9bd; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rune { fill: none; stroke: #3f9fb6; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-white { fill: none; stroke: #e8e3d3; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-landing { fill: #b7ab93; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-landing-plank { fill: none; stroke: rgba(70, 60, 46, .42); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-jetty { fill: #d9d4c5; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-jetty-joint { fill: none; stroke: rgba(92, 88, 76, .4); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-jetty-edge { fill: none; stroke: #f2eee0; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pale-joint { fill: none; stroke: rgba(98, 92, 78, .34); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pale-merlon { fill: #f8f5ea; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-flight { fill: #e4dfd0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-flight-line { fill: none; stroke: rgba(92, 86, 72, .55); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-base { fill: #dcd7c8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-white-0 { fill: #f7f4ea; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-white-1 { fill: #d9d7cd; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spire-white-2 { fill: #a3a7ab; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-skiff-0 { fill: #d9d2bd; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-skiff-1 { fill: #6b8ba0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-skiff-2 { fill: #8d7450; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-skiff-deck { fill: #a88f68; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-skiff-rim { fill: none; stroke: rgba(60, 48, 34, .6); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-prow { fill: #efe6c4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-leaf-sail-0 { fill: #f1ecdc; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-leaf-sail-1 { fill: #8fb3c4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-leaf-seam { fill: none; stroke: rgba(74, 84, 92, .45); }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-roof-whitestone-0, .saga-map-fabric-roof-fieldstone-0, .saga-map-fabric-jetty) { --saga-city-texture: stone; --saga-city-texture-alpha: .4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-landing { --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-whitestone-1 { fill: #ece6d8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-fieldstone-1 { fill: #cfc8b8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-spire-white-1 { fill: #f1ece0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-spire-base { fill: #e6dfcf; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-jetty, .saga-map-fabric-landing) { fill: #ddd2ba; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-jetty-edge { stroke: #7d6c55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-rune, .saga-map-fabric-rune-thin) { stroke: #8fb4c0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-fence-white { stroke: #8c7a59; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-jetty, .saga-map-fabric-landing) { fill: #8a8275; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-jetty-edge { stroke: #5e574e; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-fence-white { stroke: #4f4a44; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-sky-0 { fill: #86a3b4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-sky-1 { fill: #557a98; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-sky-2 { fill: #3b5168; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-white-0 { fill: #f7f4ea; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-white-1 { fill: #d9d7cd; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-white-2 { fill: #a3a7ab; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-tip { fill: #f0e4b2; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-structure-cap-white-0, .saga-map-structure-cap-white-1, .saga-map-structure-cap-white-2) { fill: #f1ece0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is([class*=saga-map-structure-cap-sky], [class*=saga-map-structure-cap-white], .saga-map-structure-cap-tip) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-wall { stroke: #57534b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-wall-walk { stroke: #dcd7c8; --saga-city-texture: flag; --saga-city-texture-alpha: 0.5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-wall-parapet { stroke: #b3ad9d; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-wall-merlon { stroke: #f8f5ea; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-tower-merlon { fill: #f8f5ea; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy:is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #ddd8c9; stroke: #6b665b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-gate-house { fill: #c4beae; stroke: #3d3b38; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-tower-top { fill: #e6e1d2; stroke: #99937f; --saga-city-texture: flag; --saga-city-texture-alpha: 0.5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-wall-arch { fill: #cfc9b9; stroke: #4c4943; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-gate-passage { fill: #e6e2d6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-quay { stroke: #ddd8c9; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-quay-apron { fill: #ddd8c9; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy:is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-quay-steps) { stroke: #817b6d; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy:is(.saga-map-structure-quay-coping, .saga-map-structure-bridge-parapet) { stroke: #f5f1e4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-bridge { stroke: #e2ddcf; --saga-city-texture: flag; --saga-city-texture-alpha: 0.55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy:is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier) { fill: #c6c0b0; stroke: #6a665b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-bridge-timber { fill: #b7ab93; stroke: #6f6450; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-space { fill: #e9e5d9; stroke: #a19b8b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-kerb { stroke: #bdb6a4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-fantasy.saga-map-structure-precinct { fill: #cfcdb6; stroke: #9a9682; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-surface-fantasy:is(.saga-map-farm, .saga-map-hamlet) { fill: #7f8f63; }
+/* The Classical theme of a City (fabric-classical.js): low roofs of sun-bleached tile in red, orange and straw round open courts; rows of round tiles, columns, tiled porches;
+   gardens with flower beds, vines, cypresses, olives and umbrella pines; pale gravel between the houses and large pale slabs in the streets. */
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-margin).saga-map-surface-paved { stroke: #e7dec8; --saga-city-texture: flag; --saga-city-texture-alpha: .7; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-alley, .saga-map-structure-bridge).saga-map-surface-paved { stroke: #dfd4bb; --saga-city-texture: flag; --saga-city-texture-alpha: .6; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunred-0 { fill: #e0a67e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunred-1 { fill: #d19269; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunred-2 { fill: #b97c56; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunorange-0 { fill: #ebc49d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunorange-1 { fill: #e0b186; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunorange-2 { fill: #c7976c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunstraw-0 { fill: #efdcb2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunstraw-1 { fill: #e5cd9a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-sunstraw-2 { fill: #cbb082; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-warmtile-0 { fill: #e2a07a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-warmtile-1 { fill: #d48c65; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-warmtile-2 { fill: #ba7551; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-worntile-0 { fill: #d0b898; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-worntile-1 { fill: #c0a583; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-worntile-2 { fill: #a68d6d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-marble-0 { fill: #fbf7ec; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-marble-1 { fill: #ece6d6; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-marble-2 { fill: #cfc8b8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-stucco-0 { fill: #f3e8d0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-stucco-1 { fill: #e3d4b6; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-stucco-2 { fill: #c4b290; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-oculus { fill: #5d5344; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-red { fill: #b8432f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-blue { fill: #4a6f9c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-altar { fill: #efe8d8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-altar-fire { fill: #a5482f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-stylobate { fill: none; stroke: #f1ead8; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dome-step { fill: none; stroke: rgba(112, 90, 58, .45); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cornice { fill: none; stroke: #fffaf0; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-column-shade { fill: none; stroke: rgba(66, 52, 34, .34); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ground-sand { fill: #d5c6a2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-yard-sand { fill: #d6c7a3; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tile-rib { fill: none; stroke: rgba(112, 58, 34, .36); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tile-valley { fill: none; stroke: rgba(84, 44, 28, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tile-hip { fill: none; stroke: rgba(255, 238, 210, .6); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-tile { fill: none; stroke: #f1d9b6; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-porch-0 { fill: #e2a883; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-porch-1 { fill: #d29570; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-porch-2 { fill: #b67a59; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-porch-rib { fill: none; stroke: rgba(112, 58, 34, .4); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-bloom-0 { fill: #c8465a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-bloom-1 { fill: #f2e6d0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-bloom-2 { fill: #b277a8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vine-row { fill: none; stroke: rgba(98, 126, 58, .75); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-vine-leaf { fill: #6f8f3f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cypress-dark { fill: #2c4729; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-7 { fill: #426338; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-cypress-light { fill: #7c9a58; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-olive-dark { fill: #5c7050; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-8 { fill: #8b9e78; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-olive-light { fill: #c0cda6; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-umbrella-dark { fill: #3d5d33; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-9 { fill: #5f8447; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-umbrella-light { fill: #9cb96c; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-ground-sand, .saga-map-fabric-yard-sand) { --saga-city-texture: speckle; --saga-city-texture-alpha: .4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-tree-7, .saga-map-fabric-tree-8, .saga-map-fabric-tree-9) { --saga-city-texture: leaf; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-sunred-1 { fill: #dcb293; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-sunorange-1 { fill: #e2c19f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-sunstraw-1 { fill: #e6d2ab; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-warmtile-1 { fill: #d7a98c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-worntile-1 { fill: #cdbba1; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-marble-1 { fill: #f7f3e8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-stucco-1 { fill: #ecdfc4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-stylobate { stroke: #e6dcc6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-ground-sand, .saga-map-fabric-yard-sand) { fill: #f3ead6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-tree-7, .saga-map-fabric-tree-8, .saga-map-fabric-tree-9) { fill: #8daa76; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-ground-sand, .saga-map-fabric-yard-sand) { fill: #fbfaf6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-tree-7, .saga-map-fabric-tree-8, .saga-map-fabric-tree-9) { fill: #c3cdb5; }
+/* Classical's large works: marble, deep red and gilded roofs, forts in brown-red tile and pale cut stone (rough and yellowish in a poor City), theatres, piers of pale blocks, round ships and
+   galleys, jars, wine presses and threshing floors; and, named by a drawn path's own surface, its walls, gates and the low roofs on them, quays, bridges, squares and farms. */
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-redtile-0 { fill: #cd7458; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-redtile-1 { fill: #b85b42; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-redtile-2 { fill: #934332; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-browntile-0 { fill: #b98263; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-browntile-1 { fill: #a16a4f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-browntile-2 { fill: #7d4f3b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-gilded-0 { fill: #f8e09a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-gilded-1 { fill: #e3bd5a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-gilded-2 { fill: #b58d3a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-cutstone-0 { fill: #efe8d6; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-cutstone-1 { fill: #dad0ba; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-cutstone-2 { fill: #aea48d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-roughstone-0 { fill: #d8c595; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-roughstone-1 { fill: #bfaa7a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-roughstone-2 { fill: #928057; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ledge { fill: #cdbb8e; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-ledge { --saga-city-texture: stone; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-threshing-floor { fill: #dfca94; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-threshing-straw { fill: none; stroke: #c39c4c; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-threshing-edge { fill: none; stroke: #b7a888; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mole-pale { fill: #e0d7c3; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mole-kerb { fill: none; stroke: #f4eddd; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-orchestra { fill: #e9e0ca; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-seat-row { fill: none; stroke: rgba(92, 80, 58, .32); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-seat-line { fill: none; stroke: rgba(92, 80, 58, .7); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-seat-stair { fill: none; stroke: #f4ecd9; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gilt-rib { fill: none; stroke: rgba(122, 84, 20, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dolium { fill: #a9653f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-dolium-mouth { fill: #4d2d1e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-oar { fill: none; stroke: #8d6c46; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spar { fill: none; stroke: #5d4128; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-square-sail-0 { fill: #f0e6cc; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-square-sail-1 { fill: #c0634a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-sail-band { fill: none; stroke: rgba(110, 66, 44, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ram { fill: #c49b41; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-roof-cutstone-0, .saga-map-fabric-roof-roughstone-0, .saga-map-fabric-mole-pale) { --saga-city-texture: stone; --saga-city-texture-alpha: .4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-redtile-1 { fill: #cf8f78; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-browntile-1 { fill: #c39d87; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-gilded-1 { fill: #ecd596; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-cutstone-1 { fill: #eee7d8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-roughstone-1 { fill: #dccfae; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-mole-pale { fill: #ddd2ba; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-mole-kerb { stroke: #7d6c55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-mole-pale { fill: #8a8275; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-mole-kerb { stroke: #5e574e; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-sun-0 { fill: #dfa07a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-sun-1 { fill: #c97f58; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-sun-2 { fill: #a0603f; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] [class*=saga-map-structure-cap-sun] { fill: #d9ab8f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] [class*=saga-map-structure-cap-sun] { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-wall { stroke: #5b5040; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-wall-walk { stroke: #ded2b8; --saga-city-texture: flag; --saga-city-texture-alpha: 0.5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-wall-parapet { stroke: #b8ab8e; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-wall-merlon { stroke: #f7f0de; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-tower-merlon { fill: #f7f0de; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical:is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #ddd1b7; stroke: #6d614c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-gate-house { fill: #d3c6aa; stroke: #443a2c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-tower-top { fill: #e9dfc8; stroke: #9f9274; --saga-city-texture: flag; --saga-city-texture-alpha: 0.5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-wall-arch { fill: #d0c4a9; stroke: #4f4536; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-gate-passage { fill: #e8dfca; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-hip { fill: none; stroke: #f1d9b6; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-rib { fill: none; stroke: rgba(112, 58, 34, .42); }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-cap-hip { stroke: #8c6a52; }
+.saga-maps-view .saga-city-surface:is([data-city-cartography="atlas"], [data-city-cartography="survey"]) .saga-map-structure-cap-rib, .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-cap-hip { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-quay { stroke: #e2d9c3; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-quay-apron { fill: #e2d9c3; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical:is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-quay-steps) { stroke: #867a62; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical:is(.saga-map-structure-quay-coping, .saga-map-structure-bridge-parapet) { stroke: #f7f0df; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-bridge { stroke: #e5dcc7; --saga-city-texture: flag; --saga-city-texture-alpha: 0.55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical:is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier) { fill: #cbbfa5; stroke: #6d614c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-bridge-timber { fill: #a58761; stroke: #64503a; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-space { fill: #ebe2cc; stroke: #a5987b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-kerb { stroke: #c0b395; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-classical.saga-map-structure-precinct { fill: #d8cba9; stroke: #9c8f70; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-surface-classical:is(.saga-map-farm, .saga-map-hamlet) { fill: #c98f66; }
+/* The Norse theme of a City (fabric-norse.js): long roofs of tarred, silver-grey and brown shingle, of boards and of turf, between gable boards that cross over the ridge; smoke openings,
+   galleries, storehouses on posts, woven fences and slanting rails; birches, spruces and rowans; and streets of pale, worn logs. */
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-main, .saga-map-structure-road, .saga-map-structure-margin).saga-map-surface-logs { stroke: #e3d5b8; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-street, .saga-map-structure-lane, .saga-map-structure-alley, .saga-map-structure-bridge).saga-map-surface-logs { stroke: #dccdae; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-tarshingle-0 { fill: #7c6a5a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-tarshingle-1 { fill: #63533f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-tarshingle-2 { fill: #4a3d30; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-silvershingle-0 { fill: #c9c6bc; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-silvershingle-1 { fill: #b0aca0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-silvershingle-2 { fill: #8f8b80; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-brownshingle-0 { fill: #b0957a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-brownshingle-1 { fill: #98795d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-brownshingle-2 { fill: #785e47; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-boards-0 { fill: #cbbb9d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-boards-1 { fill: #b5a385; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-boards-2 { fill: #948369; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-log-seam { fill: none; stroke: rgba(96, 72, 44, .42); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-log-dark { fill: none; stroke: rgba(140, 112, 76, .4); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-log-pale { fill: none; stroke: rgba(250, 240, 216, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ground-trodden { fill: #bcab80; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-yard-trodden { fill: #b7a67b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-well-frame { fill: #a5875f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-court-mud { fill: #ab9468; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-court-soot { fill: #8b7a62; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-court-gravel { fill: #d8c9a5; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-walk { fill: #cdb992; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-walk-seam { fill: none; stroke: rgba(92, 70, 44, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-post { fill: #d8c8a8; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hearth { fill: #8f867a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ember { fill: #d8662c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hide-frame { fill: #6e5539; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hide { fill: #c99f74; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hull-side { fill: #7a5636; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hull-in { fill: #c79f6c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hull-rib { fill: none; stroke: #6a4a2e; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-bench { fill: none; stroke: #a07c50; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-booth-0 { fill: #a45a46; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-booth-1 { fill: #c4954a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-booth-2 { fill: #5f7f97; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-booth-stripe { fill: #e2d3b4; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-wattle { fill: none; stroke: #8a6d4a; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-wattle-post { fill: #5b442c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rail { fill: none; stroke: #8d7657; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-post-foot { fill: #6f5a43; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-shingle-row { fill: none; stroke: rgba(44, 32, 22, .3); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-shingle-dark { fill: none; stroke: rgba(44, 32, 22, .2); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-shingle-pale { fill: none; stroke: rgba(244, 236, 220, .24); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-board-seam { fill: none; stroke: rgba(62, 46, 30, .4); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-turf-log { fill: none; stroke: #6e5539; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-wood { fill: none; stroke: #cdbfa6; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-plain { fill: none; stroke: rgba(84, 64, 44, .7); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-pale { fill: none; stroke: #d8c8a8; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-cross { fill: none; stroke: #cdbb99; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-paint-0 { fill: none; stroke: #9a4a36; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-paint-1 { fill: none; stroke: #bf9048; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-smoke-shade { fill: rgba(34, 26, 20, .4); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-smoke-hood { fill: #8a7a66; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-smoke-hole { fill: #2e251e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-birch-dark { fill: #7d9250; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-10 { fill: #a3b768; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-birch-light { fill: #d3dc98; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spruce-dark { fill: #2f4a3a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-11 { fill: #45664c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spruce-light { fill: #6f9068; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rowan-dark { fill: #48663a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tree-12 { fill: #68874a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rowan-light { fill: #9ab568; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-rowan-berry { fill: #c43f2a; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-court-mud, .saga-map-fabric-court-gravel, .saga-map-fabric-ground-trodden, .saga-map-fabric-yard-trodden) { --saga-city-texture: speckle; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-court-mud, .saga-map-fabric-court-soot, .saga-map-fabric-court-gravel, .saga-map-fabric-ground-trodden, .saga-map-fabric-yard-trodden) { fill: #f0e6cf; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-court-mud, .saga-map-fabric-court-soot, .saga-map-fabric-court-gravel, .saga-map-fabric-ground-trodden, .saga-map-fabric-yard-trodden) { fill: #f8f6f0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-tree-10, .saga-map-fabric-tree-11, .saga-map-fabric-tree-12) { --saga-city-texture: leaf; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-tarshingle-1 { fill: #a3917c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-silvershingle-1 { fill: #cfcbc0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-brownshingle-1 { fill: #c1a78c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-boards-1 { fill: #d9cbb0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-tree-10, .saga-map-fabric-tree-11, .saga-map-fabric-tree-12) { fill: #8daa76; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-tree-10, .saga-map-fabric-tree-11, .saga-map-fabric-tree-12) { fill: #c3cdb5; }
+/* The great works of Norse: black tarred, dark brown and gilded roofs, banks faced with raw logs, green mounds, floors of boards, standing stones, hay and boat sheds;
+   and, named by a drawn path's own surface, its walls, gates and the roofs on them, quays, bridges, squares and farms. */
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-blacktar-0 { fill: #5b534b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-blacktar-1 { fill: #403a34; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-blacktar-2 { fill: #292521; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-oakshingle-0 { fill: #a0744e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-oakshingle-1 { fill: #7f5838; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-oakshingle-2 { fill: #5b3d27; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-logs-0 { fill: #cfae7d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-logs-1 { fill: #a98758; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-logs-2 { fill: #7f6340; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mound-shade { fill: rgba(46, 56, 26, .45); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mound { fill: #839a50; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mound-top { fill: #9bb164; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ringyard { fill: #b9a273; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-floor { fill: #d9c59c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-floor-seam { fill: none; stroke: rgba(98, 72, 42, .42); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-bank-turf { fill: #8aa057; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-palisade { fill: #e2c698; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spirelet-shade { fill: rgba(14, 12, 10, .45); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spirelet-0 { fill: #867b6f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spirelet-1 { fill: #5d544b; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-spirelet-2 { fill: #1d1a17; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-gilt { fill: none; stroke: #f0c24d; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-head { fill: none; stroke: #d9b98a; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-gable-carved { fill: none; stroke: #b4452e; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-eave-carved { fill: none; stroke: rgba(236, 219, 184, .6); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-menhir { fill: #8d8b85; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-menhir-light { fill: #cfccc2; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hay { fill: #cda84f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-hay-straw { fill: none; stroke: rgba(94, 68, 26, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-shed-0 { fill: #b8ab92; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-shed-1 { fill: #8f8169; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-shed-ridge { fill: none; stroke: #5a4630; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-stage-kerb { fill: none; stroke: #7a5c3c; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-quay-beam { fill: #a88660; stroke: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-mound, .saga-map-fabric-mound-top, .saga-map-fabric-bank-turf) { --saga-city-texture: grass; --saga-city-texture-alpha: .6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-floor, .saga-map-fabric-roof-logs-0) { --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-blacktar-1 { fill: #77706a; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-oakshingle-1 { fill: #b08d6d; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-logs-1 { fill: #d3b98f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-mound, .saga-map-fabric-bank-turf) { fill: #c3d3a0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-ringyard { fill: #e6d9ba; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-floor { fill: #efe3c6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-menhir { fill: #8a857b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-quay-beam { fill: #d8d4ca; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-bank { fill: none; stroke: #869a55; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; stroke-linecap: butt; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-wall-bank { --saga-city-texture: grass; --saga-city-texture-alpha: .6; }
+:is(.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-log, .saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-row, .saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-ridge) { fill: none; stroke-width: var(--saga-map-stroke); stroke-linecap: butt; stroke-linejoin: round; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-log { stroke: rgba(70, 48, 26, .6); }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-row { stroke: rgba(44, 38, 32, .34); }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-ridge { stroke: #4c443b; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-roof-0 { fill: #cbc7bb; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-roof-1 { fill: #aeaa9e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-roof-2 { fill: #87837a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-wood-0 { fill: #b9b5aa; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-wood-1 { fill: #908c83; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-wood-2 { fill: #625e58; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-tar-0 { fill: #8f6a4a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-tar-1 { fill: #6f4f35; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-tar-2 { fill: #4b3423; stroke: none; }
+:is(.saga-maps-view .saga-city-surface[data-city-cartography="atlas"], .saga-maps-view .saga-city-surface[data-city-cartography="survey"]) :is(.saga-map-structure-wall-log, .saga-map-structure-wall-row, .saga-map-structure-wall-ridge) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] [class*=saga-map-structure-wall-roof] { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is([class*=saga-map-structure-wall-roof], .saga-map-structure-wall-bank, [class*=saga-map-structure-cap-wood], [class*=saga-map-structure-cap-tar]) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-wall-bank { stroke: #c3d3a0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-wall { stroke: #5d452b; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-wall-walk { stroke: #c2a06c; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse:is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #b48f5d; stroke: #4c361f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-tower-top { fill: #cfb283; stroke: #7a5d3a; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-tower-merlon { fill: #dcc194; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-gate-house { fill: #a9865a; stroke: #4c361f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-gate-passage { fill: #d8c49a; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-wall-arch { fill: #b3905f; stroke: #4c361f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-quay { stroke: #c9b186; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-quay-apron { fill: #c9b186; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse:is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-quay-steps) { stroke: #6a5033; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse:is(.saga-map-structure-quay-coping, .saga-map-structure-bridge-parapet) { stroke: #8a6b47; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-bridge { stroke: #d2bd94; --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse:is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier) { fill: #a07f56; stroke: #573f27; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-bridge-timber { fill: #b39468; stroke: #5f482f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-space { fill: #d9c499; stroke: #9a8156; --saga-city-texture: grain; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-kerb { stroke: #a98a5e; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse.saga-map-structure-precinct { fill: #b9b27c; stroke: #87794f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-surface-norse:is(.saga-map-farm, .saga-map-hamlet) { fill: #7d6a4e; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-norse:is(.saga-map-structure-paving, .saga-map-structure-paving-joints) { display: inline; stroke: rgba(98, 72, 42, .34); }
+/* Desert's large works: towers with battlements, stone piers and palm-wood stages; and, named by a drawn path's own surface, its walls, gates, quays,
+   bridges, squares and farms in mud brick and sandstone. */
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-tower-shade { fill: rgba(64, 38, 20, .34); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-turret { fill: #a97c4c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-turret-top { fill: #d2a870; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-merlon { fill: #ecd0a0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-deck-shade { fill: rgba(40, 32, 24, .3); stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-palm-deck { fill: #b8935f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-palm-plank { fill: none; stroke: rgba(84, 58, 32, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mole { fill: #d8c196; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mole-joint { fill: none; stroke: rgba(98, 72, 42, .34); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mole-edge { fill: none; stroke: #f0e0bc; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-turret-top, .saga-map-fabric-palm-deck, .saga-map-fabric-mole) { --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-mole, .saga-map-fabric-palm-deck) { fill: #d9c7a0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-mole-edge { stroke: #7d6c55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-mole, .saga-map-fabric-palm-deck) { fill: #8a8275; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-mole-edge { stroke: #5e574e; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-wall-buttress { fill: #a87c4d; stroke: none; }
+:is(.saga-maps-view .saga-city-surface[data-city-cartography="atlas"], .saga-maps-view .saga-city-surface[data-city-cartography="survey"]) .saga-map-structure-wall-buttress { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-wall { stroke: #7d5730; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-wall-walk { stroke: #cfa670; --saga-city-texture: grain; --saga-city-texture-alpha: .6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-wall-parapet { stroke: #a87c4d; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-wall-merlon { stroke: #ecd0a0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-tower-merlon { fill: #ecd0a0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert:is(.saga-map-structure-tower, .saga-map-structure-gate, .saga-map-structure-gate-house) { fill: #b0844f; stroke: #6d4a28; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-tower-top { fill: #d3aa73; stroke: #8f683c; --saga-city-texture: grain; --saga-city-texture-alpha: .6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-wall-arch { fill: #c39a64; stroke: #6d4a28; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-gate-passage { fill: #e2cfa4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-quay { stroke: #d6c096; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-quay-apron { fill: #d6c096; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert:is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-quay-steps) { stroke: #8a6a42; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert:is(.saga-map-structure-quay-coping, .saga-map-structure-bridge-parapet) { stroke: #ecdab2; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-bridge { stroke: #d9c398; --saga-city-texture: flag; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert:is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier) { fill: #c0a06c; stroke: #7a5b36; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-bridge-timber { fill: #b8935f; stroke: #7a5b36; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-space { fill: #e8d5a8; stroke: #a8895a; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-kerb { stroke: #c4a874; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-desert.saga-map-structure-precinct { fill: #cdb486; stroke: #a08254; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-surface-desert:is(.saga-map-farm, .saga-map-hamlet) { fill: #a87c4d; }
+/* Chinese large works: glazed roofs in green, yellow and peacock blue with ridges of their own, ramparts of grey brick, red and ochre walls, paper umbrellas, matting, ribbed sails,
+   stone piers and plank stages; and, named by a drawn path's own surface, its walls, gates and the halls on them, quays, bridges, squares and farms. */
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greenglaze-0 { fill: #74a988; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greenglaze-1 { fill: #4b8264; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greenglaze-2 { fill: #2f5b45; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-goldglaze-0 { fill: #dfb75c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-goldglaze-1 { fill: #bd8d34; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-goldglaze-2 { fill: #8a6322; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-blueglaze-0 { fill: #6ea5b0; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-blueglaze-1 { fill: #437c8c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-blueglaze-2 { fill: #29566a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greybrick-0 { fill: #aba89f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greybrick-1 { fill: #8b8982; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-roof-greybrick-2 { fill: #64635e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-red { fill: none; stroke: #a8483a; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-fence-ochre { fill: none; stroke: #c9964a; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-eave-gold { fill: none; stroke: #e8c56c; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-eave-azure { fill: none; stroke: #86bcc4; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-gold { fill: none; stroke: #efd07c; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-azure { fill: none; stroke: #94c8cd; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-end-gold { fill: #f4dc92; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-ridge-end-azure { fill: #b2dadb; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-parasol-0 { fill: #d9a860; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-parasol-1 { fill: #b8573f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-parasol-2 { fill: #e2d3ac; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-parasol-rib { fill: none; stroke: rgba(72, 44, 26, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mat-cover { fill: #b89a62; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-mat-rib { fill: none; stroke: rgba(82, 60, 32, .6); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-junk-sail-0 { fill: #c9a26a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-junk-sail-1 { fill: #a9603f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-batten { fill: none; stroke: rgba(66, 42, 26, .7); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-stage-deck { fill: #9c7b55; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-stage-plank { fill: none; stroke: rgba(62, 44, 28, .5); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pier-slab { fill: #b9b5aa; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pier-joint { fill: none; stroke: rgba(74, 72, 66, .42); }
+.saga-maps-view .saga-region-v2-surface .saga-map-fabric-pier-edge { fill: none; stroke: #d9d5c9; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-fabric-roof-greybrick-0, .saga-map-fabric-pier-slab) { --saga-city-texture: stone; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-fabric-stage-deck { --saga-city-texture: grain; --saga-city-texture-alpha: .5; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-greenglaze-1 { fill: #9dbfa6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-goldglaze-1 { fill: #dcc283; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-blueglaze-1 { fill: #9dc0c9; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-roof-greybrick-1 { fill: #c2beb4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-pier-slab, .saga-map-fabric-stage-deck) { fill: #d9cdb4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-fabric-pier-edge { stroke: #7d6c55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] :is(.saga-map-fabric-fence-red, .saga-map-fabric-fence-ochre) { stroke: #8c7a59; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-pier-slab, .saga-map-fabric-stage-deck) { fill: #8a8275; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-fabric-pier-edge { stroke: #5e574e; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-fabric-fence-red, .saga-map-fabric-fence-ochre) { stroke: #4f4a44; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-grey-0 { fill: #9a9f9f; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-grey-1 { fill: #777d7e; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-grey-2 { fill: #555b5d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-green-0 { fill: #74a988; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-green-1 { fill: #4b8264; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-green-2 { fill: #2f5b45; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-timber { fill: #93392c; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-shade { fill: rgba(20, 22, 24, .42); stroke: none; }
+.saga-maps-view .saga-region-v2-surface :is(.saga-map-structure-cap-row, .saga-map-structure-cap-eave, .saga-map-structure-cap-ridge, .saga-map-structure-cap-glaze) { fill: none; stroke-width: var(--saga-map-stroke); stroke-linejoin: round; stroke-linecap: round; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-row { stroke: rgba(26, 29, 31, .34); }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-eave { stroke: rgba(208, 210, 200, .62); }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-ridge { stroke: #cfd0c7; }
+.saga-maps-view .saga-region-v2-surface .saga-map-structure-cap-glaze { stroke: #8cc7a4; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is([class*=saga-map-structure-cap-grey], [class*=saga-map-structure-cap-green], .saga-map-structure-cap-timber, .saga-map-structure-cap-shade, .saga-map-structure-cap-row, .saga-map-structure-cap-eave) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-structure-cap-ridge, .saga-map-structure-cap-glaze) { stroke: #26231f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-wall { stroke: #4a4a48; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-wall-walk { stroke: #aaa79d; --saga-city-texture: flag; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-wall-parapet { stroke: #7c7b75; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-wall-merlon { stroke: #cfccc1; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-tower-merlon { fill: #cfccc1; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese:is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #85847d; stroke: #3b3b39; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-tower-top { fill: #aeaba1; stroke: #706f69; --saga-city-texture: flag; --saga-city-texture-alpha: .55; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-wall-arch { fill: #98968d; stroke: #3b3b39; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-gate-passage { fill: #cfc8b6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-quay { stroke: #bdb9ad; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-quay-apron { fill: #bdb9ad; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese:is(.saga-map-structure-quay-edge, .saga-map-structure-quay-face, .saga-map-structure-quay-steps) { stroke: #5f5e58; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese:is(.saga-map-structure-quay-coping, .saga-map-structure-bridge-parapet) { stroke: #dedacd; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-bridge { stroke: #c2beb1; --saga-city-texture: flag; --saga-city-texture-alpha: .6; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese:is(.saga-map-structure-bridge-body, .saga-map-structure-bridge-pier) { fill: #a09d93; stroke: #55544f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-space { fill: #cdc7b6; stroke: #8a8576; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-kerb { stroke: #a5a092; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-surface-chinese.saga-map-structure-precinct { fill: #b9a887; stroke: #8a7a5c; }
+.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban.saga-map-surface-chinese:is(.saga-map-farm, .saga-map-hamlet) { fill: #857a60; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban:is(.saga-map-meadow, .saga-map-pasture, .saga-map-close, .saga-map-garden, .saga-map-orchard, .saga-map-cleared, .saga-map-zone-garden) { --saga-city-texture: grass; --saga-city-texture-alpha: .6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-urban:is(.saga-map-field, .saga-map-field-2, .saga-map-fallow, .saga-map-terrace, .saga-map-irrigated, .saga-map-zone-arable) { --saga-city-texture: grain; --saga-city-texture-alpha: .55; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-grassland, .saga-map-steppe, .saga-map-scrubland, .saga-map-alpine-meadow, .saga-map-savanna) { --saga-city-texture: grass; --saga-city-texture-alpha: .45; }
@@ -6261,15 +7156,8 @@ button.saga-bs-row-more { flex: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-mountain, .saga-map-highland, .saga-map-hills) { --saga-city-texture: speckle; --saga-city-texture-alpha: .45; }
 /* Illustrated defences: a pale stone curtain between dark faces, square stone towers with darker platforms, and the gate's
    passage as open road through the wall. */
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-wall { stroke: #5b544a; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-wall-walk { stroke: #cbc2ae; --saga-city-texture: stone; --saga-city-texture-alpha: .8; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] :is(.saga-map-structure-tower, .saga-map-structure-gate) { fill: #c3b9a4; stroke: #554e44; --saga-city-texture: stone; --saga-city-texture-alpha: .7; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-tower-top { fill: #8a8070; --saga-city-texture: flag; --saga-city-texture-alpha: .5; }
-.saga-maps-view .saga-city-surface[data-city-cartography="illustrated"] .saga-map-structure-gate-passage { fill: #e3d4b0; }
 .saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-gate-passage { fill: #fff4d6; }
-.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-structure-tower-top { display: none; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-gate-passage { fill: #ffffff; }
-.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-structure-tower-top { fill: none; stroke: #26231f; }
 
 .saga-maps-view .saga-maps-location-gallery { padding: 0 var(--size-4-3) var(--size-4-3); }
 .saga-maps-view .saga-maps-location-gallery:empty { display: none; }
@@ -6655,7 +7543,8 @@ body:not(.show-inline-title) .workspace-leaf-content.show-inline-title .saga-his
 }
 .saga-maps-view .saga-atlas-locate.is-hidden, .saga-maps-view .saga-atlas-crosshair.is-hidden, .saga-maps-view .saga-atlas-origin.is-hidden, .saga-maps-view .saga-atlas-hint.is-hidden { display: none; }
 .saga-maps-view .saga-atlas-origin { align-items: center; gap: var(--size-4-1); }
-.saga-maps-view .saga-atlas-find { flex: 0 1 14rem; min-width: 9rem; }
+.saga-maps-view .saga-maps-toolbar > .saga-maps-control-group:has(> .saga-atlas-find) { flex: 0 1 260px; min-width: 130px; }
+.saga-maps-view .saga-atlas-find { flex: 1 1 0; min-width: 0; }
 .saga-maps-view .saga-atlas-find .saga-plot-lore-option { color: var(--text-normal); }
 .saga-maps-view .saga-atlas-origin .saga-maps-button { flex: none; }
 .saga-maps-view [data-atlas-row] .saga-maps-button { height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-normal); font: inherit; }
@@ -6703,8 +7592,7 @@ body:not(.show-inline-title) .workspace-leaf-content.show-inline-title .saga-his
 .menu-item:has(.saga-maps-trash-remove) { background: color-mix(in srgb, var(--text-error) 14%, transparent); color: var(--text-error); }
 .menu-item:has(.saga-maps-trash-remove):hover { background: color-mix(in srgb, var(--text-error) 24%, transparent); }
 
-.saga-maps-view .saga-city-surface .saga-map-urban.saga-map-fringe { stroke: #bba77e; stroke-width: var(--saga-map-stroke, .001); stroke-linejoin: round; }
-/* Ground cartography of a City (maps-city-ground-art.ts): woods as a shadowed floor under lit, overlapping crowns, marsh as
+/* Ground cartography of a City (maps-city-ground-art.ts), over its whole frame: woods as a shadowed floor under lit, overlapping crowns, marsh as
    pools, reed beds and tussocks, grass as a mottled sward, and rock, scrub and dunes in the colours of their ground. Illustrated
    draws it whole; Atlas keeps flat, restrained masses without shadows or highlights; Survey a pale trace of the woods and water. */
 .saga-maps-view .saga-region-v2-surface .saga-map-ground-clearing { fill: #869e4f; stroke: none; }
@@ -6764,6 +7652,38 @@ body:not(.show-inline-title) .workspace-leaf-content.show-inline-title .saga-his
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-ground-pool, .saga-map-ground-pool-rim) { fill: #dde8e6; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] :is(.saga-map-ground-rock, .saga-map-ground-dune-light, .saga-map-ground-reed-mass) { fill: #e4e0d4; }
 .saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-ground-reed { stroke: #b9c2a5; }
+/* Crags, and the broad tones of the sward and of snow, on a City's greens. */
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-0 { fill: #4f4a42; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-1 { fill: #666055; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-2 { fill: #7d766a; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-3 { fill: #959083; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-4 { fill: #aca595; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-5 { fill: #c4bdab; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-base { fill: #878071; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-snow { fill: #eaefee; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-moss { fill: #7f9a50; stroke: none; opacity: .5; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-crag-crack { fill: none; stroke: #433d35; opacity: .55; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-conifer-light { fill: #4b7a3d; stroke: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-sheet-sward-dark { fill: #56803a; fill-opacity: .17; stroke: none; pointer-events: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-sheet-sward-light { fill: #d0d38a; fill-opacity: .24; stroke: none; pointer-events: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-sheet-sward-deep { fill: #4d7634; fill-opacity: .13; stroke: none; pointer-events: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-sheet-pale { fill: #ead9a8; fill-opacity: .3; stroke: none; pointer-events: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-sheet-snow-shade { fill: #b9c6c9; stroke: none; pointer-events: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-sheet-snow { fill: #edf1ef; stroke: none; pointer-events: none; }
+.saga-maps-view .saga-region-v2-surface .saga-map-urban.saga-map-ground-sheet-snow-hollow { fill: #dde6e7; stroke: none; pointer-events: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-0 { fill: #b0a896; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-1 { fill: #b9b19f; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-2 { fill: #c2baa8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-3 { fill: #c9c2b0; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-4 { fill: #cfc8b7; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-5 { fill: #d5cebe; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-base { fill: #c2baa8; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-crag-snow { fill: #f4f6f3; }
+.saga-maps-view .saga-city-surface[data-city-cartography="atlas"] .saga-map-urban.saga-map-ground-sheet-snow { fill: #f4f6f3; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban.saga-map-ground-crag-base { fill: #dcd7ca; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban.saga-map-ground-sheet-snow { fill: #f1f4f3; }
+.saga-maps-view .saga-city-surface:is([data-city-cartography="atlas"], [data-city-cartography="survey"]) .saga-map-urban:is(.saga-map-ground-crag-moss, .saga-map-ground-crag-crack, .saga-map-ground-conifer-light, .saga-map-ground-sheet-sward-dark, .saga-map-ground-sheet-sward-light, .saga-map-ground-sheet-sward-deep, .saga-map-ground-sheet-pale, .saga-map-ground-sheet-snow-shade, .saga-map-ground-sheet-snow-hollow) { display: none; }
+.saga-maps-view .saga-city-surface[data-city-cartography="survey"] .saga-map-urban:is(.saga-map-ground-crag-0, .saga-map-ground-crag-1, .saga-map-ground-crag-2, .saga-map-ground-crag-3, .saga-map-ground-crag-4, .saga-map-ground-crag-5, .saga-map-ground-crag-snow) { display: none; }
 /* Ground cartography of a Village: the City's marks in the Village's own earth and olive pigments, over its whole frame. Every
    rule states the layer, because the plain Village rules of Atlas and Survey would otherwise ink the marks as holdings. */
 .saga-maps-view .saga-region-v2-surface .saga-map-village.saga-map-ground-clearing { fill: #97a267; stroke: none; }

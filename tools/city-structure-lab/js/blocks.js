@@ -334,19 +334,7 @@
       } else if (f.type === 'open') open.push({ polygon: f.poly, areaM2: Math.round(f.area) });
     }
     const publicSpaces = S.reserved.map((r) => ({ id: r.id, type: r.type, name: r.name, polygon: r.poly, areaM2: Math.round(Math.abs(GM.area(r.poly))), ...(r.kind?{kind:r.kind}:{}), ...(r.market?{market:true}:{}) }));
-    const harbours=[],docked=new Set(),quayNodes=new Set(streets.filter(e=>e.quay).flatMap(e=>[e.a,e.b]));
-    for(const h of S.harbours||[]) {
-      if(docked.has(h.holding))continue;
-      const land=T.landComponent[T.idx(...h.access)],at=nodes.filter(n=>quayNodes.has(n.id)&&T.landComponent[T.idx(n.x,n.y)]===land).sort((a,b)=>Math.hypot(a.x-h.access[0],a.y-h.access[1])-Math.hypot(b.x-h.access[0],b.y-h.access[1]))[0];
-      const p=at?[at.x,at.y]:null,b=h.piers[1];
-      if(!p||Math.hypot(p[0]-h.access[0],p[1]-h.access[1])>=40||!T.validPier(p,b))continue;
-      if(streets.some(e=>e.a!==at.id&&e.b!==at.id&&GM.segInt(...p,...b,nodes[e.a].x,nodes[e.a].y,nodes[e.b].x,nodes[e.b].y)))continue;
-      harbours.push({access:at.id,water:h.water,piers:[p,b]});docked.add(h.holding);
-    }
-    for(const h of harbours)for(const w of walls?Array.isArray(walls)?walls:[walls]:[]) {
-      const structure={...w,closed:w.closed??true};
-      for(const [a,b]of L.wallSegments(structure)){const hit=GM.segInt(...h.piers[0],...h.piers[1],...a,...b);if(hit&&!T.wetPoint(hit.x,hit.y)&&!w.gates.some(g=>Math.hypot(g.x-hit.x,g.y-hit.y)<.01))w.gates.push({x:hit.x,y:hit.y,kind:'dock gate'});}
-    }
+    const harbours=(L.sagaDocks?.(T,S,nodes,streets,walls?Array.isArray(walls)?walls:[walls]:[])||[]).map(({gate,...h})=>{if(gate)gate.wall.gates.push({x:gate.x,y:gate.y,kind:'dock gate'});return h;});
 
     // Roadside chains and terminal sites, on exported nodes. A record belongs to the retained neighbourhood most of its
     // nodes stand in, else to the block nearest its first node; it adds no ground of its own beyond the footprint.

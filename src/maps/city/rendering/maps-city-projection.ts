@@ -3,7 +3,7 @@ import { municipalArea, urbanGeometry, urbanPoint, type UrbanGeometryV3 } from '
 import type { Km } from '../generation/maps-city-blocks';
 import { areaOf, axis, bands, clip, closes, drawn, fieldSeed, fieldStem, fieldStrip, furlongLattice, furlongSpacing, jitterSite, jitterStep, middle, standBack, type Piece } from '../generation/maps-city-fields';
 import { urbanMeshNow } from '../generation/maps-city-mesh';
-import { CITY_INSTITUTIONS, type CityInstitution } from '../maps-city-profile';
+import { CITY_INSTITUTIONS, type CityInstitution, type CityTheme } from '../maps-city-profile';
 import { digest, toParent } from '../../landscape/maps-continuity';
 import { signedArea, type PolygonArea } from '../../landscape/maps-v2-mesh';
 import { validAreas } from '../../landscape/maps-v2-validation';
@@ -300,7 +300,8 @@ export function projectionTexture(p: CityProjection, _aspect: number): Projectio
  }
  textureDrawn.set(p, out); return out;
 }
-export function projectionRoofTone(p: CityProjection, _aspect: number): string { const coverage = (p.morphology?.roof ?? 32) / 63; return `rgb(${[222, 206, 170].map((v, i) => Math.round(v + ([185, 132, 105][i]! - v) * coverage)).join(', ')})`; }
+/** The tone of a City's roofs seen from its Region: tile, or the earth of the theme its own map names. */
+export function projectionRoofTone(p: CityProjection, _aspect: number, theme: CityTheme = 'european'): string { const coverage = (p.morphology?.roof ?? 32) / 63, [open, roof] = theme === 'desert' ? [[226, 198, 144], [166, 114, 58]] : theme === 'chinese' ? [[213, 206, 186], [108, 114, 116]] : theme === 'fantasy' ? [[214, 212, 194], [82, 116, 138]] : theme === 'classical' ? [[232, 222, 200], [190, 86, 56]] : theme === 'norse' ? [[222, 208, 176], [96, 74, 56]] : [[222, 206, 170], [185, 132, 105]]; return `rgb(${open.map((v, i) => Math.round(v + (roof[i]! - v) * coverage)).join(', ')})`; }
 /** How large a projection is on its Region: the longer side of its municipal boundary's box, in map heights. */
 export function projectionSpan(p: CityProjection, aspect: number): number {
 	let x0 = 1, y0 = 1, x1 = 0, y1 = 0; for (const part of p.municipal) for (const [x, y] of part.outer) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }

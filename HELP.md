@@ -1648,8 +1648,13 @@ Back up Saga settings before downgrading to a version without custom calendars.
 2. Set **Parent** and **Population** where relevant. These describe Lore;
    they do not place a pin on a map.
 3. Click the map action beside the note name, or run **Saga: Open map for active location**.
-4. In the empty map, choose procedural generation, **Import image**, supported Azgaar
-   import, or **Use atlas** as appropriate.
+4. In the middle of the empty map, choose **Generate**, **Import image**, **Import Azgaar
+   map**, or **Use atlas**. Saga shows only the ones this map can use.
+
+The first button in the map toolbar says what the map is made from, and the arrow beside
+it holds the other sources, in case you change your mind later. The rest of the toolbar is icons:
+rest the pointer on one to see its name. In a narrow pane, the ones that don't fit are
+in the **…** menu at the far right.
 
 Saga checks each map file before it uses it. It remembers the result on your device, so
 after the first time, opening a map in a new session only checks the files that
@@ -1665,7 +1670,7 @@ to a containing map when known rather than generating a separate map.
 2. Review generation and apply it. Cities and Villages can be generated independently
    or as child maps of placed settlements on a Region.
 3. Use **Layers** for visibility and **Views** for named presentations of the same geography.
-4. Use **Seed** and its lock when comparing changes on the same seed.
+4. Lock the **Seed**, under the arrow beside **Regenerate**, when comparing changes on the same seed.
 5. Use **Regenerate** for the whole map, or its arrow for a new version of one layer. The
    dialog says what changes, what stays, and what else to know. Your placements stay unless
    you tick **Also clear my placements**.
@@ -1874,10 +1879,65 @@ deletes Lore facts. Map-generated population is provisional; the Population you 
 a Location remains a separate Lore fact.
 
 City and Village views show illustrated woods, marsh, grass, rock, sand, and snow by
-default: a City on the open ground in and around it, a Village on all the land to the
-edge of the map. The illustration follows the terrain and climate of the map, and it
-never changes the map itself. Toggle **Ground cartography** under **Layers** to hide or
+default, on all the land to the edge of the map. The illustration follows the terrain and
+climate of the map, and it never changes the map itself. On Cities you made earlier it now covers the whole map too,
+without regenerating them, and fields beside a river end neatly at its bank. Toggle **Ground cartography** under **Layers** to hide or
 show it per view.
+
+A City's drawing shows what kind of street you are looking at: main streets are the widest and
+palest, with dark kerbs, streets are narrower, and lanes and alleys are gravel or earth. Better-off Cities pave
+more of them. Where a street meets a river it has a bridge, a town wall crosses on arches, and
+a riverside street near the water becomes a stone quay. All of this follows the streets, walls, and rivers
+already on your map, so it also applies to Cities you made earlier, without regenerating them.
+
+A City by a sea or a lake has docks to match its size and trade: one or two for a small town, eight or so for 100,000 people
+and more than twenty for the largest. More trade gives more docks, and so do shipping, fishing and the **Waterfront** founding pattern. Most
+stand near the dockside market and the others in small groups along the quay. If a wall runs along the water, a few docks have a gate
+through it and a timber landing below the wall leads to the rest. If the shore has little room, the City gets fewer docks, and a large City
+may get a second harbour. Cities by the water that you made earlier show as out of date and get their docks when you regenerate them.
+Their streets stay the same unless they get a second harbour, but the fields around them are laid out anew.
+
+A City on a larger river has timber landing stages with moored boats, more for a larger City with more trade. They stand along the quay, or
+where there is no quay, at the end of a short path from the nearest street. They stay clear of bridges and leave the middle of the
+river open. Rivers less than 12 m wide have none. The stages are only part of the drawing, so Cities you made earlier show them without regenerating.
+
+Choose what a City is built like with **Theme**, beside **Style** in the map toolbar. When you create a City, its first dialog asks for it too, under **Structure**. **European** is the look I describe below, and what every City has unless
+you choose otherwise. **Desert** has flat-roofed houses of mud brick and plaster round inner courts, with palms, pools for the wealthy, cloth over the shops, dye vats and
+kilns in the workshops, vaulted stores, and inns built round one large court. Its temples have a tiled dome, a forecourt and a slender tower, its palaces an arcaded court, and
+its fortresses, walls and gates are of mud brick with flat tops. A market with room for it gets a covered bazaar beside the stalls, piers are of stone and landing stages of palm wood, and
+farms and hamlets are walled yards with palms. On its Region map the City takes on sandy tones. **Chinese** has walled compounds: separate halls under grey tiled roofs, round one or more courts,
+with a gate to the street. Rich houses have more courts, roofs that sweep up at the corners, now and then green ridges, and a garden with a pond, pines and bamboo; poor ones are thatched. Rows of narrow
+shophouses with signs and cloth line the busy streets, and inns, offices, shrines, workshops, stores and watch houses each have their own form. Streets are of beaten earth, with stone slabs where the City can
+pay for them. The town stays grey, and coloured roofs mark its great buildings: green for the government hall, or yellow when **Civic importance** is Great,
+and yellow, green or blue for temples and monasteries. In a poor City these are grey too. Temples have a pagoda, monasteries several halls behind each other, and fortresses broad walls of grey brick. Town walls are broader and have halls on
+their gates and corners. A market with room for it gets a hall beside the stalls and paper umbrellas, junks and small covered boats lie at piers of stone, and farms and hamlets are yards of thatched and tiled halls with bamboo
+and ponds. On its Region map the City is grey. **Fantasy** has rows of houses under slate roofs in blue, sea green and grey, a few in moss green, ochre or rust, with eaves that draw in and corners that sweep out. About one building
+in thirteen is round: a dome of slate petals, or a hall with rounded ends. Rich houses have roofs in two tiers, slender round towers, ponds and golden trees; poor ones are low, under turf, thatch and mossy slate, and beyond the walls
+turf houses stand in green gardens. Shops have cloth and round signs, inns a tall dome, workshops a round kiln house, offices two towers on a stone terrace, and shrines a dome among golden trees. Streets are of pale stone. Along the main
+ones stand blue lamps, and from a comfortable City on a narrow channel of light; a poor City has beaten earth and no lights.
+Its great buildings are of white stone: a citadel of platforms, one on the other, about a tall white tower, round or shaped like a hexagon, an octagon or a star; temples with a roof like a star among golden trees; monasteries round a garden with a ring of covered walk; and halls with a tower at every corner, with one more over the middle when
+**Civic importance** is Great. A poor City builds them in rough grey stone. Town walls have round towers under pointed roofs, and white towers at the gates. A market has a circle of blue runes about its fountain, stalls under small swept roofs, and a hall where there is room for one. Slender boats
+with curled ends lie at piers of pale stone, and farms and hamlets have turf-roofed and round houses in green gardens. On its Region map the City is slate blue. **Classical** is a town of Greek and Roman antiquity. Its houses stand round open courts under low tiled roofs in faded red, orange and straw. Rich houses have a garden with columns, flower beds and a pool behind them; poor ones
+are small, round a bare yard, under worn tile or thatch, and beyond the walls low houses stand among vines and olive trees. Crowded quarters have tall tenements round a narrow light well. Shops have a tiled porch, inns a stable yard, workshops basins, kilns or jars, stores rows of narrow roofs, offices a porch of columns, and shrines are
+small temples with an altar. Now and then an office is a bathhouse, with a pool and a dome. Main streets are of large stone slabs, with a row of columns on both sides in a wealthy City.
+Its great buildings are strictly regular and mostly of white stone: temples on steps with columns all round and an altar in front, now and then a round one under a dome; a sanctuary in place of a monastery, with a small temple in a garden behind columns; a long government hall with a rounded end behind a forecourt, with an
+open half-round theatre where there is room; and forts with square towers and straight rows. When **Civic importance** is Great, a dome under gilded tiles stands beside the government hall. A poor City builds in rough yellowish stone under ordinary tiles. Town walls have square towers, some under low tiled roofs, and arched gates.
+Squares have covered walks with columns along the sides where no street comes in, a pool and statues, and a large market a hall round a court. Round ships with one square sail and galleys with oars lie at piers of pale stone. Farms have a yard with a wine press and rows of large jars, a round threshing floor, and olives and vines. On its Region map the City is tile red. **Norse** is a town of wood, as in medieval Scandinavia. Long, narrow houses under dark tarred, silver-grey or brown shingle stand with one end to the street,
+a narrow gap between each and the next. Behind them lie yards with small buildings: a storehouse on posts, a cookhouse, a byre or a bathhouse, with stacked firewood, birches, spruces and rowans. Rich houses have a cross wing, a gallery and gables painted red or ochre, and a small herb garden;
+the poor live in small cabins under boards or turf, and beyond the walls stand low longhouses under turf. Along a quay and in waterfront quarters houses form close rows with their ends to the water and boards laid between them. Shops have booths under striped sailcloth, inns a long hall with stables behind, workshops a smithy, a tannery or stacked timber and, near the water, a boat being built, stores
+rows of storehouses on posts, offices a porch and a ring of benches, shrines small roofs stacked in steps beside an old tree, and watch houses a log tower under a tall pointed roof. Main streets are laid with logs, except in a poor City, and in a wealthy one other larger streets too.
+Its great buildings are of wood too, each alike on both sides of its middle: temples with three to five black roofs stacked in steps and a slender spire; in place of a monastery either a sacred grove, with old trees round a ring of standing stones, or a timber monastery round a green yard; a very long government hall with curved sides on a low green mound, with carved heads on its gables;
+and forts that are a round bank of earth and logs with a gate on each side, or a stout log tower where there is little room. When **Civic importance** is Great, the government hall is larger, with a raised middle and gilded gables. A poor City builds under grey boards and turf, without carving or paint. Town walls are grassed banks faced with logs, with a roofed walk on top, square log towers under pointed roofs and a tower over each gate.
+Squares have a floor of boards with a roofed well or an old tree in the middle, and a large market a long open hall on posts and stalls under striped cloth. Longships and broad trading ships lie at wooden piers with boat sheds. Farms have a longhouse under turf, storehouses on posts, hay drying on racks and a pen. On its Region map the City is dark brown and silver-grey. Accepting the profile redraws the City at once; nothing needs regenerating, and you can switch back the
+same way. The theme never changes streets, blocks, walls, population or the land, and Saga never picks one for you. A Desert or Classical courtyard house or a Chinese compound is the home of several households, so in those
+themes the map draws fewer houses than Statistics estimates. Fields, woods and Villages look the same in every theme. A City with a theme other than European can't be opened in Saga 0.9.3 or
+earlier, so update Saga on all your devices first. **Style** is something else: it decides how the map is drawn, and works with every theme.
+
+Houses in the old town stand in closed rows that turn with crooked streets, and gaps become walled yards and
+gardens. The outer quarters have looser rows with kitchen gardens, fences and trees. Farms and hamlets among the fields have their own houses, barns, yards and gardens. Zoom in to tell buildings apart:
+shops have a striped canvas over the street, stores a hoist, workshops a broad chimney, and inns dormers and
+galleries. Poorer Cities have more thatch and timber. Cities you made earlier get these houses too, and their
+streets, population and statistics stay the same.
 
 ### Navigate, place, and connect Locations
 

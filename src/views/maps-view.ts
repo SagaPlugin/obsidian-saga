@@ -1,4 +1,5 @@
 import { chooseMapPinIcon, editMapPopulation } from '../maps/locations/maps-location-ui';
+import { MapsToolbar, toolbarAnchor } from '../maps/rendering/maps-toolbar';
 import { AtlasWorkspace, type AtlasData, type AtlasHost, type AtlasLeafState, type AtlasLoreFacts, type AtlasPrimaryMap } from '../maps/atlas/maps-atlas-leaf';
 import { atlasConnectionAllowed, atlasLocalSource, clearAtlasTileCache, requestAtlasConnection, requestAtlasLook } from '../maps/atlas/maps-atlas-consent';
 import { openSaveAreaDialog } from '../maps/atlas/maps-atlas-local-ui';
@@ -92,7 +93,8 @@ import { MapsTimelineOverlay } from '../maps/timeline/maps-timeline-overlay';
 import { MapsLocationGallery } from '../maps/locations/maps-location-gallery';
 import { mapsSelect } from '../maps/rendering/maps-select';
 import { cityFrameFit, cityFrameKm, districtBinding, profileDraft, settlementFrameNeed, type CityFrameSuggestion } from '../maps/city/maps-city';
-import { acceptSettlement, cityEnvironment, settlementReview, type SettlementReview } from '../maps/city/maps-city-profile';
+import { acceptSettlement, CITY_CHOICES, cityEnvironment, settlementReview, themeOf, withTheme, type CitySettlement, type SettlementReview } from '../maps/city/maps-city-profile';
+import { CITY_THEME_DESCRIPTIONS, cityChoiceLabel } from '../maps/city/configuration/maps-city-profile-modal';
 import type { CityProfileDraft } from '../maps/city/maps-city-profile';
 import { reviewCityCreation } from '../maps/city/configuration/maps-city-creation-modal';
 import { countrysideSummary } from '../maps/city/generation/maps-city-countryside';
@@ -116,6 +118,8 @@ import { imagePathLength, imageMeasurementText, requestImageCalibration } from '
 import { openPrimaryLocationMap } from '../maps/locations/maps-location-actions';
 import { isDomInstance } from '../shared/dom-instance';
 
+/** The visible text names the choice, so its one tooltip can describe it: Obsidian would show an `aria-label` as a second one. */
+function describeChoice(button: HTMLElement, description: string): void { button.removeAttribute('aria-label'); button.title = description; }
 export const VIEW_TYPE_MAPS = 'saga-maps';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Clip and filter IDs must be unique across every open Maps leaf. */
@@ -240,6 +244,7 @@ export class MapsView extends ItemView {
 	private scenePreparation: { document: MapSnapshot['document']; key: string; controller: AbortController } | null = null;
 	private sceneFailure: MapSnapshot['document'] | null = null;
 	private citySceneMeasure: { document: MapSnapshot['document']; elapsedMs: number; longestUnitMs: number } | null = null;
+	/** Canvas always; SVG is kept for diagnosis and tests, without a control. */
 	private cityBackend: CityBackend = 'canvas';
 	/** The placement step of a Country generated around existing Region maps. */
 	protected placeRegions = placeRegionMaps;
@@ -991,9 +996,18 @@ export class MapsView extends ItemView {
 	private areaLoreKinds(doc: MapSnapshot['document']): string[] {
 		return doc.scale === 'region' ? [] : doc.generator.v2 ? administrativeKinds(doc).map(mapObjectKindLabel) : areaKind(doc.scale) ? [MAP_SCALE_CONTRACTS[doc.scale].childKind] : [];
 	}
-	private childStatus(objectId: string): ChildMapStatus | undefined { return this.hierarchyStatuses().find(binding => binding.parentMapId === this.mapId && binding.objectId === objectId); }
+	/** Held only while the Locations table builds its rows: every row then asks one calculation instead of the whole project's links again. Never kept longer, since a status also depends on notes, their Kinds and the Lore types. */
+	private rowStatuses: { stored?: Map<string, ChildMapStatus>; navigation?: Map<string, ChildMapStatus> } | null = null;
+	private statusOf(objectId: string, navigation: boolean): ChildMapStatus | undefined {
+		const own = (binding: ChildMapStatus) => binding.parentMapId === this.mapId, held = this.rowStatuses, key = navigation ? 'navigation' : 'stored';
+		if (!held) return this.hierarchyStatuses(navigation).find(binding => own(binding) && binding.objectId === objectId);
+		let known = held[key];
+		if (!known) { known = held[key] = new Map(); for (const binding of this.hierarchyStatuses(navigation)) if (own(binding) && !known.has(binding.objectId)) known.set(binding.objectId, binding); }
+		return known.get(objectId);
+	}
+	private childStatus(objectId: string): ChildMapStatus | undefined { return this.statusOf(objectId, false); }
 	/** The stored binding or, where either map is an image, the navigation reference: what opening a Location follows on every kind of map. */
-	private navigationChildStatus(objectId: string): ChildMapStatus | undefined { return this.hierarchyStatuses(true).find(binding => binding.parentMapId === this.mapId && binding.objectId === objectId); }
+	private navigationChildStatus(objectId: string): ChildMapStatus | undefined { return this.statusOf(objectId, true); }
 	private renderParentNavigation(navigation: HTMLElement, doc: MapRecord): void {
 		if (this.atlasReturn) { const state = this.atlasReturn; this.button(navigation, 'Back to atlas', () => { void this.leaf.setViewState({ type: VIEW_TYPE_MAPS, active: true, state: { atlas: true, ownerId: this.ownerId, ownerKind: this.ownerKind, ...state } }); }, 'globe', 'atlas-return'); }
 		const parents = parentBindings(this.hierarchyStatuses(true), doc.mapId);
@@ -1219,7 +1233,7 @@ export class MapsView extends ItemView {
 	}
 	private button(parent: HTMLElement, text: string, action: () => void, icon?: string, key?: string): HTMLButtonElement {
 		const button = parent.createEl('button', { cls: 'saga-maps-button', attr: { type: 'button', title: text, 'aria-label': text, 'data-maps-focus': key ?? text } });
-		if (icon) setIcon(button.createSpan('saga-maps-icon'), icon);
+		if (icon) { setIcon(button.createSpan('saga-maps-icon'), icon); button.setAttribute('data-maps-icon', icon); }
 		button.createSpan({ text }); button.disabled = this.busy; this.listen(button, 'click', action); return button;
 	}
 	private reportGeneration(job: AbortController, task: string, stages: readonly string[] = []): void {
@@ -1267,6 +1281,26 @@ export class MapsView extends ItemView {
 		this.job?.abort(); this.jobProgress = null;
 		this.contentEl.querySelectorAll<HTMLElement>('[data-maps-generation-progress]').forEach(row => row.remove());
 		this.contentEl.querySelectorAll<HTMLElement>('[data-city-generation-progress]').forEach(row => row.remove());
+	}
+	private toolbar(): MapsToolbar {
+		const bar = new MapsToolbar(this.contentEl, 'Map controls', (parent, text, icon, action, key) => this.iconButton(parent, text, icon, action, key));
+		this.cleanup.push({ element: bar.el, remove: () => bar.dispose() }); return bar;
+	}
+	/** The other sources this map could be made from, only those it can have: ground it shares with another map keeps its source. */
+	private mapSources(doc: MapRecord): { label: string; icon: string; key: string; run: () => void }[] {
+		const image = isImageMap(doc), related = this.contextParent && !image ? [doc, this.contextParent] : [doc];
+		return [
+			...(image ? [{ label: 'Generate map instead', icon: 'sparkles', key: 'generate-instead', run: () => { void this.generateInstead(); } }] : []),
+			...(!image && !imageConversionRefusal(doc, related) ? [{ label: 'Import image', icon: 'image-plus', key: 'import-image', run: () => { void this.importBackground(); } }] : []),
+			...(!azgaarTargetRefusal(doc, related) ? [{ label: 'Import Azgaar map', icon: 'file-input', key: 'import-azgaar', run: () => { void this.importAzgaar(); } }] : []),
+			...(this.app.vault.getAbstractFileByPath(doc.locationPath) instanceof TFile ? [{ label: 'Use atlas', icon: 'globe', key: 'use-atlas', run: () => { void this.useAtlasSource(doc); } }] : []),
+		];
+	}
+	/** The end of the first control's menu on every map. */
+	private renderSources(menu: { disclosure: HTMLDetailsElement; body: HTMLElement }, doc: MapRecord): void {
+		const sources = this.mapSources(doc); if (!sources.length) return;
+		menu.body.createDiv({ cls: 'saga-maps-menu-heading', text: 'Use another source' });
+		for (const source of sources) this.button(menu.body, source.label, () => { menu.disclosure.open = false; source.run(); }, source.icon, source.key);
 	}
 	private iconButton(parent: HTMLElement, text: string, icon: string, action: () => void, key?: string): HTMLButtonElement {
 		const button = this.button(parent, text, action, icon, key); button.addClass('saga-maps-icon-button'); return button;
@@ -2416,7 +2450,7 @@ export class MapsView extends ItemView {
 			if (!isImageMap(doc) && doc.generator.v2?.influence) add('Remove influence canvas', () => { void this.removeSavedInfluence(); });
 			menu.addSeparator();
 			menu.addItem(item => { const title = this.contentEl.ownerDocument.createDocumentFragment(), label = this.contentEl.ownerDocument.createElement('span'); label.className = 'saga-maps-trash-remove'; label.textContent = 'Remove map'; title.appendChild(label); item.setTitle(title).setIcon('trash-2').setWarning(true).onClick(() => { void this.removeCurrentMap(); }); });
-			const box = button.getBoundingClientRect(); menu.showAtPosition({ x: box.left, y: box.bottom });
+			const box = toolbarAnchor(button); menu.showAtPosition({ x: box.left, y: box.bottom });
 		}, 'map-trash'); button.setAttribute('aria-haspopup', 'menu');
 	}
 	private async removeCurrentMap(): Promise<void> {
@@ -2805,7 +2839,8 @@ export class MapsView extends ItemView {
 			// D-06: a search or placement filter keeps the checks it still shows and drops the rest for good.
 			const visible = new Set(filtered.map(row => row.key)); for (const key of this.checkedLocations) if (!visible.has(key)) this.checkedLocations.delete(key);
 			count.setText(filtered.length === rows.length ? `(${rows.length})` : `(${filtered.length} of ${rows.length})`);
-			for (const row of filtered) {
+			this.rowStatuses = {};
+			try { for (const row of filtered) {
 				const tr = body.createEl('tr', { cls: this.isMapSelected(row.key) ? 'is-selected' : '', attr: { 'data-map-selection': row.key } });
 				const check = tr.createEl('td', { cls: 'saga-maps-check-column' }).createEl('input', { type: 'checkbox', attr: { 'aria-label': `Select ${row.title}`, 'data-maps-focus': `check-location:${row.key}` } });
 				checks.push({ key: row.key, input: check, row: tr }); this.listen(check, 'change', () => { if (check.checked) this.checkedLocations.add(row.key); else this.checkedLocations.delete(row.key); updateSelection(); });
@@ -2828,7 +2863,7 @@ export class MapsView extends ItemView {
 				}
 				const removal = mapObjectRemovalReason((this.imageSnapshot ?? this.snapshot)!.document, row.key), remove = this.iconButton(actions, `Remove ${row.title} from map`, 'x', () => { void this.removeLocation(row); }, `remove:${row.key}`);
 				remove.addClass('saga-maps-remove-location'); remove.disabled = this.busy || !!this.pendingRoute || !!removal; if (removal) { remove.title = removal; remove.setAttribute('aria-label', `${row.title}: ${removal}`); }
-			}
+			} } finally { this.rowStatuses = null; }
 			if (!filtered.length) body.createEl('tr').createEl('td', { cls: 'saga-maps-table-empty', text: rows.length ? 'No locations match these filters.' : this.imageSnapshot ? 'Place a Location or add child Location lore to see locations and sites.' : `Generate the ${this.mapKind(this.snapshot!.document)} or add child Location lore to see locations and sites.`, attr: { colspan: '8' } });
 			updateSelection();
 		};
@@ -2888,7 +2923,7 @@ export class MapsView extends ItemView {
 	}
 	private newAreaButton(parent: HTMLElement, doc: MapRecord): void {
  const create = this.button(parent, 'New area', () => {
-  const menu = new Menu(), box = create.getBoundingClientRect();
+  const menu = new Menu(), box = toolbarAnchor(create);
   if (doc.scale !== 'city') for (const kind of administrativeKinds(doc)) menu.addItem(item => item.setTitle(doc.scale === 'world' ? 'Administrative area (Continent)' : doc.scale === 'continent' ? kind === 'country' ? 'Administrative area (Country)' : 'Administrative area (direct Region)' : !isImageMap(doc) && completeDivision(doc) ? 'Administrative area (Region)' : 'Administrative area (sub-region)').setIcon('layout-grid').onClick(() => this.beginArea(null, {role:'administrative',kind})));
   for (const kind of SEMANTIC_AREA_KINDS) menu.addItem(item => item.setTitle(`Semantic area: ${mapObjectKindLabel(kind).toLowerCase()}`).setIcon('brush').onClick(() => this.beginArea(null,{role:'semantic',kind})));
   if (!isImageMap(doc) && forestCartographySupported(doc)) {
@@ -3043,15 +3078,15 @@ export class MapsView extends ItemView {
 		if (!this.imageStage?.ready) return 'Calibration requires review';
 		return `${(doc.calibration.kmPerPixel * 1000).toLocaleString(undefined, { maximumSignificantDigits: 5 })} km per 1,000 image pixels · uniform planar scale`;
 	}
-	private mountImageMeasure(surface: HTMLElement, navigation: HTMLElement, doc: ImageMapDocument): void {
+	private mountImageMeasure(surface: HTMLElement, tools: HTMLElement, doc: ImageMapDocument): void {
 		const stage = this.imageStage; if (!stage) return;
-		const toggle = this.iconButton(navigation, 'Measure distance', 'ruler', () => {
+		const toggle = this.iconButton(tools, 'Measure distance', 'ruler', () => {
 			if (this.imageRouteDraft || this.pendingArea || this.pendingPlacement || this.timeline.isAssigning) { new Notice('Finish or cancel the current edit first.'); return; }
 			if (!this.measure) this.endTravelPlan();
 			this.measure = this.measure ? null : []; this.drawMeasure?.();
 		}, 'measure');
 		toggle.addClass('saga-maps-toggle');
-		const planning = this.iconButton(navigation, 'Plan travel', 'route', () => { if (this.travelPlan) this.endTravelPlan(); else this.startTravelPlan(); }, 'travel-plan');
+		const planning = this.iconButton(tools, 'Plan travel', 'route', () => { if (this.travelPlan) this.endTravelPlan(); else this.startTravelPlan(); }, 'travel-plan');
 		planning.addClass('saga-maps-toggle');
 		const group = surface.ownerDocument.createElementNS(SVG_NS, 'g'); group.setAttribute('pointer-events', 'none'); stage.plane.appendChild(group);
 		this.imageMeasureGroup = group;
@@ -3111,41 +3146,38 @@ export class MapsView extends ItemView {
 		const tableScroll = el.querySelector('.saga-maps-table-scroll')?.scrollTop ?? 0, detailScroll = el.querySelector('.saga-maps-detail-middle')?.scrollTop ?? 0;
 		const popovers = new Set(Array.from(el.querySelectorAll<HTMLDetailsElement>('.saga-maps-popover')).filter(item => item.open).map(item => item.getAttribute('data-maps-popup')));
 		this.imageStage?.element.remove(); this.clearListeners(); el.empty(); el.addClass('saga-maps-view'); el.setAttribute('aria-busy', String(this.busy));
-		const toolbar = el.createDiv({ cls: 'saga-maps-toolbar', attr: { role: 'group', 'aria-label': 'Map controls' } });
-		const identity = toolbar.createDiv('saga-maps-map-identity');
+		const bar = this.toolbar(), identity = bar.identity;
+		this.renderParentNavigation(bar.place, doc);
 		setIcon(identity.createSpan({ cls: 'saga-maps-icon', attr: { 'aria-hidden': 'true' } }), 'map');
-		identity.createSpan({ text: mapLabel(doc.locationPath) });
-		identity.createSpan({ cls: 'saga-maps-badge', text: `${doc.settlement === 'village' ? 'Village' : mapKindLabel(doc.scale)} · Image map` });
+		identity.createSpan({ text: mapLabel(doc.locationPath), attr: { title: doc.locationPath } });
+		const type = `${doc.settlement === 'village' ? 'Village' : mapKindLabel(doc.scale)} · Image map`; identity.createSpan({ cls: 'saga-maps-badge', text: type, attr: { title: type } });
+		const source = bar.make.createDiv({ cls: 'saga-maps-split saga-maps-generation', attr: { role: 'group', 'aria-label': 'Map source' } });
+		this.button(source, 'Replace image', () => { void this.importBackground(); }, 'image-plus').addClass('saga-maps-primary-action', 'saga-maps-main-action');
+		const others = this.popover(source, 'Other map sources', 'chevron-down', 'map-sources'); others.disclosure.addClass('saga-maps-split-menu'); this.renderSources(others, doc);
+		const messagePopover = this.popover(bar.make, 'Messages', 'triangle-alert', 'messages'); messagePopover.disclosure.addClass('saga-maps-message-control');
+		const messages = messagePopover.body;
+		messages.addClass('saga-maps-messages');
+		messages.createDiv({ text: this.error || this.imageMessage, attr: { role: 'status', 'data-image-status': '' } });
+		if (this.imageMessage) this.button(messages, 'Relink image', () => { void this.importBackground(true); }, 'link', 'image-relink');
 		const view = doc.views.find(v => v.id === this.viewId) ?? doc.views[0]!; this.viewId = view.id;
-		const views = this.popover(toolbar, 'Views', 'layers', 'views');
+		const views = this.popover(bar.view, 'Views', 'bookmark', 'views');
 		const namedView = mapsSelect(views.body, doc.views.map(v => [v.id, v.name] as const), view.id, { 'aria-label': 'Named view', 'data-maps-focus': 'map-view' }, (target, run) => this.listen(target, 'change', run));
 		this.listen(namedView, 'change', () => { this.viewId = namedView.value; this.render(); });
 		const saveName = views.body.createEl('input', { value: this.viewNameDraft, attr: { 'aria-label': 'View name', placeholder: 'View name', 'data-maps-focus': 'view-name' } });
 		saveName.disabled = this.busy; this.listen(saveName, 'input', () => { this.viewNameDraft = saveName.value; });
 		this.button(views.body, 'Save', () => { if (saveName.value.trim()) void this.saveImageMap(next => { next.views.push({ id: `view-${crypto.randomUUID()}`, name: saveName.value.trim(), visibleLayers: [...view.visibleLayers] }); }); }, 'check');
-		this.button(toolbar, 'Replace image', () => { void this.importBackground(); }, 'image-plus').addClass('saga-maps-primary-action');
-		this.iconButton(toolbar, 'Generate map instead', 'sparkles', () => { void this.generateInstead(); }, 'generate-instead');
-		this.iconButton(toolbar, 'Use atlas', 'globe', () => { void this.useAtlasSource(doc); }, 'use-atlas');
-		const messagePopover = this.popover(toolbar, 'Messages', 'triangle-alert', 'messages'); messagePopover.disclosure.addClass('saga-maps-message-control');
-		const messages = messagePopover.body;
-		messages.addClass('saga-maps-messages');
-		messages.createDiv({ text: this.error || this.imageMessage, attr: { role: 'status', 'data-image-status': '' } });
-		if (this.imageMessage) this.button(messages, 'Relink image', () => { void this.importBackground(true); }, 'link', 'image-relink');
-		const layers = this.popover(toolbar, 'Layers', 'layers', 'layers').body;
+		const layers = this.popover(bar.view, 'Layers', 'layers', 'layers').body;
 		for (const [id, label] of [['pins', 'Location pins'], ['areas', 'Areas'], ['routes', 'Routes']] as const) {
 			const toggle = this.button(layers, label, () => { void this.saveImageMap(next => { const selected = next.views.find(v => v.id === view.id)!; selected.visibleLayers = selected.visibleLayers.includes(id) ? selected.visibleLayers.filter(k => k !== id) : [...selected.visibleLayers, id]; }); }, id === 'pins' ? 'map-pin' : 'pencil');
 			toggle.setAttribute('aria-pressed', String(view.visibleLayers.includes(id))); toggle.toggleClass('is-active', view.visibleLayers.includes(id));
 		}
-		this.newAreaButton(toolbar, doc); this.trashButton(toolbar, doc);
-		const navigation = toolbar.createDiv({ cls: 'saga-maps-control-group saga-maps-navigation', attr: { role: 'group', 'aria-label': 'Map navigation' } });
-		this.renderParentNavigation(navigation, doc);
-		this.iconButton(navigation, 'Reload map', 'refresh-cw', () => { void this.reload(); });
-		this.timelineToggle(navigation);
-		const zoomControls = navigation.createDiv('saga-maps-zoom');
-		this.iconButton(zoomControls, 'Zoom out', 'minus', () => this.imageStage?.zoom(1.25));
-		const zoom = zoomControls.createSpan('saga-maps-zoom-label');
-		this.iconButton(zoomControls, 'Zoom in', 'plus', () => this.imageStage?.zoom(.8));
-		this.button(zoomControls, 'Fit', () => this.imageStage?.fit(), 'maximize');
+		this.timelineToggle(bar.view); this.newAreaButton(bar.edit, doc);
+		this.iconButton(bar.reload, 'Reload map', 'refresh-cw', () => { void this.reload(); });
+		this.iconButton(bar.zoom, 'Zoom out', 'minus', () => this.imageStage?.zoom(1.25));
+		const zoom = bar.zoom.createSpan('saga-maps-zoom-label');
+		this.iconButton(bar.zoom, 'Zoom in', 'plus', () => this.imageStage?.zoom(.8));
+		this.iconButton(bar.zoom, 'Fit', 'maximize', () => this.imageStage?.fit());
+		this.trashButton(bar.end, doc);
 		this.updateImageZoom = () => { zoom.setText(`${Math.round(100 / this.viewport.width)}%`); this.areaEditor?.resize(); this.areaPaint?.refresh(); this.refreshImageAreas?.(); this.imagePins?.resize(); this.timeline.refreshViewport(); };
 		this.renderAreaControls(el);
 		const workspace = el.createDiv('saga-maps-workspace'), surface = workspace.createDiv('saga-maps-stage'), details = this.createDetailsPanel(workspace);
@@ -3166,7 +3198,7 @@ export class MapsView extends ItemView {
 		}); this.imagePins.resize();
 		this.mountImageAreas(surface, view.visibleLayers.includes('areas'));
 		const removeRoutes=mountImageRoutes(this.imageStage.plane,doc,view.visibleLayers.includes('routes'),this.selected,{editable:()=>!this.busy&&!this.imageRouteDraft&&!this.pendingArea&&!this.mapTool&&!this.pendingPlacement&&!this.timeline.isAssigning,select:id=>this.selectLocation(id,rows),omit:this.imageRouteDraft?.id});this.cleanup.push({element:this.imageStage.svg,remove:removeRoutes});this.imageStage.plane.append(this.imageStage.overlays);
-		this.mountImageMeasure(surface, navigation, doc);
+		this.mountImageMeasure(surface, bar.measure, doc);
 		if (this.pendingPlacement) { const pending = surface.createDiv('saga-maps-placement'); pending.createSpan({ text: this.pendingPlacement.path ? `Click on the map to place ${mapLabel(this.pendingPlacement.path)}.` : 'Click on the map to place a point.' }); this.button(pending, 'Cancel placement', () => { this.pendingPlacement = null; this.render(); }, 'x').disabled = false; }
 		this.listen(el, 'keydown', event => { if (event.key === 'Escape' && this.pendingPlacement) { event.preventDefault(); this.pendingPlacement = null; this.render(); } });
 		this.listen(this.imageStage.svg, 'contextmenu', event => { if (this.busy || this.imageRouteDraft || this.pendingArea || this.pendingPlacement || this.mapTool || this.timeline.isAssigning) return; const key = (event.target as Element).closest('[data-map-selection]')?.getAttribute('data-map-selection'), point = this.imageStage?.coordinate(event); this.contextMenu(event, rows.find(row => row.key === key), point?.every(n => n >= 0 && n <= 1) ? point : undefined); });
@@ -3492,10 +3524,10 @@ export class MapsView extends ItemView {
 		this.clearListeners(undefined,sceneDoc?.scale==='city'&&!this.diagnostic); el.empty(); el.addClass('saga-maps-view');
 		this.listen(el, 'keydown', event => { if (event.key === 'Escape' && this.pendingRoute) { event.preventDefault(); this.pendingRoute = null; this.render(); } });
 		el.setAttribute('aria-busy', String(this.busy));
-		const toolbar = el.createDiv({ cls: 'saga-maps-toolbar', attr: { role: 'group', 'aria-label': 'Map controls' } });
+		const bar = this.toolbar(), toolbar = bar.el;
 		const snapshot = this.snapshot;
 		if (!snapshot) {
-			this.button(toolbar, 'Reload', () => { void this.reload(); }, 'refresh-cw');
+			this.iconButton(bar.reload, 'Reload map', 'refresh-cw', () => { void this.reload(); });
 			if (this.error) el.createDiv({ cls: 'saga-maps-empty', text: this.error, attr: { role: 'alert' } });
 			else if(this.loadingKind==='village')createVillagePreparationProgress(el.createDiv({cls:'saga-maps-city-preparing',attr:{'data-city-preparing':''}}),{text:'Preparing village map',description:'Finding and reading the saved Village map',fraction:null});
 			else if(this.loadingKind==='city')createCityPreparationProgress(el.createDiv('saga-maps-city-preparing'),{text:'Preparing city map',description:'Finding and reading the saved City map',fraction:null});
@@ -3513,14 +3545,15 @@ export class MapsView extends ItemView {
 		}
 		const onChange = (select: HTMLSelectElement, run: () => void) => this.listen(select, 'change', run);
 		// One shared toolbar; each scale contributes only its existing capabilities and controls.
-		const identity = toolbar.createDiv('saga-maps-map-identity'); setIcon(identity.createSpan('saga-maps-icon'), 'map');
+		const identity = bar.identity; setIcon(identity.createSpan('saga-maps-icon'), 'map');
 		identity.createSpan({ text: mapLabel(doc.locationPath), attr: { title: doc.locationPath } });
-		identity.createSpan({ cls: 'saga-maps-badge', text: mapKindLabel(this.mapKind(doc)) });
+		identity.createSpan({ cls: 'saga-maps-badge', text: mapKindLabel(this.mapKind(doc)), attr: { title: mapKindLabel(this.mapKind(doc)) } });
+		this.renderParentNavigation(bar.place, doc);
 		// Whether generation uses a drawing is a state of the map, shown beside what the map is; its button only opens the canvas.
 		const drawnState = doc.generator.v2?.influence?.state;
 		if (drawnState) identity.createSpan({ cls: `saga-maps-badge saga-maps-influence-badge${drawnState === 'dormant' ? ' is-dormant' : ''}`, text: drawnState === 'active' ? 'Influence drawing' : 'Drawing not in use', attr: { 'data-maps-influence-state': drawnState, title: drawnState === 'active' ? 'Generation follows this map’s saved influence drawing.' : 'This map keeps an influence drawing that generation does not use. Open Influence drawing and choose Apply to use it.' } });
 		const view = doc.views.find(item => item.id === this.viewId) ?? doc.views[0]!; this.viewId = view.id;
-		const views = this.popover(toolbar, 'Views', 'layers', 'views');
+		const views = this.popover(bar.view, 'Views', 'bookmark', 'views');
 		const named = mapsSelect(views.body, doc.views.map(item => [item.id, item.name] as const), view.id, { 'aria-label': 'Map view', 'data-maps-focus': 'map-view' }, onChange);
 		this.listen(named, 'change', () => { this.viewId = named.value; this.render(); });
 		views.body.createDiv({ cls: 'saga-maps-section-label', text: 'Save view' });
@@ -3528,76 +3561,75 @@ export class MapsView extends ItemView {
 		const name = saveForm.createEl('input', { value: this.viewNameDraft, attr: { placeholder: 'View name', 'aria-label': 'New view name', 'data-maps-focus': 'view-name' } });
 		name.disabled = this.busy; this.listen(name, 'input', () => { this.viewNameDraft = name.value; });
 		this.button(saveForm, 'Save', () => { if (name.value.trim()) void this.save(next => { next.views.push({ id: `view-${crypto.randomUUID()}`, name: name.value.trim(), visibleLayers: [...view.visibleLayers], ...(view.overlays ? { overlays: [...view.overlays] } : {}), ...(view.cartography ? { cartography: view.cartography } : {}) }); }); }, 'check', 'save-named-view');
-		const seedPopover = this.popover(toolbar, 'Seed', 'dices', 'seed');
-		const seedGroup = seedPopover.body.createDiv('saga-maps-seed-controls');
-		const seedLabel = seedGroup.createEl('label', { cls: 'saga-maps-seed' }); seedLabel.createSpan({ text: 'Seed' });
-		const seed = seedLabel.createEl('input', { value: this.seedDraft ?? doc.generator.seed, attr: { 'aria-label': `${mapKindLabel(this.mapKind(doc))} seed`, 'data-maps-focus': 'region-seed' } });
-		seed.disabled = this.busy; this.listen(seed, 'input', () => { this.seedDraft = seed.value; });
-		if (doc.generator.v2) {
-			seed.readOnly = true; seed.title = 'Select and copy to reproduce this map.';
-			const locked = doc.generator.v2.lockSeed;
-			const lock = this.iconButton(seedGroup, 'Lock seed', locked ? 'lock' : 'lock-open', () => { void this.save(next => { next.generator.v2!.lockSeed = !next.generator.v2!.lockSeed; }); });
-			lock.setAttribute('aria-pressed', String(locked)); lock.toggleClass('is-active', locked); lock.addClass('saga-maps-toggle');
-		}
-		const generation = toolbar.createDiv({ cls: 'saga-maps-split saga-maps-generation', attr: { role: 'group', 'aria-label': 'Generation' } });
-		const generateButton = this.button(generation, 'Regenerate', () => { void this.regenerate('region', seed.value); }, 'sparkles');
-		generateButton.addClass('saga-maps-primary-action');
-		const layerButtons = new Map<MapLayerKind, HTMLButtonElement>();
-		if (doc.layers.length) {
-			const reroll = this.popover(generation, 'Regenerate layer', 'chevron-down', 'regeneration-layers');
-			reroll.disclosure.addClass('saga-maps-regenerate-menu');
-			const waiting = imported ? [] : updatableLayers(doc);
-			if (waiting.length) {
-				const update = this.button(reroll.body, 'Update stale layers', () => { reroll.disclosure.open = false; generateButton.focus({ preventScroll: true }); void this.regenerate('stale', doc.generator.seed); }, 'refresh-cw', 'regenerate:stale');
-				update.createSpan({ cls: 'saga-maps-chip-badge', text: waiting.map(kind => this.layerLabel(doc, kind)).join(', ') });
+		// The first control says what the map is made from. On a generated map that is generation, and its menu holds the seed, single layers and other sources.
+		const generation = bar.make.createDiv({ cls: `saga-maps-split${imported ? '' : ' saga-maps-generation'}`, attr: { role: 'group', 'aria-label': imported ? 'Map source' : 'Generation' } });
+		const generateLabel = doc.layers.length ? 'Regenerate' : 'Generate', layerButtons = new Map<MapLayerKind, HTMLButtonElement>();
+		let seedValue = () => doc.generator.seed, generateButton: HTMLButtonElement | null = null;
+		if (imported) {
+			// Imported geography has no seed, recipe or regeneration to offer, only the one way out.
+			const refusal = linkedGeographyRefusal(doc, this.contextParent ? [doc, this.contextParent] : [doc]), convert = this.button(generation, 'Convert to procedural', () => { void this.convertToProcedural(); }, 'wand-sparkles', 'convert-procedural'); convert.addClass('saga-maps-main-action');
+			if (refusal) { convert.disabled = true; convert.title = refusal; }
+			if (this.mapSources(doc).length) { const others = this.popover(generation, 'Other map sources', 'chevron-down', 'map-sources'); others.disclosure.addClass('saga-maps-split-menu'); this.renderSources(others, doc); }
+		} else {
+			const button = this.button(generation, generateLabel, () => { void this.regenerate('region', seedValue()); }, 'sparkles', 'Regenerate'); generateButton = button;
+			button.addClass('saga-maps-primary-action', 'saga-maps-main-action');
+			const reroll = this.popover(generation, `${generateLabel} options`, 'chevron-down', 'regeneration-layers');
+			reroll.disclosure.addClass('saga-maps-split-menu');
+			const seedGroup = reroll.body.createDiv('saga-maps-seed-controls');
+			const seedLabel = seedGroup.createEl('label', { cls: 'saga-maps-seed' }); seedLabel.createSpan({ text: 'Seed' });
+			const seed = seedLabel.createEl('input', { value: this.seedDraft ?? doc.generator.seed, attr: { 'aria-label': `${mapKindLabel(this.mapKind(doc))} seed`, 'data-maps-focus': 'region-seed' } });
+			seedValue = () => seed.value; seed.disabled = this.busy; this.listen(seed, 'input', () => { this.seedDraft = seed.value; });
+			if (doc.generator.v2) {
+				seed.readOnly = true; seed.title = 'Select and copy to reproduce this map.';
+				const locked = doc.generator.v2.lockSeed;
+				const lock = this.iconButton(seedGroup, 'Lock seed', locked ? 'lock' : 'lock-open', () => { void this.save(next => { next.generator.v2!.lockSeed = !next.generator.v2!.lockSeed; }); });
+				lock.setAttribute('aria-pressed', String(locked)); lock.toggleClass('is-active', locked); lock.addClass('saga-maps-toggle');
 			}
-			reroll.body.createDiv({ cls: 'saga-maps-menu-heading', text: 'New version of one layer' });
-			// A Continent lays the roads its World handed it and generates none, so there is nothing to vary.
-			for (const kind of mapLayerKinds(doc).filter(item => item !== 'routes' || doc.scale !== 'continent' || !doc.generator.v2)) layerButtons.set(kind, this.button(reroll.body, this.layerLabel(doc, kind), () => {
-				reroll.disclosure.open = false; generateButton.focus({ preventScroll: true }); void this.regenerate(kind, doc.generator.seed);
-			}, 'refresh-cw', `regenerate:${kind}`));
+			if (doc.layers.length) {
+				const run = (kind: MapLayerKind | 'stale') => { reroll.disclosure.open = false; button.focus({ preventScroll: true }); void this.regenerate(kind, doc.generator.seed); }, waiting = updatableLayers(doc);
+				if (waiting.length) this.button(reroll.body, 'Update stale layers', () => run('stale'), 'refresh-cw', 'regenerate:stale').createSpan({ cls: 'saga-maps-chip-badge', text: waiting.map(kind => this.layerLabel(doc, kind)).join(', ') });
+				reroll.body.createDiv({ cls: 'saga-maps-menu-heading', text: 'New version of one layer' });
+				// A Continent lays the roads its World handed it and generates none, so there is nothing to vary.
+				for (const kind of mapLayerKinds(doc).filter(item => item !== 'routes' || doc.scale !== 'continent' || !doc.generator.v2)) layerButtons.set(kind, this.button(reroll.body, this.layerLabel(doc, kind), () => run(kind), 'refresh-cw', `regenerate:${kind}`));
+			}
+			this.renderSources(reroll, doc);
 		}
-		// Imported geography has no seed, recipe or regeneration to offer, only the one way out.
-		if (imported) { seedPopover.disclosure.remove(); generation.remove(); this.iconButton(toolbar, 'Convert to procedural', 'wand-sparkles', () => { void this.convertToProcedural(); }, 'convert-procedural'); }
-		else this.iconButton(toolbar, 'Import image', 'image-plus', () => { void this.importBackground(); });
-		if (!azgaarTargetRefusal(doc)) this.iconButton(toolbar, 'Import Azgaar map', 'file-input', () => { void this.importAzgaar(); }, 'import-azgaar');
-		this.iconButton(toolbar, 'Use atlas', 'globe', () => { void this.useAtlasSource(doc); }, 'use-atlas');
-		const messagePopover = this.popover(toolbar, 'Messages', 'triangle-alert', 'messages');
-		messagePopover.disclosure.addClass('saga-maps-message-control');
-		const messages = messagePopover.body; messages.addClass('saga-maps-messages');
-		const layers = this.popover(toolbar, 'Layers', 'layers', 'layers');
+		const layers = this.popover(bar.view, 'Layers', 'layers', 'layers');
 		this.renderLayers(layers.body, doc, view);
 		// A City's cartographic style is its own control beside Layers: how the view draws, never what it shows.
 		// Village uses the same saved style choice with its own rural inks/Profile.
 		const village = isVillageMap(doc);
-		if (doc.scale === 'city' && doc.generator.v2) this.renderCartography(this.popover(toolbar, 'Style', 'paintbrush', 'cartography').body, view);
-		const updateCityCapability = () => { if (doc.scale !== 'city' || village || isEmptySettlementMap(doc)) return;
+		if (doc.scale === 'city' && doc.generator.v2) this.renderCartography(this.popover(bar.view, 'Style', 'palette', 'cartography').body, view);
+		// What the City is built like, beside how it is drawn. It is part of the accepted profile, so it waits for one.
+		if (doc.scale === 'city' && !village && !isEmptySettlementMap(doc) && doc.generator.v2?.settlement) this.renderCityTheme(this.popover(bar.view, 'Theme', 'landmark', 'city-theme').body, doc.generator.v2.settlement);
+		this.timelineToggle(bar.view);
+		const updateCityCapability = () => { if (!generateButton || doc.scale !== 'city' || village || isEmptySettlementMap(doc)) return;
 			const recipe = this.recipeDraft ?? doc.generator.v2!.recipe;
 			const proposed = { ...doc, generator: { ...doc.generator, v2: { ...doc.generator.v2!, recipe } } };
 			const issue = this.cityGenerationCapability(proposed, true).issues.join(' ');
-			generateButton.disabled = this.busy || !!issue; generateButton.title = issue || 'Regenerate';
+			generateButton.disabled = this.busy || !!issue; generateButton.title = issue || generateLabel;
 			const urban = layerButtons.get('urban');
 			if (urban) { const layerIssue = this.cityGenerationCapability(doc, false).issues.join(' '); urban.disabled = this.busy || !!layerIssue; urban.title = layerIssue || this.layerLabel(doc, 'urban'); }
 		}; updateCityCapability();
 		// One entry to every setting of a procedural map: its recipe, City profile or Village parameters, generation and statistics, in one dialog.
 		// The button stays plain; a City profile that needs review colours it and its label says why.
 		if (!imported && doc.generator.v2) {
-			const review = doc.scale === 'city' && !village && !isEmptySettlementMap(doc) ? this.cityReview(doc) : null, configure = this.button(toolbar, 'Configure', () => { void this.openMapConfiguration(); }, 'sliders-horizontal', 'map-configuration');
+			const review = doc.scale === 'city' && !village && !isEmptySettlementMap(doc) ? this.cityReview(doc) : null, configure = this.iconButton(bar.make, 'Configure', 'sliders-horizontal', () => { void this.openMapConfiguration(); }, 'map-configuration');
 			const label = review?.state === 'review' ? 'Map configuration: City statistics need review' : review?.state === 'none' ? 'Map configuration: no City profile accepted yet' : this.recipeWaits(doc) ? 'Map configuration: recipe changes wait for regeneration' : 'Map configuration';
 			configure.title = label; configure.setAttribute('aria-label', label); configure.toggleClass('is-review', !!review && review.state !== 'current');
 		}
 		// A V1 Region shows the recipe its explicit upgrade would start from.
 		if (!imported && !doc.generator.v2 && doc.scale === 'region') {
-			const recipe = this.popover(toolbar, 'Recipe', 'file-sliders', 'generation-settings');
+			const recipe = this.popover(bar.make, 'Recipe', 'file-sliders', 'generation-settings');
 			recipe.disclosure.addClass('saga-maps-generation-settings');
 			const form = recipe.body; form.addClass('saga-maps-save-form');
 			regionRecipeControls(form, this.recipeDraft ?? DEFAULT_REGION_RECIPE, this.busy, r => { this.recipeDraft = r; }, (el, event, run) => this.listen(el, event, run));
 			// Inside the popover so opening the disclosure never adds a toolbar item.
-			this.button(form, 'Generate / upgrade with V2', () => { void this.regenerate('region', seed.value, true); }, 'wand-sparkles');
+			this.button(form, 'Generate / upgrade with V2', () => { void this.regenerate('region', seedValue(), true); }, 'wand-sparkles');
 		}
 		if (!(doc.scale === 'city' && doc.generator.v2 && !village)) this.profileReview = null;
 		if (doc.scale !== 'region' && !doc.generator.v2) {
-			const recipe = this.popover(toolbar, 'Recipe', 'file-sliders', 'generation-settings');
+			const recipe = this.popover(bar.make, 'Recipe', 'file-sliders', 'generation-settings');
 			recipe.disclosure.addClass('saga-maps-generation-settings');
 			const form = recipe.body; form.addClass('saga-maps-save-form');
 			const controls: [string, string, number, number, number][] = [['cells', 'Grid cells', 8, 64, 1], ['waterLevel', 'Water level', 0, .8, .05], ['ruggedness', 'Ruggedness', 0, 1, .05]];
@@ -3614,31 +3646,28 @@ export class MapsView extends ItemView {
 			form.createSpan({ cls: 'saga-maps-muted', text: `Applied only by Generate/Regenerate ${doc.scale}, after preserve/reset review.` });
 			// The explicit upgrade of an accepted Country V1 map: new geography from the default Country V2 recipe; its Regions' Lore and child maps stay, Unplaced.
 			// The same for an accepted Continent V1 map: its Countries' Lore and child maps stay, Unplaced.
-			this.button(form, 'Generate / upgrade with V2', () => { void this.regenerate('region', seed.value, true); }, 'wand-sparkles');
+			this.button(form, 'Generate / upgrade with V2', () => { void this.regenerate('region', seedValue(), true); }, 'wand-sparkles');
 		}
-		const editTools = toolbar.createDiv({ cls: 'saga-maps-control-group saga-maps-edit-tools', attr: { role: 'group', 'aria-label': 'Map editing' } });
-		const utilities = toolbar.createDiv({ cls: 'saga-maps-control-group', attr: { role: 'group', 'aria-label': 'Map tools' } });
+		const messagePopover = this.popover(bar.make, 'Messages', 'triangle-alert', 'messages');
+		messagePopover.disclosure.addClass('saga-maps-message-control');
+		const messages = messagePopover.body; messages.addClass('saga-maps-messages');
 		if (doc.generator.v2 && doc.layers.length && doc.scale !== 'city') {
 			// Areas: generated administrative divisions in the recipe's count, and areas the author draws on the map.
 			// A City map holds no area topology: its municipal area is its own free geometry (`maps-city.ts`).
-			this.newAreaButton(editTools, doc);
+			this.newAreaButton(bar.edit, doc);
 		}
 		if (INFLUENCE_SCALES.includes(doc.scale) && doc.generator.v2 && !doc.generator.v2.imported && !doc.generator.v2.inherited) {
-			this.iconButton(editTools, 'Influence drawing', 'paintbrush', () => { void this.beginInfluence(); }, 'influence');
+			this.iconButton(bar.edit, 'Influence drawing', 'paintbrush', () => { void this.beginInfluence(); }, 'influence');
 		}
-		if (this.contextParent && givesRoads(this.contextParent, doc)) {
-			this.iconButton(editTools, 'Sync route crossings', 'signpost', () => { void this.synchronizeRoutes(false); }, 'route-sync');
-			if (doc.scale === 'region' && this.contextParent.scale === 'country' && regionRouteCandidates(doc).length) this.iconButton(utilities, 'Adopt route crossings', 'arrow-up-from-line', () => { void this.synchronizeRoutes(true); }, 'route-adopt');
-		}
-		this.trashButton(editTools, doc);
-		if (!editTools.children.length) editTools.remove();
-		const navigation = toolbar.createDiv({ cls: 'saga-maps-control-group saga-maps-navigation', attr: { role: 'group', 'aria-label': 'Map navigation' } });
-		const parents = parentBindings(this.hierarchyStatuses(), doc.mapId);
-		this.renderParentNavigation(navigation, doc);
 		// A map with linked geography has one compact entry to all of it.
-		if (doc.generator.v2?.inherited || doc.childMaps.some(binding => binding.continuity && binding.childMapId)) this.iconButton(navigation, 'Linked geography', 'link-2', () => { void this.openLinks(); }, 'review-links');
-		this.iconButton(navigation, 'Reload map', 'refresh-cw', () => { void this.reload(); });
-		this.timelineToggle(navigation);
+		if (doc.generator.v2?.inherited || doc.childMaps.some(binding => binding.continuity && binding.childMapId)) this.iconButton(bar.links, 'Linked geography', 'link-2', () => { void this.openLinks(); }, 'review-links');
+		if (this.contextParent && givesRoads(this.contextParent, doc)) {
+			this.iconButton(bar.links, 'Sync route crossings', 'signpost', () => { void this.synchronizeRoutes(false); }, 'route-sync');
+			if (doc.scale === 'region' && this.contextParent.scale === 'country' && regionRouteCandidates(doc).length) this.iconButton(bar.links, 'Adopt route crossings', 'arrow-up-from-line', () => { void this.synchronizeRoutes(true); }, 'route-adopt');
+		}
+		this.trashButton(bar.end, doc);
+		const parents = parentBindings(this.hierarchyStatuses(), doc.mapId);
+		this.iconButton(bar.reload, 'Reload map', 'refresh-cw', () => { void this.reload(); });
 		if (this.busy && this.jobLabel !== 'routes') {
 			if (!this.job) messages.createDiv({ cls: 'saga-maps-hint', text: 'Loading map…', attr: { role: 'status' } });
 		}
@@ -3733,18 +3762,18 @@ export class MapsView extends ItemView {
 		this.renderRouteMessages(messages); this.updateMessageSeverity(); if (!this.busy) this.plugin.mapsFollow?.idle();
 		const workspace = el.createDiv('saga-maps-workspace');
 		const stage = workspace.createDiv('saga-maps-stage');
-		const plane = this.renderSurface(stage, navigation, doc, rows);
+		const plane = this.renderSurface(stage, bar, doc, rows);
 		this.showGenerationProgress();
 		const details = this.createDetailsPanel(workspace);
 		this.renderDetails(details, rows.find(row => row.key === this.selected));
 		const middle = details.querySelector('.saga-maps-detail-middle'); if (middle) middle.scrollTop = detailScroll;
-		toolbar.appendChild(utilities); toolbar.scrollLeft = toolbarScroll;
+		toolbar.scrollLeft = toolbarScroll;
 		for (const popup of Array.from(toolbar.querySelectorAll<HTMLDetailsElement>('.saga-maps-popover'))) if (openPopovers.has(popup.getAttribute('data-maps-popup'))) popup.open = true;
 		// The Timeline surface spans the map and inspector; its markers still mount in the map's normalized plane.
 		this.timeline.mount(el, plane);
 		const locations = el.createEl('section', { cls: 'saga-maps-locations saga-maps-panel' }); this.renderLocations(locations, rows);
 		// While the canvas is open only painting, the camera and its own controls answer: no other edit can overtake its snapshot.
-		if (this.pendingInfluence) { const settled = (item: Element) => item.setAttribute('inert', ''); for (const part of Array.from(toolbar.children)) if (part !== navigation) settled(part); for (const part of Array.from(navigation.children)) if (!part.classList.contains('saga-maps-zoom')) settled(part); settled(details); settled(locations); for (const part of Array.from(el.children)) if (part.classList.contains('saga-maps-timeline')) settled(part); }
+		if (this.pendingInfluence) { const settled = (item: Element) => item.setAttribute('inert', ''); for (const part of [...Array.from(toolbar.children).filter(item => item !== bar.navigation), ...Array.from(bar.navigation.children).filter(item => item !== bar.zoom)]) settled(part); settled(details); settled(locations); for (const part of Array.from(el.children)) if (part.classList.contains('saga-maps-timeline')) settled(part); }
 		el.scrollTop = scroll; const list = el.querySelector('.saga-maps-table-scroll'); if (list) list.scrollTop = listScroll;
 		if (focusKey) {
 			const replacement = Array.from(el.querySelectorAll<HTMLElement>('[data-maps-focus]')).find(item => item.getAttribute('data-maps-focus') === focusKey);
@@ -3851,6 +3880,14 @@ export class MapsView extends ItemView {
 	/** The cartographic styles of a City view, one pressed. Choosing one saves it with the view (Illustrated is the default and is
 	 * stored as no choice); like a layer toggle it is a view-only save, so the derived presentation carries over and only the
 	 * tiles are drawn again. */
+	/** Saves the theme alone. Every other value stays as it was accepted, one that needs review included, and nothing is regenerated. */
+	private renderCityTheme(parent: HTMLElement, settlement: CitySettlement): void {
+		const group = parent.createDiv({ cls: 'saga-maps-layers', attr: { role: 'group', 'aria-label': 'City theme' } }), current = themeOf(settlement.profile);
+		for (const theme of CITY_CHOICES.theme) {
+			const chosen = theme === current, toggle = this.button(group, cityChoiceLabel('theme', theme), () => { if (!chosen) void this.save(next => { const held = next.generator.v2?.settlement; if (held) held.profile = withTheme(held.profile, theme); }); }, 'landmark', `city-theme:${theme}`);
+			describeChoice(toggle, CITY_THEME_DESCRIPTIONS[theme]); toggle.addClass('saga-maps-layer-toggle'); toggle.toggleClass('is-active', chosen); toggle.setAttribute('aria-pressed', String(chosen));
+		}
+	}
 	private renderCartography(parent: HTMLElement, view: MapSnapshot['document']['views'][number]): void {
 		const group = parent.createDiv({ cls: 'saga-maps-layers', attr: { role: 'group', 'aria-label': 'Cartographic style' } }), current = viewCartography(view);
 		for (const id of CITY_CARTOGRAPHY) {
@@ -3859,11 +3896,10 @@ export class MapsView extends ItemView {
 				const target = next.views.find(item => item.id === this.viewId)!;
 				if (id === DEFAULT_CITY_CARTOGRAPHY) delete target.cartography; else target.cartography = id;
 			}); }, style.icon, `cartography:${id}`);
-			toggle.title = style.description; toggle.addClass('saga-maps-layer-toggle'); toggle.toggleClass('is-active', chosen); toggle.setAttribute('aria-pressed', String(chosen));
+			describeChoice(toggle, style.description); toggle.addClass('saga-maps-layer-toggle'); toggle.toggleClass('is-active', chosen); toggle.setAttribute('aria-pressed', String(chosen));
 		}
-		parent.createDiv({ cls: 'saga-maps-hint', text: CITY_CARTOGRAPHY_STYLES[current].description });
 	}
-	private renderSurface(stage: HTMLElement, navigation: HTMLElement, doc: MapSnapshot['document'], rows: readonly MapLocationRow[]): SVGSVGElement {
+	private renderSurface(stage: HTMLElement, bar: MapsToolbar, doc: MapSnapshot['document'], rows: readonly MapLocationRow[]): SVGSVGElement {
 		const surface = stage.createDiv('saga-maps-surface'), svg = stage.ownerDocument.createElementNS(SVG_NS, 'svg'); surface.appendChild(svg);
 		const aspect = worldAtlas(doc) ? 2 : doc.generator.v2 ? doc.generator.v2.recipe.extent.widthKm / doc.generator.v2.recipe.extent.heightKm : 1;
 		// The frame follows the atlas shape (bounded by the leaf height) so the map, not letterboxing, fills the stage.
@@ -3883,7 +3919,7 @@ export class MapsView extends ItemView {
 		// Obsidian's aria-label tooltip handler assumes an HTMLElement with isShown.
 		// SVG retains its accessible names and native titles; HTML pins opt back in.
 		if (doc.generator.v2 && doc.scale !== 'city') svg.classList.add('saga-map-landscape-surface');
-		const zoomGroup = navigation.createDiv('saga-maps-zoom');
+		const zoomGroup = bar.zoom;
 		const zoomOut = this.iconButton(zoomGroup, 'Zoom out', 'minus', () => zoom(1.25));
 		const zoomLabel = zoomGroup.createSpan('saga-maps-zoom-label');
 		const zoomIn = this.iconButton(zoomGroup, 'Zoom in', 'plus', () => zoom(0.8));
@@ -3936,7 +3972,7 @@ export class MapsView extends ItemView {
 				y: this.viewport.y + (point[1] - this.viewport.y) * change, width, height: width };
 			this.landscapeTiles?.beginZoom(); presentZoom();
 		};
-		this.button(navigation, 'Fit', () => { this.landscapeTiles?.endZoom(); this.viewport = { x: 0, y: 0, width: 1, height: 1 }; updateViewport(); }, 'maximize'); updateViewport();
+		this.iconButton(zoomGroup, 'Fit', 'maximize', () => { this.landscapeTiles?.endZoom(); this.viewport = { x: 0, y: 0, width: 1, height: 1 }; updateViewport(); }); updateViewport();
 		// The stage is laid out after this render; the bar is measured again once it is.
 		const scaleWindow = stage.ownerDocument.defaultView;
 		if (scaleWindow?.requestAnimationFrame) {
@@ -3947,7 +3983,7 @@ export class MapsView extends ItemView {
 		this.influenceCanvas?.dispose(); this.influenceCanvas = null;
 		const measureShapes: SVGElement[] = [];
 		if (extent) {
-			const measuring = this.iconButton(navigation, 'Measure distance', 'ruler', () => {
+			const measuring = this.iconButton(bar.measure, 'Measure distance', 'ruler', () => {
 				if (this.pendingArea || this.pendingBoundary || this.pendingRoute) { new Notice('Finish or cancel the edit before measuring.'); return; }
 				const placing = !!this.pendingPlacement;
 				if (!this.measure) this.endTravelPlan();
@@ -3955,7 +3991,7 @@ export class MapsView extends ItemView {
 				if (placing) this.render(); else this.drawMeasure?.();
 			}, 'measure');
 			// Plan travel sits beside Measure, and each turns the other off.
-			const planning = this.iconButton(navigation, 'Plan travel', 'route', () => { if (this.travelPlan) this.endTravelPlan(); else this.startTravelPlan(); }, 'travel-plan');
+			const planning = this.iconButton(bar.measure, 'Plan travel', 'route', () => { if (this.travelPlan) this.endTravelPlan(); else this.startTravelPlan(); }, 'travel-plan');
 			planning.addClass('saga-maps-toggle');
 			const preview = stage.ownerDocument.createElementNS(SVG_NS, 'g'); preview.setAttribute('class', 'saga-maps-travel-preview'); preview.setAttribute('aria-hidden', 'true'); measureShapes.push(preview);
 			this.drawTravelPlan = () => {
@@ -4256,13 +4292,8 @@ export class MapsView extends ItemView {
   const tiledCity = doc.scale === 'city' && !!doc.generator.v2 && !this.diagnostic && !!stage.ownerDocument.defaultView?.requestAnimationFrame;
   if (!tiledCity) { this.cityTiles?.dispose(); this.cityTiles=null; this.cityTileScene=null; }
   const refreshCity = (): void => { this.cityTiles?.update(this.viewport); };
-  if (tiledCity) {
-   const choice = navigation.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'City renderer comparison', title: 'Milestone 1 renderer proof. Compare the same map in both backends.' } });
-   choice.createEl('option', { text: 'Tiled SVG', value: 'svg' }); choice.createEl('option', { text: 'Canvas tiles', value: 'canvas' }); choice.value = this.cityBackend;
-   this.listen(choice, 'change', () => { this.cityBackend = choice.value === 'canvas' ? 'canvas' : 'svg'; this.render(); });
-  }
 		// A City's footprint shows on its Region once it is large enough on screen to read; farther out the City is its marker alone.
-		const projected = doc.scale === 'region' && !this.diagnostic ? doc.childMaps.flatMap(binding => binding.projection && !isVillageProjection(binding.projection) && binding.continuity?.mode === 'linked' ? [{ id: binding.objectId, projection: binding.projection, span: projectionSpan(binding.projection, aspect), grain: binding.projection.farmland ? farmlandGrain(binding.projection.farmland) : 0, cell: fabricGrain(binding.projection, aspect) }] : []) : [], footprints = new Map<string, { group: SVGElement; fields: SVGElement | null; close?: boolean; fabric: SVGElement; near?: boolean; structure?: boolean }>();
+		const projected = doc.scale === 'region' && !this.diagnostic ? doc.childMaps.flatMap(binding => binding.projection && !isVillageProjection(binding.projection) && binding.continuity?.mode === 'linked' ? [{ id: binding.objectId, projection: binding.projection, theme: this.hierarchy.maps.find(map => map.mapId === binding.childMapId)?.theme, span: projectionSpan(binding.projection, aspect), grain: binding.projection.farmland ? farmlandGrain(binding.projection.farmland) : 0, cell: fabricGrain(binding.projection, aspect) }] : []) : [], footprints = new Map<string, { group: SVGElement; fields: SVGElement | null; close?: boolean; fabric: SVGElement; near?: boolean; structure?: boolean }>();
 		// A Village with a map of its own shows its cleared ground, built ground, lanes and landmarks once large enough on screen.
 		const villages = doc.scale === 'region' && !this.diagnostic ? doc.childMaps.flatMap(binding => isVillageProjection(binding.projection) && binding.continuity?.mode === 'linked' ? [{ id: binding.objectId, projection: binding.projection, span: villageProjectionSpan(binding.projection, aspect) }] : []) : [], villageShown = new Map<string, SVGElement>();
 		const refreshVillages = (): void => {
@@ -4282,7 +4313,7 @@ export class MapsView extends ItemView {
 				if (!show) { if (shown) { shown.group.remove(); footprints.delete(item.id); } continue; }
 				const land = item.projection.farmland; let held = shown;
 				if (!held) {
-					const group = shape(closer, 'g', { class: 'saga-map-projection', 'data-city-projection': item.id }); group.setCssProps({ '--saga-projection-roofs': projectionRoofTone(item.projection, aspect) }); shape(group, 'title', {}).textContent = `${rows.find(row => row.key === item.id)?.title ?? 'City'} · municipal area, built-up ground${land ? ' and farmland' : ''}, from its City map`;
+					const group = shape(closer, 'g', { class: 'saga-map-projection', 'data-city-projection': item.id, ...(item.theme ? { 'data-city-theme': item.theme } : {}) }); group.setCssProps({ '--saga-projection-roofs': projectionRoofTone(item.projection, aspect, item.theme) }); shape(group, 'title', {}).textContent = `${rows.find(row => row.key === item.id)?.title ?? 'City'} · municipal area, built-up ground${land ? ' and farmland' : ''}, from its City map`;
 					let fields: SVGElement | null = null;
 					if (land) {
 						// The City's farmland lies on the Region's land and beneath the Region's own rivers and lakes, which are drawn again inside the City's frame.
@@ -4553,9 +4584,14 @@ export class MapsView extends ItemView {
 		refreshDetail();
 		if (!doc.layers.length && !this.pendingInfluence) {
 			const empty = surface.createDiv('saga-maps-surface-empty'); setIcon(empty.createDiv('saga-maps-empty-icon'), 'map');
-			empty.createEl('h3', { text: `Your ${this.mapKind(doc)} map` }); empty.createEl('p', { text: doc.scale === 'world'
-				? `Generate the world using the seed above to create land, oceans, climate and continent areas${azgaarTargetRefusal(doc) ? '' : ', or use Import Azgaar map to bring in a map made there'}.`
-				: `Generate the ${this.mapKind(doc)} using the seed above to create terrain, water and settlements${azgaarTargetRefusal(doc) ? '' : ', or use Import Azgaar map to bring in a map made there'}.` });
+			empty.createEl('h3', { text: `Your ${this.mapKind(doc)} map` }); empty.createEl('p', { text: doc.scale === 'world' ? 'Generate the world to create land, oceans, climate and continent areas, or start from another source.'
+				: doc.scale === 'city' ? `Generate the ${this.mapKind(doc)} to create its ground, streets and buildings, or start from another source.` : `Generate the ${this.mapKind(doc)} to create terrain, water and settlements, or start from another source.` });
+			// Named here, where a new map starts. They stand aside while a click on the map means something else.
+			if (!this.pendingArea && !this.pendingPlacement && !this.mapTool) {
+				const actions = empty.createDiv('saga-maps-empty-actions');
+				this.button(actions, 'Generate', () => { void this.regenerate('region', this.seedDraft ?? doc.generator.seed); }, 'sparkles', 'empty-generate').addClass('saga-maps-primary-action');
+				for (const source of this.mapSources(doc)) this.button(actions, source.label, source.run, source.icon, `empty-${source.key}`);
+			}
 		}
 		const caption = stage.createDiv('saga-maps-surface-caption');
 		caption.createSpan({ text: `Hold a pin for 0.5 s, then drag to move (Esc cancels) · Drag background or Shift-drag to pan · Scroll to zoom${areasLayer(doc) ? ' · Click an area again for the one beneath · Ctrl-click for the administrative area' : ''}` });
